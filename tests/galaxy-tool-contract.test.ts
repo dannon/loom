@@ -48,11 +48,8 @@ const LOOM_BRIDGING = {
 /** Parameters and tools Orbit lacks until galaxy-ops ships them: none since galaxy-ops 0.5.0. */
 const UPSTREAM_PENDING: readonly string[] = [];
 
-/**
- * galaxy-ops 0.5.0 operations this tree's browser does not offer yet: it is still on the fork,
- * and gets them with its move to npm galaxy-ops.
- */
-const BROWSER_PENDING = ["get_job_logs", "get_user_tool", "list_jobs"];
+/** galaxy-ops operations this tree's browser does not offer yet: none since its fork has them. */
+const BROWSER_PENDING: readonly string[] = [];
 
 // Parameters and descriptions are the tools Orbit registers: root's galaxy-ops, the
 // upstream of the browser's fork, rendered by the default source with Loom's bridges in.
@@ -66,10 +63,7 @@ const upstreamParams = new Map(
 const upstreamSummary = new Map(orbitTools.map((tool) => [tool.name, tool.description]));
 
 /** Only the browser's fork says these; they wait for galaxy-ops to be upstreamed. */
-const FORK_ONLY: readonly { tool: string; param: string; in: "parameters" | "description" }[] = [
-  { tool: "get_job_details", param: "job_stderr", in: "description" },
-  { tool: "get_job_details", param: "tool_stderr", in: "description" },
-];
+const FORK_ONLY: readonly { tool: string; param: string; in: "parameters" | "description" }[] = [];
 
 function paramDifferences() {
   const out: Record<string, { browserOnly: string[]; upstreamOnly: string[] }> = {};
