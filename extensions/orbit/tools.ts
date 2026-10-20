@@ -351,7 +351,7 @@ relevant, and a wrong path answers with the entry points that do exist.`,
             details: { error: true, repo: reserved, path: cleanPath },
           };
         }
-        const res = readBundledRepoFile({ name: reserved }, cleanPath);
+        const res = await readBundledRepoFile({ name: reserved }, cleanPath);
         if (res.ok) {
           return {
             content: [{ type: "text", text: res.text }],
@@ -402,7 +402,7 @@ relevant, and a wrong path answers with the entry points that do exist.`,
       // -- a packaging regression, a half-finished install -- falling through to
       // the network is a worse day than usual, not a session with no skills.
       if (isBundledRepo(repo) && hasBundledContent(repo.name)) {
-        const res = readBundledRepoFile(repo, cleanPath);
+        const res = await readBundledRepoFile(repo, cleanPath);
         if (res.ok) {
           return {
             content: [{ type: "text", text: res.text }],
