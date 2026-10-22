@@ -1,6 +1,6 @@
 {
   "sources": {
-    "browser": "bare/src/__surface__/request-plain.json + olit/src/agent/__surface__/traits.json",
+    "browser": "bare/src/__surface__/request-plain.json + olit/src/agent/__surface__/request-plain.json",
     "orbit": "@galaxyproject/galaxy-ops 0.5.0 allOperations (Node entry)",
     "parameters": "createGalaxyOpsToolSource().tools() (root galaxy-ops + Loom bridges)"
   },
@@ -30,7 +30,6 @@
     "get_tool_panel",
     "get_tool_run_examples",
     "get_user",
-    "get_user_tool",
     "get_workflow_details",
     "get_workflow_input_template",
     "import_workflow_from_iwc",
@@ -71,7 +70,6 @@
     "lineage_report",
     "list_visualizations",
     "loom_propose",
-    "notebook_resume",
     "organize_datasets",
     "run_python",
     "save_visualization",
@@ -80,18 +78,15 @@
     "vega_dataset"
   ],
   "olitFlavorOnly": [
-    "get_user_tool",
     "get_visualization",
     "get_visualization_details",
     "get_visualization_options",
     "list_visualizations",
-    "notebook_resume",
     "save_visualization",
     "show_visualization",
-    "upload_file",
     "vega_dataset"
   ],
-  "orbitOnly": [],
+  "orbitOnly": ["get_user_tool"],
   "orbitBridging": {
     "tools": ["galaxy_read_output"],
     "wraps": ["update_page(level-aware section edit)", "list_jobs(one history, paged)"]
@@ -104,7 +99,12 @@
       },
       "get_tool_details": { "browserOnly": [], "upstreamOnly": ["tool_version"] },
       "get_workflow_input_template": { "browserOnly": [], "upstreamOnly": ["version"] },
-      "get_job_logs": { "browserOnly": [], "upstreamOnly": ["log_bytes"] }
+      "get_job_logs": { "browserOnly": [], "upstreamOnly": ["log_bytes"] },
+      "download_dataset": {
+        "browserOnly": [],
+        "upstreamOnly": ["file_path", "use_default_filename", "require_ok_state"]
+      },
+      "upload_file": { "browserOnly": ["file_name", "file_type", "dbkey"], "upstreamOnly": [] }
     }
   }
 }
