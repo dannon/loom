@@ -21,17 +21,13 @@ import {
   type SubmissionId,
 } from "@earendil-works/pi-durable";
 
-import { artifactsOf, registerArtifactKinds, type Artifact } from "../artifacts/kinds";
-import type { AskFor } from "./destructive";
+import { artifactsOf, type Artifact } from "../artifacts/kinds";
 import { Binding, FollowUps, Sessions, type Pending } from "./documents";
 import { DEFAULT_BRAND, type Brand } from "./brand";
-import { DEFAULT_CAPABILITIES, MAX_STEPS, agentExtension } from "./extension";
-import { connectGalaxy, connectWeb, type Galaxy } from "./galaxy";
+import { connectGalaxy, type Galaxy } from "./galaxy";
 import { agentModels } from "./model";
-import { recordsOn, type RecordSummary } from "./notebook";
-import { GALAXY_READY, GALAXY_UNREACHABLE, systemText, type GalaxyStatus } from "./prompt";
+import type { RecordSummary } from "./notebook";
 import { probeWindow, resolve, type LlmConfig, type Target } from "./providers";
-import { editRecord } from "./record-write";
 import {
   modelsOf,
   SCHEMA,
@@ -40,12 +36,15 @@ import {
   type ExportedEntry,
   type SessionDocument,
 } from "./saved";
-import { flavoredSkills } from "./skills";
-import type { Capability, Python } from "./tool";
-import { galaxyOps, agentTools, type AgentFlavor } from "./tools";
-import { galaxyWatch, WATCH_TASK, type Watched } from "./watch";
+import type { Capability } from "./tool";
 
 export const context = BACKGROUND_CONTEXT;
+
+export { GALAXY_READY, GALAXY_UNREACHABLE, type GalaxyStatus } from "./galaxy-status";
+import { GALAXY_READY, GALAXY_UNREACHABLE, type GalaxyStatus } from "./galaxy-status";
+
+/** The model calls one run may make before it stops, unless the config says otherwise. */
+export const MAX_TURNS = 100;
 
 /** Earlier artifacts a tool can place; a spec carries its rows, so few are offered. */
 const ARTIFACT_LIMIT = 20;
@@ -94,20 +93,15 @@ export interface RuntimeConfig extends LlmConfig {
 export interface RuntimeOptions {
   storage: Storage;
   config: RuntimeConfig;
-  python: Python;
   /** Where a headless run reads provider keys; a browser has none. */
   env?: Record<string, string | undefined>;
-  /** Present when a user can approve a destructive operation. */
-  ask?: AskFor;
-  /** Galaxy work is polled this often. */
-  pollMs?: number;
-  /** What a flavor adds: tools, skills, result notes, prompt sections and artifact kinds. */
-  flavor?: AgentFlavor;
+  /** Whose runtime: the tag its warnings carry. */
+  brand?: Brand;
   /**
-   * Another brain's extensions, installed in place of the browser's own (Orbit's, behind
-   * VITE_ORBIT_BRAIN). The model, compaction, storage and the conversations stay the runtime's.
+   * The brain the conversations run on (Orbit's sealed extension and the shell's tasks). The model,
+   * compaction, storage and the conversations are the runtime's.
    */
-  extensions?: Extension[];
+  extensions: Extension[];
 }
 
 /** Where a new conversation works, as the page or the harness knows it. */
@@ -141,7 +135,7 @@ interface Current {
 }
 
 /**
- * The agent on pi-durable: one Harness over one storage with the agent's extension installed,
+ * The agent on pi-durable: one Harness over one storage with the brain's extensions installed,
  * and what a host decides around it: which conversation a history continues, the model in use,
  * and how a Stop holds back follow-ups.
  */
@@ -163,21 +157,15 @@ export class Runtime {
   static async open({
     storage,
     config,
-    python,
     env = {},
-    ask,
-    pollMs,
-    flavor,
+    brand = DEFAULT_BRAND,
     extensions,
   }: RuntimeOptions) {
-    registerArtifactKinds(flavor?.artifactKinds ?? []);
-    const brand = flavor?.brand ?? DEFAULT_BRAND;
-    const galaxyOptions = {
+    const galaxy = connectGalaxy({
       root: config.galaxy_root,
       key: config.galaxy_key,
       credentials: config.credentials,
-    };
-    const galaxy = connectGalaxy(galaxyOptions);
+    });
     const { models, connect } = agentModels(env);
     const resolved = await target(config, env);
     const connected = await connect(resolved);
@@ -190,60 +178,9 @@ export class Runtime {
         galaxyProblem = String((e as Error)?.message ?? e);
         return GALAXY_UNREACHABLE;
       });
-    const skills = flavoredSkills(flavor);
-    const capabilities = config.capabilities ?? DEFAULT_CAPABILITIES;
-    let harness: Harness | undefined;
-    const watch = galaxyWatch({
-      galaxy,
-      pollMs,
-      brand,
-      editRecord: async (id, edit) => {
-        const bound = await harness?.snapshot(Binding, id, context);
-        return editRecord({ galaxy, pageId: bound?.pageId }, edit);
-      },
-    });
-    const extension = agentExtension({
-      brand,
-      galaxy,
-      clients: (signal) => ({
-        galaxy: connectGalaxy({ ...galaxyOptions, signal }),
-        web: connectWeb(signal),
-        ops: galaxyOps({ ...galaxyOptions, root: galaxy.root, signal }),
-        python: { ...python, run: (code) => python.run(code, signal) },
-      }),
-      artifacts: async (id, ctx) => {
-        const conversation = await harness!.conversation(id, ctx);
-        return conversation ? artifactsIn(conversation, ctx) : [];
-      },
-      watched: (id, ctx) => watchedBy(harness!, id, ctx),
-      tools: agentTools(skills, flavor),
-      capabilities,
-      secrets: () =>
-        [current.apiKey, config.galaxy_key].filter((s): s is string => typeof s === "string"),
-      prompt: ({ model, provider, datasetId }) => {
-        const sections = flavor?.promptSections?.({ model, provider, datasetId }) ?? {};
-        return [
-          systemText({
-            name: brand.name,
-            model,
-            provider,
-            galaxyStatus,
-            afterIdentity: sections.afterIdentity,
-            terminology: sections.terminology,
-            galaxyRoot: galaxy.root,
-          }),
-          skills.routerText(),
-          ...(sections.afterRouter ?? []),
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-      },
-      ask,
-      watch,
-    });
     const registry = createRegistry();
-    for (const installed of extensions ?? [extension]) registry.install(installed);
-    harness = await Harness.open(
+    for (const installed of extensions) registry.install(installed);
+    const harness = await Harness.open(
       storage,
       {
         models,
@@ -285,7 +222,7 @@ export class Runtime {
   }
 
   private get agent() {
-    return { model: this.model, maxTurns: this.current.config.max_steps || MAX_STEPS };
+    return { model: this.model, maxTurns: this.current.config.max_steps || MAX_TURNS };
   }
 
   /** The key the model is reached with, for a brain that scrubs it from what it shows. */
@@ -349,13 +286,6 @@ export class Runtime {
   /** The conversation this history continues, or a new one. */
   async continuing(placement: Placement): Promise<Conversation> {
     return (await this.kept(placement)) ?? this.create(placement);
-  }
-
-  /**
-   * The brand's records attached to the launch history, for a session this browser no longer keeps.
-   */
-  records(historyId: string | undefined): Promise<RecordSummary[]> {
-    return historyId ? recordsOn(this.galaxy, historyId, this.brand) : Promise.resolve([]);
   }
 
   /**
@@ -589,20 +519,6 @@ function placed(pending: Pending): EntryDraft {
     ...(pending.entry?.data === undefined ? {} : { data: pending.entry.data }),
     model: [message],
   };
-}
-
-/** Galaxy work the conversation watches, with the state its watch last read. */
-export async function watchedBy(
-  harness: Harness,
-  conversationId: ConversationId,
-  ctx: Chord,
-): Promise<Watched[]> {
-  const { tasks } = await harness.inspect(ctx);
-  return tasks.flatMap(({ record }) => {
-    if (record.kind !== WATCH_TASK || record.conversationId !== conversationId) return [];
-    const state = (record.state as { checkpoint?: { state?: string } }).checkpoint?.state;
-    return [{ ...(record.input as unknown as Watched), ...(state ? { state } : {}) }];
-  });
 }
 
 /**

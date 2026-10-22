@@ -5,7 +5,7 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 
 import type { ChatEvent } from "./events";
-import type { GalaxyStatus } from "./prompt";
+import type { GalaxyStatus } from "./galaxy-status";
 import type { Placement, RuntimeConfig } from "./runtime";
 import type { SessionDocument } from "./saved";
 import type { RecordSummary } from "./notebook";
