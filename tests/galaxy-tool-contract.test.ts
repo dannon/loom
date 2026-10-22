@@ -5,11 +5,10 @@ import { allOperations } from "@galaxyproject/galaxy-ops";
 import { format } from "prettier";
 import { createGalaxyOpsToolSource } from "../extensions/orbit/galaxy-ops-tools";
 
-// The browser offers its Galaxy tools from a galaxy-ops fork; Orbit runs the
-// same operations in-process from galaxy-ops itself. Which tools both shells
-// have, which only the browser has, and where their parameters differ is pinned
-// here, so a tool or parameter appearing on one side only is a reviewed change,
-// not a surprise.
+// The browser worker runs Orbit's brain, so its Galaxy tools are galaxy-ops' operations run
+// in-process, as Orbit's are, plus the few the browser shell adds. Which tools the browser offers,
+// which are its own, and where an extra's parameters differ from galaxy-ops' Node operation is
+// pinned here, so a tool appearing or a parameter moving is a reviewed change, not a surprise.
 
 const ROOT = join(__dirname, "..");
 const BROWSER = join(ROOT, "browser");
@@ -45,14 +44,8 @@ const LOOM_BRIDGING = {
   wraps: ["update_page(level-aware section edit)", "list_jobs(one history, paged)"],
 };
 
-/** Parameters and tools Orbit lacks until galaxy-ops ships them: none since galaxy-ops 0.5.0. */
-const UPSTREAM_PENDING: readonly string[] = [];
-
-/** galaxy-ops operations this tree's browser does not offer yet: none since its fork has them. */
-const BROWSER_PENDING: readonly string[] = [];
-
-// Parameters and descriptions are the tools Orbit registers: root's galaxy-ops, the
-// upstream of the browser's fork, rendered by the default source with Loom's bridges in.
+// Parameters are the tools Orbit registers: root's galaxy-ops, rendered by the default source with
+// Loom's bridges in.
 const orbitTools = createGalaxyOpsToolSource().tools();
 const upstreamParams = new Map(
   orbitTools.map((tool) => [
@@ -60,10 +53,6 @@ const upstreamParams = new Map(
     Object.keys((tool.parameters as { properties?: object }).properties ?? {}),
   ]),
 );
-const upstreamSummary = new Map(orbitTools.map((tool) => [tool.name, tool.description]));
-
-/** Only the browser's fork says these; they wait for galaxy-ops to be upstreamed. */
-const FORK_ONLY: readonly { tool: string; param: string; in: "parameters" | "description" }[] = [];
 
 function paramDifferences() {
   const out: Record<string, { browserOnly: string[]; upstreamOnly: string[] }> = {};
@@ -78,7 +67,7 @@ function paramDifferences() {
   return out;
 }
 
-describe("the Galaxy tool contract between the browser and Orbit", () => {
+describe("the browser's Galaxy tools against Orbit's", () => {
   it("pins the shared tools, the browser-only tools and the known differences", async () => {
     const contract = {
       sources: {
@@ -91,30 +80,15 @@ describe("the Galaxy tool contract between the browser and Orbit", () => {
       olitFlavorOnly: [...olitOnly].sort(),
       orbitOnly: opNames.filter((n) => !browserNames.includes(n)).sort(),
       orbitBridging: LOOM_BRIDGING,
-      upstreamPending: UPSTREAM_PENDING,
-      browserPending: BROWSER_PENDING,
-      knownDifferences: { parameters: paramDifferences(), forkOnly: FORK_ONLY },
+      knownDifferences: { parameters: paramDifferences() },
     };
     // Written as prettier would, so `prettier --check .` passes on the golden.
     const json = await format(JSON.stringify(contract), { parser: "json", printWidth: 100 });
     await expect(json).toMatchFileSnapshot("__surface__/galaxy-tool-contract.json");
   });
 
-  it("leaves Orbit no Galaxy operation the browser lacks, past the ones it has pending", () => {
+  it("leaves Orbit no Galaxy operation the browser lacks", () => {
     // Computed from galaxy-ops itself, so this holds by source, not by the golden alone.
-    expect(opNames.filter((n) => !browserNames.includes(n)).sort()).toEqual(BROWSER_PENDING);
-  });
-
-  it("finds each fork-only field in the browser and not upstream", () => {
-    for (const { tool, param, in: where } of FORK_ONLY) {
-      const browser = browserTools.get(tool)!;
-      if (where === "parameters") {
-        expect(Object.keys(browser.parameters.properties ?? {})).toContain(param);
-        expect(upstreamParams.get(tool)).not.toContain(param);
-      } else {
-        expect(browser.description).toContain(param);
-        expect(upstreamSummary.get(tool)).not.toContain(param);
-      }
-    }
+    expect(opNames.filter((n) => !browserNames.includes(n))).toEqual([]);
   });
 });

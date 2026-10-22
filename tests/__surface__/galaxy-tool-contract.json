@@ -56,14 +56,21 @@
   ],
   "browserOnly": [
     "ena_runs",
-    "finish",
+    "galaxy_invocation_check_all",
+    "galaxy_invocation_check_one",
+    "galaxy_invocation_record",
+    "galaxy_job_record",
+    "galaxy_read_output",
     "get_visualization",
     "get_visualization_details",
     "get_visualization_options",
     "gtn_fetch",
     "gtn_search",
+    "lesson_propose",
+    "lessons_search",
     "lineage_report",
     "list_visualizations",
+    "loom_propose",
     "notebook_resume",
     "organize_datasets",
     "run_python",
@@ -73,12 +80,15 @@
     "vega_dataset"
   ],
   "olitFlavorOnly": [
+    "get_user_tool",
     "get_visualization",
     "get_visualization_details",
     "get_visualization_options",
     "list_visualizations",
+    "notebook_resume",
     "save_visualization",
     "show_visualization",
+    "upload_file",
     "vega_dataset"
   ],
   "orbitOnly": [],
@@ -86,20 +96,15 @@
     "tools": ["galaxy_read_output"],
     "wraps": ["update_page(level-aware section edit)", "list_jobs(one history, paged)"]
   },
-  "upstreamPending": [],
-  "browserPending": [],
   "knownDifferences": {
     "parameters": {
-      "list_jobs": {
-        "browserOnly": ["state", "date_range_min", "date_range_max", "order_by", "view"],
-        "upstreamOnly": []
-      },
-      "download_dataset": {
+      "get_invocations": {
         "browserOnly": [],
-        "upstreamOnly": ["file_path", "use_default_filename", "require_ok_state"]
+        "upstreamOnly": ["offset", "sort_by", "sort_desc", "include_terminal"]
       },
-      "upload_file": { "browserOnly": ["file_name", "file_type", "dbkey"], "upstreamOnly": [] }
-    },
-    "forkOnly": []
+      "get_tool_details": { "browserOnly": [], "upstreamOnly": ["tool_version"] },
+      "get_workflow_input_template": { "browserOnly": [], "upstreamOnly": ["version"] },
+      "get_job_logs": { "browserOnly": [], "upstreamOnly": ["log_bytes"] }
+    }
   }
 }
