@@ -620,12 +620,37 @@ export function proposalSightings(content: string): ProposalSighting[] {
 }
 
 /**
+ * What reading this proposal's block back would complain about; empty when it
+ * reads cleanly. The writer and the reader share limits, but checking through
+ * the reader itself is what keeps Orbit from saving a proposal that /pending
+ * and /approve can't load (#677).
+ */
+export function proposalReadBackProblems(p: Proposal): string[] {
+  let rendered: string;
+  try {
+    rendered = renderProposalBlock(p);
+  } catch (err) {
+    return [(err as Error).message];
+  }
+  const blocks = findProposalBlocks(rendered);
+  if (blocks.length !== 1) return ["it doesn't read back as one proposal block"];
+  const [block] = blocks;
+  if (block.errors.length > 0) return block.errors;
+  return block.proposal ? [] : ["it doesn't read back as a proposal"];
+}
+
+/**
  * Append a new proposal block. Refuses an id the notebook already has: a
- * proposal is written once, and a changed one is a new proposal.
+ * proposal is written once, and a changed one is a new proposal. Refuses one
+ * that wouldn't read back, too, rather than save it unusable.
  */
 export function appendProposalBlock(content: string, p: Proposal): string {
   if (findProposalBlocks(content).some((b) => b.proposalId === p.proposalId)) {
     throw new Error(`proposal ${p.proposalId} is already in the notebook`);
+  }
+  const problems = proposalReadBackProblems(p);
+  if (problems.length > 0) {
+    throw new Error(`proposal ${p.proposalId} wouldn't read back: ${problems.join("; ")}`);
   }
   return appendBlock(content, renderProposalBlock(p).trimEnd().split("\n"));
 }

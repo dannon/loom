@@ -7,7 +7,10 @@ import {
   renderProposalBlock,
   setProposalSpecRevision,
 } from "../extensions/orbit/notebook-writer";
-import { MAX_PROPOSAL_FIELD } from "../extensions/orbit/registry-proposal";
+import {
+  MAX_PROPOSAL_FIELD,
+  MAX_PROPOSAL_OVERRIDES_FIELD,
+} from "../extensions/orbit/registry-proposal";
 import { queryTabularProposal, toolProposal } from "./registry-proposal-fixtures";
 
 const NOTEBOOK = "# Analysis\n\n## Plan A: QC [remote]\n\n- [ ] 1. Trim {#plan-a-step-1}\n";
@@ -109,6 +112,31 @@ describe("loom-proposal field sizes (#677)", () => {
     const [block] = findProposalBlocks(appendProposalBlock(NOTEBOOK, p));
     expect(block.errors).toEqual([]);
     expect(block.proposal).toEqual(p);
+  });
+
+  it("refuses to write overrides its own reader couldn't read, naming the field and limit", () => {
+    const p = queryTabularProposal({
+      overrides: [
+        { param: "sqlquery", value: "x".repeat(MAX_PROPOSAL_OVERRIDES_FIELD), rationale: "big" },
+      ],
+    });
+    expect(() => appendProposalBlock(NOTEBOOK, p)).toThrow(
+      new RegExp(
+        `overrides is too long \\(\\d+ characters; the limit is ${MAX_PROPOSAL_OVERRIDES_FIELD}\\)`,
+      ),
+    );
+  });
+
+  it("refuses a label over the tight cap at write time; the reader just drops it", () => {
+    const p = toolProposal({ label: "x".repeat(MAX_PROPOSAL_FIELD + 1) });
+    expect(() => appendProposalBlock(NOTEBOOK, p)).toThrow(
+      `label is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
+    );
+    const [block] = findProposalBlocks(renderProposalBlock(p));
+    expect(block.proposal?.label).toBeUndefined();
+    expect(block.errors).toEqual([
+      `label is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
+    ]);
   });
 });
 

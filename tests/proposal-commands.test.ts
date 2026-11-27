@@ -20,13 +20,13 @@ import {
   renderProposalBlock,
   withNotebookLock,
 } from "../extensions/orbit/notebook-writer";
-import { liveApproval } from "../extensions/orbit/registry-proposal";
+import { liveApproval, MAX_PROPOSAL_OVERRIDES_FIELD } from "../extensions/orbit/registry-proposal";
 import {
   closeSessionRegistry,
   openSessionRegistry,
   type SessionRegistry,
 } from "../extensions/orbit/registry-runtime";
-import { RegistryStore } from "../extensions/orbit/registry";
+import { canonicalJson, RegistryStore, sha256Hex } from "../extensions/orbit/registry";
 import type { TemplateSnapshot } from "../extensions/orbit/registry-submitter";
 import { SERVER, tmpAnalysisDir } from "./registry-fixtures";
 import { datatypeAccepts, TemplateUnavailableError } from "../extensions/orbit/registry-templates";
@@ -36,6 +36,7 @@ import {
   MANIFEST_ID,
   NANOPLOT_ID,
   NANOPLOT_SNAPSHOT,
+  QUERY_TABULAR_ID,
   QUERY_TABULAR_SNAPSHOT,
   queryTabularProposal,
   TOOL_ID,
@@ -505,7 +506,7 @@ describe("map-over through loom_propose and /approve (#615)", () => {
   });
 });
 
-describe("long overrides through /pending and /approve (#677)", () => {
+describe("long overrides through /pending, /approve and loom_propose (#677)", () => {
   beforeEach(() => {
     snapshot = QUERY_TABULAR_SNAPSHOT;
   });
@@ -547,6 +548,33 @@ describe("long overrides through /pending and /approve (#677)", () => {
       (a) => a.approval?.proposal_id === "prop-abc123",
     );
     expect(restored?.approval?.spec_snapshot.overrides).toEqual(expected);
+  });
+
+  it("refuses overrides past the cap at proposal time, and writes and freezes nothing", async () => {
+    const huge = "SELECT 1;\n".repeat(MAX_PROPOSAL_OVERRIDES_FIELD / 10);
+    const r = await propose(
+      deps(),
+      params({
+        target: { kind: "tool", id: QUERY_TABULAR_ID },
+        inputs: [{ slot: "tables_0|table", src: "hda", id: "0a1b2c3d4e5f6071" }],
+        overrides: [{ param: "sqlquery", value: huge, rationale: "the whole query" }],
+        predicate: { kind: "exists_with_ext", ext: "tabular" },
+      }),
+    );
+    expect(r).toEqual({
+      ok: false,
+      problems: [
+        expect.stringMatching(
+          new RegExp(
+            `overrides is too long \\(\\d+ characters; the limit is ${MAX_PROPOSAL_OVERRIDES_FIELD}\\)`,
+          ),
+        ),
+      ],
+    });
+    expect(notebook()).toBe(NOTEBOOK);
+    expect(activity()).toEqual([]);
+    const digest = sha256Hex(canonicalJson(QUERY_TABULAR_SNAPSHOT.body));
+    expect(session!.store.getTemplate(digest)).toBeUndefined();
   });
 });
 
