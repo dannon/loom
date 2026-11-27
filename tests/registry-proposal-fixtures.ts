@@ -313,3 +313,132 @@ export const CONVERTERS = [
 
 /** Scott's run manifest (#618): a TSV, not reads. */
 export const MANIFEST_ID = "f9cad7b01a472135e3710fbaac96b25c";
+
+export const QUERY_TABULAR_ID =
+  "toolshed.g2.bx.psu.edu/repos/iuc/query_tabular/query_tabular/3.3.2";
+
+const tableOptions = [
+  { name: "table_name", type: "text" },
+  { name: "column_names_from_first_line", type: "boolean" },
+  { name: "load_named_columns", type: "boolean" },
+  { name: "col_names", type: "text" },
+  { name: "pkey_autoincr", type: "text" },
+  { name: "indexes", type: "text" },
+  { name: "unique", type: "text" },
+];
+
+/** Query Tabular as usegalaxy.eu describes it, trimmed to what #677's proposal sets. */
+export const QUERY_TABULAR_SNAPSHOT: TemplateSnapshot = {
+  version: "3.3.2",
+  body: {
+    id: QUERY_TABULAR_ID,
+    name: "Query Tabular",
+    version: "3.3.2",
+    inputs: [
+      { name: "workdb", type: "text" },
+      {
+        name: "tables",
+        type: "repeat",
+        inputs: [
+          { name: "table", type: "data", extensions: ["tabular"] },
+          { name: "tbl_opts", type: "section", inputs: tableOptions },
+        ],
+      },
+      { name: "sqlquery", type: "text" },
+      {
+        name: "query_result",
+        type: "section",
+        inputs: [{ name: "header", type: "boolean" }],
+      },
+      { name: "save_db", type: "boolean" },
+    ],
+  },
+};
+
+/**
+ * A multi-line SQL query of about 3,100 characters, near the size of the one in
+ * #677: per-sample summaries over two joined tables.
+ */
+export const LONG_SQL = (() => {
+  const metrics = Array.from({ length: 31 }, (_, i) => `m${String(i + 1).padStart(2, "0")}`);
+  return [
+    "WITH joined AS (",
+    "  SELECT s.sample_id, s.condition, s.batch, c.gene_id, c.count",
+    "  FROM samples AS s",
+    "  JOIN counts AS c ON c.sample_id = s.sample_id",
+    "  WHERE c.count IS NOT NULL AND s.condition IN ('control', 'treated')",
+    ")",
+    "SELECT sample_id, condition, batch,",
+    ...metrics.map(
+      (m) =>
+        `  SUM(CASE WHEN gene_id LIKE '${m}%' AND count > 0 THEN count ELSE 0 END) AS ${m}_total,`,
+    ),
+    "  COUNT(DISTINCT gene_id) AS genes_seen",
+    "FROM joined",
+    "GROUP BY sample_id, condition, batch",
+    "HAVING COUNT(DISTINCT gene_id) > 10",
+    "ORDER BY condition, batch, sample_id;",
+  ].join("\n");
+})();
+
+/**
+ * The proposal from #677: Query Tabular over two tables with 17 overrides,
+ * one of them a ~3 KB SQL query, so the serialised `overrides` field comes to
+ * about 5 KB -- past the 4,096 characters 0.9.1's reader would take.
+ */
+export function queryTabularProposal(over: Partial<Proposal> = {}): Proposal {
+  const table = (i: number, name: string, cols: string) => [
+    {
+      param: `tables_${i}|tbl_opts|table_name`,
+      value: name,
+      rationale: `the query refers to it as ${name}`,
+    },
+    {
+      param: `tables_${i}|tbl_opts|column_names_from_first_line`,
+      value: true,
+      rationale: "the file has a header row",
+    },
+    {
+      param: `tables_${i}|tbl_opts|load_named_columns`,
+      value: false,
+      rationale: "every column is needed",
+    },
+    {
+      param: `tables_${i}|tbl_opts|col_names`,
+      value: cols,
+      rationale: "names the query uses, in file order",
+    },
+    {
+      param: `tables_${i}|tbl_opts|pkey_autoincr`,
+      value: "",
+      rationale: "no surrogate key is needed",
+    },
+    {
+      param: `tables_${i}|tbl_opts|indexes`,
+      value: "sample_id",
+      rationale: "the join is on sample_id",
+    },
+    {
+      param: `tables_${i}|tbl_opts|unique`,
+      value: "",
+      rationale: "sample_id repeats across genes",
+    },
+  ];
+  return toolProposal({
+    label: "Per-sample count summaries",
+    target: { kind: "tool", tool_id: QUERY_TABULAR_ID, version: "unpinned" },
+    inputs: [
+      { slot: "tables_0|table", src: "hda", id: "0a1b2c3d4e5f6071" },
+      { slot: "tables_1|table", src: "hda", id: "1b2c3d4e5f607182" },
+    ],
+    overrides: [
+      ...table(0, "samples", "sample_id,condition,batch"),
+      ...table(1, "counts", "sample_id,gene_id,count"),
+      { param: "sqlquery", value: LONG_SQL, rationale: "per-sample totals for each metric prefix" },
+      { param: "query_result|header", value: true, rationale: "keep column names in the output" },
+      { param: "save_db", value: false, rationale: "only the query result is needed" },
+    ],
+    predicate: { kind: "exists_with_ext", ext: "tabular" },
+    ...over,
+  });
+}

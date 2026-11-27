@@ -36,6 +36,8 @@ import {
   MANIFEST_ID,
   NANOPLOT_ID,
   NANOPLOT_SNAPSHOT,
+  QUERY_TABULAR_SNAPSHOT,
+  queryTabularProposal,
   TOOL_ID,
   TOOL_SNAPSHOT,
   toolProposal,
@@ -500,6 +502,51 @@ describe("map-over through loom_propose and /approve (#615)", () => {
     const r = await approveCommand(deps(), `${id} --yes`);
     expect(r.message).toMatch(/^Approved /);
     expect(r.message).toMatch(/runs once per element/);
+  });
+});
+
+describe("long overrides through /pending and /approve (#677)", () => {
+  beforeEach(() => {
+    snapshot = QUERY_TABULAR_SNAPSHOT;
+  });
+
+  it("reads and approves the Query Tabular proposal 0.9.1 saved, its overrides intact", async () => {
+    const p = queryTabularProposal();
+    expect(JSON.stringify(p.overrides).length).toBeGreaterThan(4096);
+    // The block as 0.9.1 wrote it: same renderer, no size check on the way out.
+    fs.writeFileSync(nb, NOTEBOOK + "\n" + renderProposalBlock(p));
+
+    const pending = await pendingCommand(deps());
+    expect(pending.message).not.toMatch(/can't be read/);
+    expect(pending.message).toMatch(/prop-abc123 -- not approved/);
+
+    const reply = await approveCommand(deps(), "prop-abc123 --yes");
+    expect(reply.message).toMatch(/^Approved prop-abc123/);
+    const expected = p.overrides.map(({ param, value, rationale }) => ({
+      param,
+      value,
+      rationale,
+    }));
+    expect(
+      liveApproval(session!.store.snapshot(), "prop-abc123")?.approval?.spec_snapshot.overrides,
+    ).toEqual(expected);
+
+    // And it survives the registry being read back from disk (as a restored
+    // approval, since a new session never inherits a live one).
+    closeSessionRegistry();
+    const reopened = openSessionRegistry({
+      analysisDir: dir,
+      sessionId: "s-b",
+      serverUrl: SERVER,
+      heartbeatMs: null,
+    });
+    session = reopened.session;
+    expect(session.unavailable).toBeUndefined();
+    expect(reopened.outcome?.kind).not.toBe("rejected");
+    const restored = Object.values(session.store.snapshot().attempts).find(
+      (a) => a.approval?.proposal_id === "prop-abc123",
+    );
+    expect(restored?.approval?.spec_snapshot.overrides).toEqual(expected);
   });
 });
 

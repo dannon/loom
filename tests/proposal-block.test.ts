@@ -7,7 +7,8 @@ import {
   renderProposalBlock,
   setProposalSpecRevision,
 } from "../extensions/orbit/notebook-writer";
-import { toolProposal } from "./registry-proposal-fixtures";
+import { MAX_PROPOSAL_FIELD } from "../extensions/orbit/registry-proposal";
+import { queryTabularProposal, toolProposal } from "./registry-proposal-fixtures";
 
 const NOTEBOOK = "# Analysis\n\n## Plan A: QC [remote]\n\n- [ ] 1. Trim {#plan-a-step-1}\n";
 
@@ -94,6 +95,20 @@ describe("loom-proposal block", () => {
     const legacy = written.replace("```orbit-", "```loom-");
     expect(legacy).not.toBe(written);
     expect(findProposalBlocks(legacy)).toHaveLength(1);
+  });
+});
+
+describe("loom-proposal field sizes (#677)", () => {
+  it("round-trips Query Tabular's 17 overrides, ~5 KB serialised with a ~3 KB SQL query", () => {
+    const p = queryTabularProposal();
+    const serialised = JSON.stringify(p.overrides).length;
+    expect(p.overrides).toHaveLength(17);
+    expect(serialised).toBeGreaterThan(MAX_PROPOSAL_FIELD);
+    expect(serialised).toBeGreaterThan(4500);
+    expect(serialised).toBeLessThan(5500);
+    const [block] = findProposalBlocks(appendProposalBlock(NOTEBOOK, p));
+    expect(block.errors).toEqual([]);
+    expect(block.proposal).toEqual(p);
   });
 });
 

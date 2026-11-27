@@ -23,6 +23,7 @@
 import type { RegistryStore } from "./registry";
 import {
   canonicalJson,
+  MAX_REGISTRY_STRING,
   normalizeServerUrl,
   parseSpec,
   sha256Hex,
@@ -110,7 +111,24 @@ export function targetId(t: { kind: TargetKind } & Partial<ProposalTarget>): str
 // Parsing the block's fields
 // ─────────────────────────────────────────────────────────────────────────────
 
-const MAX_FIELD = 4096;
+/**
+ * Longest a block field may be, in characters (`.length`). Every field but
+ * `overrides` is an id, a URL or a short bit of JSON, and most of them land in
+ * a registry string, so they share the registry's cap.
+ */
+export const MAX_PROPOSAL_FIELD = MAX_REGISTRY_STRING;
+
+/**
+ * `overrides` holds parameter values, and a value can be a whole SQL query or
+ * script: #677's Query Tabular proposal came to about 5 KB. Values are not
+ * capped in the registry, so this is ours: generous for a hand-sized query,
+ * small enough that a few dozen approvals still fit the registry's 4 MB.
+ */
+export const MAX_PROPOSAL_OVERRIDES_FIELD = 64 * 1024;
+
+export function proposalFieldLimit(key: string): number {
+  return key === "overrides" ? MAX_PROPOSAL_OVERRIDES_FIELD : MAX_PROPOSAL_FIELD;
+}
 const ID_TOKEN = /^[A-Za-z0-9._:/+@~-]{1,512}$/;
 
 /**
@@ -131,8 +149,9 @@ export function parseProposalFields(get: (key: string) => string | undefined): {
       if (required) errors.push(`${key} is missing`);
       return undefined;
     }
-    if (v.length > MAX_FIELD) {
-      errors.push(`${key} is too long`);
+    const limit = proposalFieldLimit(key);
+    if (v.length > limit) {
+      errors.push(`${key} is too long (${v.length} characters; the limit is ${limit})`);
       return undefined;
     }
     return v;
@@ -276,6 +295,14 @@ export function parseOverrides(v: unknown, errors: string[]): ProposalOverride[]
     }
     if (typeof x.rationale !== "string" || x.rationale.trim() === "") {
       errors.push(`overrides[${i}] (${x.param}) needs a rationale`);
+      return null;
+    }
+    // The registry stores a rationale as a string, so one past its cap would
+    // read here and then fail at /approve.
+    if (x.rationale.length > MAX_REGISTRY_STRING) {
+      errors.push(
+        `overrides[${i}] (${x.param}) has a rationale over ${MAX_REGISTRY_STRING} characters`,
+      );
       return null;
     }
     if (!("value" in x)) {
