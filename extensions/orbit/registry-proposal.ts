@@ -121,8 +121,10 @@ export const MAX_PROPOSAL_FIELD = MAX_REGISTRY_STRING;
 /**
  * `overrides` holds parameter values, and a value can be a whole SQL query or
  * script: #677's Query Tabular proposal came to about 5 KB. Values are not
- * capped in the registry, so this is ours: generous for a hand-sized query,
- * small enough that a few dozen approvals still fit the registry's 4 MB.
+ * capped in the registry, so this is ours: generous for a hand-sized query.
+ * It counts characters, so non-ASCII text can be up to three times that in
+ * bytes; each approval keeps a copy, and the store refuses a write past its
+ * 4 MB rather than save a registry it can't load.
  */
 export const MAX_PROPOSAL_OVERRIDES_FIELD = 64 * 1024;
 

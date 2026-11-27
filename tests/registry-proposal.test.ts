@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  MAX_REGISTRY_BYTES,
   RegistryStore,
   specRevision,
   canonicalJson,
@@ -709,6 +710,37 @@ describe("approve freezes and hashes (v3 §13)", () => {
     expect(result.spec.inputs).toEqual([
       { slot: "reads", src: "hda", id: "4b6e2f1a9c3d5e70", required: true },
     ]);
+  });
+
+  it("refuses an approval that would make the registry too big to read back", () => {
+    const s = store();
+    expect(approve(s, toolProposal({ proposalId: "prop-small1" })).ok).toBe(true);
+    const before = s.snapshot();
+    const onDisk = fs.readFileSync(s.registryPath, "utf-8");
+    const huge = toolProposal({
+      overrides: [{ param: "threads", value: "x".repeat(MAX_REGISTRY_BYTES), rationale: "r" }],
+    });
+    expect(() => approve(s, huge)).toThrow(
+      new RegExp(
+        `refusing to write: the registry would be \\d+ bytes, over the ${MAX_REGISTRY_BYTES}`,
+      ),
+    );
+    expect(s.snapshot()).toEqual(before);
+    expect(fs.readFileSync(s.registryPath, "utf-8")).toBe(onDisk);
+    // Still writable, and what's on disk still loads.
+    expect(approve(s, toolProposal({ proposalId: "prop-small2" })).ok).toBe(true);
+    s.close();
+    const next = new RegistryStore({
+      analysisDir: dir,
+      serverUrl: SERVER,
+      sessionId: "s-b",
+      fs,
+      clock,
+      pid: 101,
+    });
+    expect(next.open().kind).not.toBe("rejected");
+    expect(Object.keys(next.snapshot().attempts)).toHaveLength(2);
+    next.close();
   });
 
   it("refuses what validation refuses, and writes nothing", () => {
