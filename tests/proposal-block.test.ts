@@ -127,6 +127,20 @@ describe("loom-proposal field sizes (#677)", () => {
     );
   });
 
+  it("round-trips a value or label with a line or paragraph separator in it", () => {
+    // JSON.stringify leaves U+2028/U+2029 raw, and the line reader's `.` won't cross them.
+    const sql = "SELECT 1;\u2028SELECT 2;\u2029";
+    const p = queryTabularProposal({
+      label: "counts\u2028per sample",
+      overrides: [{ param: "sqlquery", value: sql, rationale: "pasted\u2028from a doc" }],
+    });
+    const content = appendProposalBlock(NOTEBOOK, p);
+    expect(content).not.toMatch(/[\u2028\u2029]/);
+    const [block] = findProposalBlocks(content);
+    expect(block.errors).toEqual([]);
+    expect(block.proposal).toEqual(p);
+  });
+
   it("refuses a label over the tight cap at write time; the reader just drops it", () => {
     const p = toolProposal({ label: "x".repeat(MAX_PROPOSAL_FIELD + 1) });
     expect(() => appendProposalBlock(NOTEBOOK, p)).toThrow(

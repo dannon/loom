@@ -575,13 +575,13 @@ export function renderProposalBlock(p: Proposal, harness: { specRevision?: strin
   ];
   if (p.label) lines.push(`label: ${escapeYaml(p.label)}`);
   lines.push(
-    `target: ${JSON.stringify(p.target)}`,
+    `target: ${lineJson(p.target)}`,
     blockLine("server_url", p.serverUrl),
     blockLine("history_id", p.historyId),
-    `inputs: ${JSON.stringify(p.inputs)}`,
-    `overrides: ${JSON.stringify(p.overrides)}`,
-    `predicate: ${JSON.stringify(p.predicate)}`,
-    `assertions: ${JSON.stringify(p.assertions)}`,
+    `inputs: ${lineJson(p.inputs)}`,
+    `overrides: ${lineJson(p.overrides)}`,
+    `predicate: ${lineJson(p.predicate)}`,
+    `assertions: ${lineJson(p.assertions)}`,
   );
   if (p.templateDigest) lines.push(blockLine("template_digest", p.templateDigest));
   if (p.createdAt) lines.push(blockLine("created_at", p.createdAt));
@@ -867,10 +867,21 @@ function parseSessionSummaryBlock(blockLines: string[]): SessionSummaryYaml | nu
  */
 function escapeYaml(value: string): string {
   // Quote if contains characters that would confuse the line parser.
-  if (/[:#"\\\u0000-\u001f\u007f-\u009f]/.test(value)) {
-    return JSON.stringify(value);
+  if (/[:#"\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+    return lineJson(value);
   }
   return value;
+}
+
+/**
+ * JSON that stays on one line for the block reader. `JSON.stringify` leaves
+ * U+2028 and U+2029 raw, and the reader's `.` doesn't match them, so a value
+ * pasted with one in it would make its whole line vanish.
+ */
+function lineJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 function unescapeYaml(value: string): string {
