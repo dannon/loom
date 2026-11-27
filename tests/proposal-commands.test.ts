@@ -36,6 +36,7 @@ import {
   MANIFEST_ID,
   NANOPLOT_ID,
   NANOPLOT_SNAPSHOT,
+  LONG_SQL,
   QUERY_TABULAR_ID,
   QUERY_TABULAR_SNAPSHOT,
   queryTabularProposal,
@@ -548,6 +549,37 @@ describe("long overrides through /pending, /approve and loom_propose (#677)", ()
       (a) => a.approval?.proposal_id === "prop-abc123",
     );
     expect(restored?.approval?.spec_snapshot.overrides).toEqual(expected);
+  });
+
+  it("proposes, approves and reloads a single SQL value longer than 4,096 characters", async () => {
+    // Override values aren't capped as registry strings; this pins that they never are.
+    const sql = LONG_SQL + "\n" + LONG_SQL.replace(/;$/, "") + ";";
+    expect(sql.length).toBeGreaterThan(4096);
+    const overrides = [{ param: "sqlquery", value: sql, rationale: "per-sample totals" }];
+    const r = await propose(
+      deps(),
+      params({
+        target: { kind: "tool", id: QUERY_TABULAR_ID },
+        inputs: [{ slot: "tables_0|table", src: "hda", id: "0a1b2c3d4e5f6071" }],
+        overrides,
+        predicate: { kind: "exists_with_ext", ext: "tabular" },
+      }),
+    );
+    if (!r.ok) throw new Error(r.problems.join("; "));
+    const id = r.proposal.proposalId;
+    expect((await approveCommand(deps(), `${id} --yes`)).message).toMatch(/^Approved /);
+
+    closeSessionRegistry();
+    session = openSessionRegistry({
+      analysisDir: dir,
+      sessionId: "s-b",
+      serverUrl: SERVER,
+      heartbeatMs: null,
+    }).session;
+    const attempt = Object.values(session.store.snapshot().attempts).find(
+      (a) => a.approval?.proposal_id === id,
+    );
+    expect(attempt?.approval?.spec_snapshot.overrides).toEqual(overrides);
   });
 
   it("refuses overrides past the cap at proposal time, and writes and freezes nothing", async () => {

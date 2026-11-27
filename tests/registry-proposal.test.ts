@@ -644,7 +644,22 @@ describe("parsing the block's fields", () => {
     ]);
   });
 
-  it("gives overrides room for a long value but keeps every other field at 4096 (#677)", () => {
+  const tooLong = (key: string, length: number, limit: number) =>
+    `${key} is too long (${length} characters; the limit is ${limit})`;
+  /** An overrides field of exactly `length` characters. */
+  const overridesOf = (length: number) => {
+    const overhead = JSON.stringify([{ param: "sqlquery", value: "", rationale: "r" }]).length;
+    return JSON.stringify([
+      { param: "sqlquery", value: "x".repeat(length - overhead), rationale: "r" },
+    ]);
+  };
+
+  it("keeps the limits at 4,096 characters, and 64 KB for overrides (#677)", () => {
+    expect(MAX_PROPOSAL_FIELD).toBe(4096);
+    expect(MAX_PROPOSAL_OVERRIDES_FIELD).toBe(64 * 1024);
+  });
+
+  it("reads overrides past 4,096 characters, up to and including the cap", () => {
     const sql = "SELECT 1;\n".repeat(1000);
     const overrides = JSON.stringify([{ param: "sqlquery", value: sql, rationale: "the query" }]);
     expect(overrides.length).toBeGreaterThan(MAX_PROPOSAL_FIELD);
@@ -652,27 +667,51 @@ describe("parsing the block's fields", () => {
     expect(ok.errors).toEqual([]);
     expect(ok.proposal?.overrides[0].value).toBe(sql);
 
-    const long = "x".repeat(MAX_PROPOSAL_FIELD + 1);
-    for (const key of ["step_anchor", "server_url", "inputs", "predicate"]) {
-      const { proposal, errors } = parseProposalFields((k) => ({ ...raw, [key]: long })[k]);
-      expect(proposal).toBeNull();
-      expect(errors).toContain(
-        `${key} is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
-      );
-    }
-    // A label is display only, so one that's too long is dropped, not fatal.
-    const labelled = parseProposalFields((k) => ({ ...raw, label: long })[k]);
-    expect(labelled.proposal?.label).toBeUndefined();
-    expect(labelled.errors).toEqual([
-      `label is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
-    ]);
+    const atCap = overridesOf(MAX_PROPOSAL_OVERRIDES_FIELD);
+    expect(atCap).toHaveLength(MAX_PROPOSAL_OVERRIDES_FIELD);
+    expect(parseProposalFields((k) => ({ ...raw, overrides: atCap })[k]).errors).toEqual([]);
+  });
 
-    const tooBig = JSON.stringify([
-      { param: "sqlquery", value: "x".repeat(MAX_PROPOSAL_OVERRIDES_FIELD), rationale: "r" },
+  it("refuses overrides one character past the cap, saying how long and what the limit is", () => {
+    const over = overridesOf(MAX_PROPOSAL_OVERRIDES_FIELD + 1);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, overrides: over })[k]);
+    expect(proposal).toBeNull();
+    expect(errors).toEqual([
+      tooLong("overrides", MAX_PROPOSAL_OVERRIDES_FIELD + 1, MAX_PROPOSAL_OVERRIDES_FIELD),
     ]);
-    expect(parseProposalFields((k) => ({ ...raw, overrides: tooBig })[k]).errors).toEqual([
-      `overrides is too long (${tooBig.length} characters; the limit is ${MAX_PROPOSAL_OVERRIDES_FIELD})`,
-    ]);
+  });
+
+  it.each([
+    "proposal_id",
+    "step_anchor",
+    "server_url",
+    "history_id",
+    "target",
+    "inputs",
+    "predicate",
+    "assertions",
+  ])("still refuses %s past 4,096 characters", (key) => {
+    const { proposal, errors } = parseProposalFields(
+      (k) => ({ ...raw, [key]: "x".repeat(MAX_PROPOSAL_FIELD + 1) })[k],
+    );
+    expect(proposal).toBeNull();
+    expect(errors).toContain(tooLong(key, MAX_PROPOSAL_FIELD + 1, MAX_PROPOSAL_FIELD));
+  });
+
+  it("takes a scalar field at exactly 4,096 characters", () => {
+    const anchor = "a".repeat(MAX_PROPOSAL_FIELD);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, step_anchor: anchor })[k]);
+    expect(errors).toEqual([]);
+    expect(proposal?.stepAnchor).toBe(anchor);
+  });
+
+  it("drops a label past 4,096 characters rather than refuse the proposal", () => {
+    // A label is display only, so an old block with a long one still reads.
+    const long = "x".repeat(MAX_PROPOSAL_FIELD + 1);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, label: long })[k]);
+    expect(proposal).not.toBeNull();
+    expect(proposal?.label).toBeUndefined();
+    expect(errors).toEqual([tooLong("label", MAX_PROPOSAL_FIELD + 1, MAX_PROPOSAL_FIELD)]);
   });
 
   it("bounds a rationale at what the registry will store, now overrides has room for one", () => {

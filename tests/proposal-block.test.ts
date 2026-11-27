@@ -141,16 +141,11 @@ describe("loom-proposal field sizes (#677)", () => {
     expect(block.proposal).toEqual(p);
   });
 
-  it("refuses a label over the tight cap at write time; the reader just drops it", () => {
+  it("refuses to write a label its reader would drop", () => {
     const p = toolProposal({ label: "x".repeat(MAX_PROPOSAL_FIELD + 1) });
     expect(() => appendProposalBlock(NOTEBOOK, p)).toThrow(
       `label is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
     );
-    const [block] = findProposalBlocks(renderProposalBlock(p));
-    expect(block.proposal?.label).toBeUndefined();
-    expect(block.errors).toEqual([
-      `label is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
-    ]);
   });
 });
 

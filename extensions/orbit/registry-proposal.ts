@@ -128,7 +128,7 @@ export const MAX_PROPOSAL_FIELD = MAX_REGISTRY_STRING;
  */
 export const MAX_PROPOSAL_OVERRIDES_FIELD = 64 * 1024;
 
-export function proposalFieldLimit(key: string): number {
+function proposalFieldLimit(key: string): number {
   return key === "overrides" ? MAX_PROPOSAL_OVERRIDES_FIELD : MAX_PROPOSAL_FIELD;
 }
 const ID_TOKEN = /^[A-Za-z0-9._:/+@~-]{1,512}$/;
