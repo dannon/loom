@@ -1,18 +1,26 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { truncateMiddle, utf8ByteLength } from "../shared/truncate-middle.js";
 
-const ROOT = join(__dirname, "..");
-
-// The port has to cut exactly where pi does, so pi's own function is the reference. Imported here
-// only: product code never reaches into pi's dist.
-type PiTruncate = { truncateMiddle: typeof truncateMiddle };
-const pi = (await import(
-  pathToFileURL(
-    join(ROOT, "node_modules/@earendil-works/pi-coding-agent/dist/core/tools/truncate.js"),
-  ).href
-)) as PiTruncate;
+// The port has to cut exactly where pi did. pi 1.7 dropped its truncateMiddle, so the reference is
+// pi 1.4.0's output for these exact inputs, recorded once in the fixture.
+type Result = ReturnType<typeof truncateMiddle>;
+type Row = [content: string, truncated: boolean, removedChars: number];
+const PI = JSON.parse(
+  readFileSync(join(__dirname, "fixtures/truncate-middle-pi-1.4.0.json"), "utf8"),
+) as {
+  cases: Record<"underCap" | "atCap" | "marker", Result>;
+  large: Omit<Result, "content"> & {
+    contentLength: number;
+    contentSha256: string;
+    head: string;
+    marker: string;
+    tail: string;
+  };
+  sweep: Record<string, { totalBytes: number; totalLines: number; byMaxBytes: Row[] }>;
+};
 
 const SAMPLES = {
   ascii: "plain ascii text\nwith two lines\n",
@@ -40,29 +48,37 @@ describe("truncateMiddle", () => {
   it("returns content under the cap unchanged", () => {
     const text = SAMPLES.ascii;
     const result = truncateMiddle(text, 1000);
-    expect(result).toEqual(pi.truncateMiddle(text, 1000));
+    expect(result).toEqual(PI.cases.underCap);
     expect(result).toMatchObject({ content: text, truncated: false, removedChars: 0 });
     expect(result.totalLines).toBe(2);
   });
 
   it("returns content exactly at the cap unchanged", () => {
     const text = "x".repeat(64);
-    expect(truncateMiddle(text, 64)).toEqual(pi.truncateMiddle(text, 64));
+    expect(truncateMiddle(text, 64)).toEqual(PI.cases.atCap);
     expect(truncateMiddle(text, 64).truncated).toBe(false);
   });
 
   it("cuts where pi cuts for every cap, including multibyte characters straddling both cuts", () => {
-    for (const text of Object.values(SAMPLES)) {
-      for (let max = 0; max <= utf8ByteLength(text) + 1; max++) {
-        expect(truncateMiddle(text, max), `${JSON.stringify(text)} at ${max}`).toEqual(
-          pi.truncateMiddle(text, max),
-        );
-      }
+    expect(Object.keys(PI.sweep)).toEqual(Object.keys(SAMPLES));
+    for (const [name, text] of Object.entries(SAMPLES)) {
+      const { totalBytes, totalLines, byMaxBytes } = PI.sweep[name];
+      expect(byMaxBytes).toHaveLength(utf8ByteLength(text) + 2);
+      byMaxBytes.forEach(([content, truncated, removedChars], max) => {
+        expect(truncateMiddle(text, max), `${JSON.stringify(text)} at ${max}`).toEqual({
+          content,
+          truncated,
+          removedChars,
+          totalBytes,
+          totalLines,
+        });
+      });
     }
   });
 
   it("writes pi's marker and keeps both ends", () => {
     const result = truncateMiddle("head-" + "m".repeat(100) + "-tail", 10);
+    expect(result).toEqual(PI.cases.marker);
     expect(result.content).toBe("head-…100 chars truncated…-tail");
     expect(result).toMatchObject({ truncated: true, removedChars: 100, totalBytes: 110 });
   });
@@ -77,7 +93,14 @@ describe("truncateMiddle", () => {
     );
     const cap = 20 * 1024;
     const result = truncateMiddle(text, cap);
-    expect(result).toEqual(pi.truncateMiddle(text, cap));
+    const { content, ...rest } = result;
+    const { contentLength, contentSha256, head, marker, tail, ...piRest } = PI.large;
+    expect(rest).toEqual(piRest);
+    expect(content.slice(0, head.length)).toBe(head);
+    expect(content).toContain(marker);
+    expect(content.slice(-tail.length)).toBe(tail);
+    expect(content).toHaveLength(contentLength);
+    expect(createHash("sha256").update(content).digest("hex")).toBe(contentSha256);
     expect(result.truncated).toBe(true);
     expect(utf8ByteLength(result.content)).toBeLessThanOrEqual(cap + 64);
   });
