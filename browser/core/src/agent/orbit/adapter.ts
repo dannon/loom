@@ -8,7 +8,6 @@
  * resolved at execute time from the conversation the call runs in, never captured at
  * registration, since one registration serves every conversation the worker attaches.
  */
-import { Type } from "@earendil-works/pi-ai";
 import type { ConversationId } from "@earendil-works/pi-durable";
 
 import type { GalaxyExtra } from "../../../../../extensions/orbit/galaxy-ops-tools";
@@ -53,7 +52,8 @@ export function adaptTool(tool: AgentTool, host: ShellToolHost): GalaxyTool {
     name: tool.name,
     label: tool.name,
     description: tool.description,
-    parameters: Type.Unsafe(tool.parameters),
+    // Plain JSON Schema: pi-host hands it to pi-schema as it is, and pi-schema validates any.
+    parameters: tool.parameters as unknown as GalaxyTool["parameters"],
     annotations: {
       readOnlyHint: !needs(tool).includes("write"),
       destructiveHint: tool.destructive === true,

@@ -87,6 +87,7 @@ export const Watching = defineDoc<{
   history: "latest",
   fork: "initial",
   initial: () => ({ active: false, recover: false }),
+  checkpointWhen: () => false,
 });
 
 export interface OrbitWatchOptions {

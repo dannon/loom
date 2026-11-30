@@ -94,6 +94,11 @@ function galaxy(
   };
 }
 
+/** A page event that lands a tool's result: the call has ended. */
+const toolResultLanded = (e: Message) =>
+  e.type === "message_end" &&
+  (e.entry as { model?: Array<{ role?: string }> } | undefined)?.model?.[0]?.role === "toolResult";
+
 /** The worker, booted from a fresh module graph, and what it has posted to the page. */
 async function worker(
   answers: Array<() => Response>,
@@ -341,11 +346,9 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     );
     await vi.waitFor(
       () =>
-        expect(
-          seen("events").some((m) =>
-            (m.events as Message[]).some((e) => e.type === "tool_execution_end"),
-          ),
-        ).toBe(true),
+        expect(seen("events").some((m) => (m.events as Message[]).some(toolResultLanded))).toBe(
+          true,
+        ),
       { timeout: 10_000 },
     );
   });
@@ -370,11 +373,9 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     send({ type: "stop" });
     await vi.waitFor(
       () =>
-        expect(
-          seen("events").some((m) =>
-            (m.events as Message[]).some((e) => e.type === "tool_execution_end"),
-          ),
-        ).toBe(true),
+        expect(seen("events").some((m) => (m.events as Message[]).some(toolResultLanded))).toBe(
+          true,
+        ),
       { timeout: 10_000 },
     );
     expect(seen("withdrawn")).toContainEqual({ type: "withdrawn", id: asked.id });

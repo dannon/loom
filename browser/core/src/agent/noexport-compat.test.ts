@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
-import { Type } from "@earendil-works/pi-ai";
+import { obj, str } from "@earendil-works/pi-schema";
 import {
   defineExtension,
   defineTool,
@@ -54,7 +54,7 @@ const brain = defineExtension({
     defineTool({
       name: "run_python",
       description: "Run Python code.",
-      parameters: Type.Object({ code: Type.String() }),
+      parameters: obj({ code: str() }, { open: true }),
       execute: async (args, _api, ctx) => ({
         output: [{ type: "text", text: await python.run(args.code, ctx.abortSignal) }],
       }),

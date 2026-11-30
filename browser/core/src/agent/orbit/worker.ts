@@ -13,7 +13,6 @@
 import {
   LiveDoc,
   MemoryStorage,
-  watchEvents,
   type Conversation,
   type ConversationId,
   type Storage,
@@ -47,7 +46,8 @@ import type { SessionReason } from "../pi-host";
 import type { Submission } from "@earendil-works/pi-durable";
 import { processTools } from "../processes";
 import { pythonTool } from "../python";
-import { artifactsIn, context, drawnEvents, Runtime, type Placement } from "../runtime";
+import { watchChat } from "../events";
+import { artifactsIn, context, Runtime, type Placement } from "../runtime";
 import type { AgentFlavor } from "../tools";
 import type { Python } from "../tool";
 import { adaptTool, galaxyExtras, granted, type ShellToolHost } from "./adapter";
@@ -299,14 +299,15 @@ async function enter(next: Conversation, reason: SessionReason) {
   conversation = next;
   held = undefined;
   const harness = runtime!.harness;
-  const stream = await watchEvents(harness, next.id, context);
-  post({ type: "events", events: await drawnEvents(next, [stream.snapshot], context) });
+  // The snapshot carries the whole history, so a compacted conversation is drawn whole.
+  const stream = await watchChat(harness, next, context);
+  post({ type: "events", events: [stream.snapshot] });
   stream.start(async (events) => {
-    post({ type: "events", events: await drawnEvents(next, events, context) });
+    post({ type: "events", events });
     if (events.some((e) => e.type === "run_end")) decline(next.id, true);
     await postHeld();
   });
-  detach = () => stream.stop();
+  detach = async () => stream.stop();
   await orbit!.host.attach(harness, next, context);
   await orbit!.host.start(reason);
   // After session_start, which clears it: the brain's history defaults (an upload, the init gate)

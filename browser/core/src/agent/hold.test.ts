@@ -100,8 +100,7 @@ const jobWatch = defineTask<{ id: string }, JobWatch, { state: string }>({
       const polls = (task.state.checkpoint as JobWatch).polls + 1;
       const polling = { status: "running" as const, checkpoint: { phase: "poll" as const, polls } };
       if (state !== "ok") {
-        await runtime.commit(() => polling, ctx);
-        await runtime.sleep(Date.now() + 5, ctx);
+        await runtime.sleepUntil(Date.now() + 5, polling.checkpoint, ctx);
         return;
       }
       const followUp = { id: `watch:job:${id}`, content: `${MARK} Galaxy job ${id} finished.` };

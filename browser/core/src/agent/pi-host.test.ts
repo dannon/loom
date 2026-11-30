@@ -729,7 +729,7 @@ describe("pi-host across conversations", () => {
           name: "slow",
           label: "Slow",
           description: "takes its time",
-          parameters: Type.Object({}),
+          parameters: obj({}, { open: true }),
           execute: async () => {
             await new Promise<void>((r) => (finish = r));
             return { content: [{ type: "text", text: "slow done" }], details: {} };
@@ -778,7 +778,7 @@ describe("pi-host across conversations", () => {
           name: "waits",
           label: "Waits",
           description: "runs until stopped",
-          parameters: Type.Object({}),
+          parameters: obj({}, { open: true }),
           execute: async (_id, _params, signal) => {
             started = true;
             await new Promise((_r, reject) =>
@@ -946,8 +946,8 @@ describe("pi-host's UI surface", () => {
         name: "echo",
         label: "Echo",
         description: "echoes n",
-        parameters: Type.Object({ n: Type.Number() }),
-        execute: async (_id, params) => {
+        parameters: obj({ n: num() }, { open: true }),
+        execute: async (_id, params: { n: number }) => {
           log.push(`${label} ran`);
           return { content: [{ type: "text", text: `echo ${params.n}` }], details: {} };
         },
@@ -962,11 +962,7 @@ describe("pi-host's UI surface", () => {
       const { models, model: agent } = await agentModels().connect(
         resolve({ ai_base_url: LLM, ai_model: "m", ai_api_key: "k" }),
       );
-      const harness = await Harness.open(
-        storage,
-        { models, registry, settings: { ...LOOP, maxTurns: 6 } },
-        ctx,
-      );
+      const harness = await Harness.open(storage, { models, registry, settings: LOOP }, ctx);
       opened.push(harness);
       return { host, harness, agent };
     }
@@ -975,7 +971,7 @@ describe("pi-host's UI surface", () => {
       (signal) => new Promise((r) => signal?.addEventListener("abort", () => r(undefined))),
     );
     const conversation = await first.harness.createConversation(
-      { ownership: { kind: "ownerless" }, agent: { model: first.agent } },
+      { ownership: { kind: "ownerless" }, agent: { model: first.agent, maxTurns: 6 } },
       ctx,
     );
     await first.host.attach(first.harness, conversation, ctx);
@@ -1005,7 +1001,7 @@ describe("pi-host's tools", () => {
       name: "lookup",
       label: "Lookup",
       description: "reads",
-      parameters: Type.Object({}),
+      parameters: obj({}, { open: true }),
       annotations: { readOnlyHint: true },
       execute: async () => ({ content: [{ type: "text", text: "found" }], details: {} }),
     });
@@ -1013,7 +1009,7 @@ describe("pi-host's tools", () => {
       name: "change",
       label: "Change",
       description: "writes",
-      parameters: Type.Object({}),
+      parameters: obj({}, { open: true }),
       annotations: { readOnlyHint: false, destructiveHint: true },
       execute: async () => ({ content: [], details: {} }),
     });
@@ -1021,7 +1017,7 @@ describe("pi-host's tools", () => {
       name: "secret",
       label: "Secret",
       description: "unreachable",
-      parameters: Type.Object({}),
+      parameters: obj({}, { open: true }),
       exposure: "hidden",
       execute: async () => ({ content: [], details: {} }),
     });
