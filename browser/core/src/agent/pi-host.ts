@@ -226,7 +226,7 @@ export interface PiHostOptions {
    */
   afterExecute?: (
     name: string,
-    result: { content: ToolResultMessage["content"]; details: unknown; isError: boolean },
+    result: { output: ToolResultMessage["content"]; details: unknown; isError: boolean },
     api: ToolExecutionApi,
     conversationId: ConversationId,
   ) => void | Promise<void>;

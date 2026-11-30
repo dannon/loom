@@ -13,4 +13,3 @@ export { isSessionDocument, SCHEMA, type SessionDocument } from "./saved";
 export * as tables from "./tables";
 export { fail, type Capability, type Context, type AgentTool, type Python } from "./tool";
 export type { AgentFlavor } from "./tools";
-export { isTerminal, outcomeOf } from "./watch";

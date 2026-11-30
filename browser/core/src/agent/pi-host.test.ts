@@ -620,9 +620,7 @@ describe("pi-host across conversations", () => {
     });
     // Another conversation is bound; the first one still runs a turn of its own.
     await host.attach(harness, await another(), ctx);
-    await (
-      await conversation.submit({ type: "input", content: "hi", whenIdle: "start" }, ctx)
-    ).wait(ctx);
+    await (await conversation.submit({ type: "input", content: "hi" }, ctx)).wait(ctx);
     await conversation.waitForIdle(ctx);
     // pi-durable words the block itself, since no hook of a bound conversation rewrote it.
     const [only, ...rest] = await results(conversation);
@@ -745,7 +743,7 @@ describe("pi-host across conversations", () => {
           void late.push({
             conversation: String(id),
             name: call.name,
-            text: textOf(result.content),
+            text: textOf(result.output),
           }),
       },
     });
@@ -805,7 +803,7 @@ describe("pi-host across conversations", () => {
     await host.shutdown("new");
     const marker = seq.length;
     const loose = await another();
-    await (await loose.submit({ type: "input", content: "hi", whenIdle: "start" }, ctx)).wait(ctx);
+    await (await loose.submit({ type: "input", content: "hi" }, ctx)).wait(ctx);
     await loose.waitForIdle(ctx);
     expect(seq.slice(marker)).toEqual([]);
     expect(notes.filter((n) => n.kind === "handler-error")).toEqual([]);
@@ -1066,7 +1064,7 @@ describe("pi-host's tools", () => {
           order.push("afterExecute");
           seen.push({
             name,
-            text: textOf(result.content),
+            text: textOf(result.output),
             callId: api.callId,
             conversation: String(conversationId),
           });

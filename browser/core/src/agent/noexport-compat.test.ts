@@ -2,7 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
+import { Type } from "@earendil-works/pi-ai";
 import {
+  defineExtension,
+  defineTool,
   MemoryStorage,
   SystemEntry,
   UsageDoc,
@@ -44,6 +47,21 @@ function stubFetch() {
 let python: Python = { run: async () => "42", write: async () => {}, read: async () => undefined };
 const opened: Runtime[] = [];
 
+/** A brain with one tool, run_python over `python`: what a save keeps doesn't depend on which. */
+const brain = defineExtension({
+  name: "noexport-test",
+  tools: [
+    defineTool({
+      name: "run_python",
+      description: "Run Python code.",
+      parameters: Type.Object({ code: Type.String() }),
+      execute: async (args, _api, ctx) => ({
+        output: [{ type: "text", text: await python.run(args.code, ctx.abortSignal) }],
+      }),
+    }),
+  ],
+});
+
 async function machine(
   storage: Storage = new MemoryStorage(),
   config: Partial<RuntimeConfig> = {},
@@ -52,7 +70,7 @@ async function machine(
   const runtime = await Runtime.open({
     storage,
     config: { galaxy_root: ROOT, ai_base_url: LLM, ai_model: "m", ai_api_key: "k", ...config },
-    python,
+    extensions: [brain],
   });
   opened.push(runtime);
   return runtime;

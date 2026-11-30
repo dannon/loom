@@ -429,14 +429,15 @@ describe("a compacted conversation, as the page draws it", () => {
     return drawn;
   }
 
+  // `say` writes each turn into the log; only the compaction's summary comes from the model.
   const WHOLE = [
     "user: first",
-    "reply: answer 1",
+    "reply: answer to first",
     "user: second",
-    "reply: answer 2",
+    "reply: answer to second",
     NOTICE,
     "user: third",
-    "reply: answer 4",
+    "reply: answer to third",
   ];
 
   it("shows every turn after a reload, the summary notice where the compaction landed", async () => {
