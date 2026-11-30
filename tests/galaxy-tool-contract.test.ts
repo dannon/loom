@@ -39,22 +39,24 @@ const opsVersion = (
   ) as { version: string }
 ).version;
 
-/** Galaxy tools Loom adds beside the operations, and the operations it widens. */
+/** Galaxy tools Loom adds beside the operations, and the operations it replaces with its own. */
 const LOOM_BRIDGING = {
-  tools: ["list_jobs", "get_job_logs", "galaxy_read_output"],
-  wraps: ["get_job_details(job_id)", "update_page(section, expect_hash)", "get_page(content_hash)"],
+  tools: ["galaxy_read_output"],
+  wraps: [
+    "update_page(level-aware section edit)",
+    "list_jobs(one history, paged)",
+    "get_job_logs(state, exit_code, uncut)",
+  ],
 };
 
-/** Parameters and tools Orbit lacks until galaxy-ops ships them. */
-const UPSTREAM_PENDING = [
-  "get_invocations.offset",
-  "get_invocations.sort_by",
-  "get_invocations.sort_desc",
-  "get_invocations.include_terminal",
-  "get_tool_details.tool_version",
-  "get_workflow_input_template.version",
-  "get_user_tool",
-];
+/** Parameters and tools Orbit lacks until galaxy-ops ships them: none since galaxy-ops 0.5.0. */
+const UPSTREAM_PENDING: readonly string[] = [];
+
+/**
+ * galaxy-ops 0.5.0 operations this tree's browser does not offer yet: it is still on the fork,
+ * and gets them with its move to npm galaxy-ops.
+ */
+const BROWSER_PENDING = ["get_job_logs", "get_user_tool", "list_jobs"];
 
 // Parameters and descriptions are the tools Orbit registers: root's galaxy-ops, the
 // upstream of the browser's fork, rendered by the default source with Loom's bridges in.
@@ -100,6 +102,7 @@ describe("the Galaxy tool contract between the browser and Orbit", () => {
       orbitOnly: opNames.filter((n) => !browserNames.includes(n)).sort(),
       orbitBridging: LOOM_BRIDGING,
       upstreamPending: UPSTREAM_PENDING,
+      browserPending: BROWSER_PENDING,
       knownDifferences: { parameters: paramDifferences(), forkOnly: FORK_ONLY },
     };
     // Written as prettier would, so `prettier --check .` passes on the golden.
@@ -107,9 +110,9 @@ describe("the Galaxy tool contract between the browser and Orbit", () => {
     await expect(json).toMatchFileSnapshot("__surface__/galaxy-tool-contract.json");
   });
 
-  it("leaves Orbit no Galaxy operation the browser lacks", () => {
+  it("leaves Orbit no Galaxy operation the browser lacks, past the ones it has pending", () => {
     // Computed from galaxy-ops itself, so this holds by source, not by the golden alone.
-    expect(opNames.filter((n) => !browserNames.includes(n))).toEqual([]);
+    expect(opNames.filter((n) => !browserNames.includes(n)).sort()).toEqual(BROWSER_PENDING);
   });
 
   it("finds each fork-only field in the browser and not upstream", () => {
