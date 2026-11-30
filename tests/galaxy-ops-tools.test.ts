@@ -356,6 +356,27 @@ describe("running an operation", () => {
     expect(result.details.galaxy.kind).toBe("dropped");
   });
 
+  // galaxy-ops 0.5.0 calls an unfollowed redirect a validation failure; Orbit keeps 0.3.1's kind.
+  it.each([
+    ["a 3xx with no Location", () => new Response(null, { status: 302 })],
+    [
+      "a 300, which the guard does not follow",
+      () => new Response(null, { status: 300, headers: { location: "/elsewhere" } }),
+    ],
+  ])("keeps %s a connection failure, in galaxy-ops' words", async (_name, reply) => {
+    recordGalaxy(reply);
+    const result = await toolFromOperation(op("get_collection_details")).execute(
+      "c1",
+      { collection_id: "9787c80789a9018e" },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(result.structuredContent).toMatchObject({ success: false, errorKind: "connection" });
+    expect(result.structuredContent.message).toContain("redirects are not followed");
+    expect(result.details.galaxy.kind).toBe("dropped");
+  });
+
   it("runs a policy's check, around and refused hooks", async () => {
     const seen = recordGalaxy(({ path }) =>
       path.endsWith("/contents") ? json({ err_msg: "nope" }, 400) : json([]),

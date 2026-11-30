@@ -19,8 +19,11 @@ import * as galaxyOps from "@galaxyproject/galaxy-ops";
 import {
   allOperations,
   describeOperation,
+  GalaxyConnectionError,
+  GalaxyValidationError,
   isPlainObject,
   laxenLikePydantic,
+  redirectRefusal,
   runWithEnvelope,
   spellParamNames,
   type AnyOperation,
@@ -129,6 +132,24 @@ export function parseInput(op: AnyOperation, input: GalaxyOpArgs): ParsedInput {
   return { ok: true, input: out };
 }
 
+/**
+ * galaxy-ops 0.5.0 refuses a redirect that reaches it as a validation failure: a 3xx the redirect
+ * guard hands back (no Location, or a status it does not follow) or a browser's opaque redirect.
+ * Galaxy never read such a request, but it is not an answer about the model's input either, so it
+ * stays what 0.3.1 made of it -- a connection failure, with the result-unknown advice and an open
+ * ledger entry -- keeping galaxy-ops' wording.
+ */
+function redirectAsConnection(error: unknown): unknown {
+  if (!(error instanceof GalaxyValidationError)) return error;
+  const http = error.http;
+  const unfollowed =
+    http?.redirectedTo !== undefined || error.message === redirectRefusal(null, undefined);
+  if (!unfollowed) return error;
+  const out = new GalaxyConnectionError(error.message, http?.status ?? undefined, error);
+  out.http = http;
+  return out;
+}
+
 // The envelope's `data` is whatever Galaxy sent, which pi's JsonValue cannot spell.
 const asToolResult = (result: ReturnType<typeof renderGalaxyResult>) =>
   result as unknown as AgentToolResult<GalaxyCallDetails>;
@@ -200,8 +221,8 @@ export function toolFromOperation(
                 try {
                   return await op.run(input, opCtx);
                 } catch (error) {
-                  thrown = error;
-                  throw error;
+                  thrown = redirectAsConnection(error);
+                  throw thrown;
                 }
               },
             };
