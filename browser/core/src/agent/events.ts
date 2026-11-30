@@ -13,6 +13,8 @@ import type {
   LiveState,
   RunFailureReason,
   SubmissionId,
+  TaskGraph,
+  TaskId,
   UsageState,
 } from "@earendil-works/pi-durable";
 
@@ -91,16 +93,40 @@ async function history(
   return found.sort((a, b) => a.id - b.id);
 }
 
+/** The conversation's live tasks in the graph, by id, with their kind. */
+function tasksOf(graph: TaskGraph, conversation: Conversation["id"]) {
+  const tasks = new Map<TaskId, string>();
+  for (const node of Object.values(graph.tasks)) {
+    if (node.conversationId === conversation) tasks.set(node.id, node.kind);
+  }
+  return tasks;
+}
+
 export async function watchChat(
-  harness: Pick<Harness, "observeConversation">,
+  harness: Pick<Harness, "observeConversation" | "observeTaskGraph" | "getTask">,
   conversation: Pick<Conversation, "id" | "entries">,
   ctx: Chord,
 ): Promise<ChatStream> {
   let before: ConversationView | undefined;
   let seen = new Set<EntryId>();
-  const pending: ChatEvent[][] = [];
+  // A batch, or the tasks that left the graph: their outcome is read when it is their turn.
+  const pending: Array<ChatEvent[] | Map<TaskId, string>> = [];
   let listener: ((events: readonly ChatEvent[]) => Promise<void>) | undefined;
   let draining = false;
+
+  /** A task_failed for each of `ended` that faulted or was orphaned, as pi's watchEvents had. */
+  const failures = async (ended: Map<TaskId, string>) => {
+    const events: ChatEvent[] = [];
+    for (const [id, kind] of ended) {
+      const outcome = (await harness.getTask(id, ctx).catch(() => undefined))?.state.outcome;
+      if (outcome?.status === "faulted") {
+        events.push({ type: "task_failed", kind, message: outcome.error.message });
+      } else if (outcome?.status === "orphaned") {
+        events.push({ type: "task_failed", kind, message: outcome.reason });
+      }
+    }
+    return events;
+  };
 
   const drain = async () => {
     if (draining || !listener) return;
@@ -108,7 +134,9 @@ export async function watchChat(
     try {
       while (pending.length && listener) {
         try {
-          await listener(pending.shift()!);
+          const next = pending.shift()!;
+          const events = Array.isArray(next) ? next : await failures(next);
+          if (events.length && listener) await listener(events);
         } catch (error) {
           console.warn("conversation events:", error);
         }
@@ -136,6 +164,31 @@ export async function watchChat(
     },
     ctx,
   );
+  // Task outcomes aren't in the conversation's view: a task that leaves the graph has ended.
+  let tasks: Map<TaskId, string> | undefined;
+  const graph = await harness
+    .observeTaskGraph(
+      {
+        advance: (call) => {
+          if (call.kind !== "value") return;
+          const now = tasksOf(call.value, conversation.id);
+          const ended = new Map([...(tasks ?? [])].filter(([id]) => !now.has(id)));
+          tasks = now;
+          if (ended.size) {
+            pending.push(ended);
+            void drain();
+          }
+        },
+        end: () => {},
+      },
+      ctx,
+    )
+    .catch((error: unknown) => {
+      observation.detach();
+      throw error;
+    });
+  // A call may come before the attachment resolves, and is newer than its value.
+  tasks ??= tasksOf(graph.value, conversation.id);
   before = observation.value;
   seen = new Set(before.entries.map((e) => e.id));
   const { live, inbox, agent, usage } = parts(before);
@@ -159,6 +212,7 @@ export async function watchChat(
       listener = undefined;
       pending.length = 0;
       observation.detach();
+      graph.detach();
     },
   };
 }
