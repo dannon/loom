@@ -238,8 +238,9 @@ describe("update_page", () => {
       expect(String(params.properties[key].description).trim()).not.toBe("");
       expect(params.properties[key].description).not.toBe(base.properties[key].description);
     }
+    // galaxy-ops' own description already covers section edits and expect_hash.
     const said = spellParamNames(describeOperation(updatePageOp), updatePageOp.input, snake);
-    expect(t.description.startsWith(`${said} `)).toBe(true);
+    expect(t.description).toBe(said);
     expect(t.description).not.toMatch(/MCP/);
   });
 });

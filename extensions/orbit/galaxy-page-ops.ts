@@ -142,7 +142,8 @@ const updatePageBridgeOp: Operation<
   },
 };
 
+// galaxy-ops' own description already covers section edits, expect_hash and the hash it answers
+// with; how this section edit differs is in the section fields' own words.
 export const updatePageBridge: GalaxyBridge = {
   op: updatePageBridgeOp as unknown as AnyOperation,
-  note: "To rewrite one section rather than the whole page, send section_heading and section_content instead of content. With expect_hash set to the content_hash get_page gave you, nothing is written if someone has edited the page in between. The reply carries the written page and its new content_hash.",
 };
