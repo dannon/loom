@@ -487,6 +487,10 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
         }
       },
       beforeStart: installRecord,
+      // A command that starts a run (/execute, /approve) lets held follow-ups go, as a message does.
+      beforeCommandInput: async (id) => {
+        if (conversation?.id === id) await runtime!.deliverHeld(conversation);
+      },
       // Only a submission has anything to capture; any other late call is just finished.
       onLateCompletion: (_id, call, result) =>
         isSubmissionTool(call.name) ? captureLateSubmission(call.id, call.name, result) : undefined,
@@ -618,7 +622,8 @@ export async function submitText(text: string): Promise<Submission | undefined> 
   const host = orbit.host;
   const command = text.startsWith("/") && host.commands.has(text.slice(1).split(" ")[0]);
   // The user's own message lets settled work start runs again, and what waited for it goes ahead
-  // of it; a command (/pending, say) isn't a message to the agent.
+  // of it; a command (/pending, say) isn't a message to the agent, but one that sends the agent a
+  // message lets them go just before it (beforeCommandInput).
   if (!command) await runtime!.deliverHeld(shown);
   return host.submit(text, { source: "interactive" });
 }

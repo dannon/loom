@@ -79,7 +79,10 @@ export interface OrbitBootOptions {
   tasks?: AnyTask[];
   /** What a reconcile that saw a run end wakes instead of polling: the bound conversation's watch. */
   pollWake?: () => void;
-  host?: Pick<PiHostOptions, "models" | "beforeStart" | "onLateCompletion" | "afterExecute">;
+  host?: Pick<
+    PiHostOptions,
+    "models" | "beforeStart" | "onLateCompletion" | "afterExecute" | "beforeCommandInput"
+  >;
 }
 
 export interface OrbitBoot {

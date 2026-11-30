@@ -230,6 +230,12 @@ export interface PiHostOptions {
     api: ToolExecutionApi,
     conversationId: ConversationId,
   ) => void | Promise<void>;
+  /**
+   * Called before a message a user's slash command sent (/execute's, say) goes to the
+   * conversation, as the shell does before a message the user typed: where held follow-ups are
+   * let go. Not for a message the brain sends on its own (auto-resume, a lifecycle follow-up).
+   */
+  beforeCommandInput?: (conversationId: ConversationId) => void | Promise<void>;
   /** sessionManager.getSessionId(); the conversation id by default. */
   sessionId?: () => string;
   phase?: () => HostPhase;
@@ -435,6 +441,8 @@ export function createPiHost(options: PiHostOptions): PiHost {
   const settleWaiters = new Map<ConversationId, Set<() => void>>();
   let run = freshRun(undefined);
   let lastPrompt = "";
+  /** How many of the user's slash commands are running now: what they send is the user's. */
+  let commanding = 0;
   let lastSystemPrompt = "";
   let lastOffered: string[] | undefined;
   let otherConversationNoted = false;
@@ -1717,6 +1725,8 @@ export function createPiHost(options: PiHostOptions): PiHost {
     const b = bound;
     if (!b) throw new Error("pi-host: attach() before submit()");
     const { source = "rpc", deliverAs } = opts;
+    // Read before any await: a command's sendUserMessage reaches here while the command runs.
+    const forCommand = source === "extension" && commanding > 0;
     // pi runs a registered /command before the input chain and never sends it to the model,
     // splitting the name from its arguments at the first space (agent-session.js prompt()). Text
     // the brain sends itself is not a command: pi's sendUserMessage skips this step.
@@ -1724,12 +1734,18 @@ export function createPiHost(options: PiHostOptions): PiHost {
       const space = text.indexOf(" ");
       const name = space === -1 ? text.slice(1) : text.slice(1, space);
       if (commands.has(name)) {
-        await command(name, space === -1 ? "" : text.slice(space + 1));
+        commanding += 1;
+        try {
+          await command(name, space === -1 ? "" : text.slice(space + 1));
+        } finally {
+          commanding -= 1;
+        }
         return undefined;
       }
     }
     const input = await emitInput(text, source, deliverAs);
     if (input.handled) return undefined;
+    if (forCommand) await options.beforeCommandInput?.(b.conversation.id);
     lastPrompt = input.text;
     // message_end(user) comes from the event stream once the entry lands, not from here: a
     // rejected or queued submission has not entered the loop, and Orbit's follow-up delivery
