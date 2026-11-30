@@ -763,8 +763,8 @@ describe("Orbit on pi-host", () => {
     const results = () =>
       conversation.context(ctx).then((c) => c.messages.filter((m) => m.role === "toolResult"));
     script.push(
-      // A plain JSON schema with prepareArguments, not TypeBox: pi-durable coerces "5" as it does
-      // for MCP tools, where Orbit's own TypeBox tools stay strict (the probe above).
+      // A plain JSON schema with prepareArguments, not TypeBox: pi-schema coerces "5" here just as
+      // it does for Orbit's TypeBox tools (the probe above), as pi-ai 1.7 does on the desktop.
       () => toolCall("get_histories", { limit: "5" }, "s1"),
       () => toolCall("get_history_contents", { history_id: "hbig" }, "s2"),
       // The id the model would copy out of the preview, read where the shim kept it.
