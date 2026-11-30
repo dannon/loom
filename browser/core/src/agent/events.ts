@@ -164,6 +164,9 @@ export async function watchChat(
     },
     ctx,
   );
+  // Straight away: the view's calls are dropped until `before` is set.
+  before = observation.value;
+  seen = new Set(before.entries.map((e) => e.id));
   // Task outcomes aren't in the conversation's view: a task that leaves the graph has ended.
   let tasks: Map<TaskId, string> | undefined;
   const graph = await harness
@@ -189,10 +192,9 @@ export async function watchChat(
     });
   // A call may come before the attachment resolves, and is newer than its value.
   tasks ??= tasksOf(graph.value, conversation.id);
-  before = observation.value;
-  seen = new Set(before.entries.map((e) => e.id));
-  const { live, inbox, agent, usage } = parts(before);
-  const newest = before.entries.at(-1)?.id;
+  // The snapshot is the view at attachment; what changed since is in `pending`, after it.
+  const { live, inbox, agent, usage } = parts(observation.value);
+  const newest = observation.value.entries.at(-1)?.id;
   const snapshot: ChatStream["snapshot"] = {
     type: "snapshot",
     entries: newest === undefined ? [] : await history(conversation, newest, ctx),
