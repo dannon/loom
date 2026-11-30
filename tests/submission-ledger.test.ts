@@ -293,6 +293,16 @@ describe("a submission's execute", () => {
     await runOp("upload_file_from_url", UPLOAD);
     expect(await submissionLedger().open(nb)).toMatchObject([{ state: "dispatched" }]);
   });
+
+  // galaxy-ops 0.5.0 calls a redirect that reaches it a validation failure; it is not a refusal.
+  it("keeps the entry open when a redirect came back unfollowed", async () => {
+    const nb = analysis();
+    setNotebookPath(nb);
+    recordGalaxy(() => new Response(null, { status: 302 }));
+    const result = await runOp("upload_file_from_url", UPLOAD);
+    expect(result.structuredContent).toMatchObject({ success: false, errorKind: "connection" });
+    expect(await submissionLedger().open(nb)).toMatchObject([{ state: "dispatched" }]);
+  });
 });
 
 describe("capture's side of the ledger", () => {
