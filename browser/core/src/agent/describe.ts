@@ -203,7 +203,8 @@ async function tools(flavor: AgentFlavor, brand: Brand) {
   );
   const extras = new Set(galaxyTools().map((t) => t.name));
   const galaxy = new Set(full.galaxy);
-  // Only an operation that declares one has it (galaxy-ops 0.3.1 declares none); the key stays.
+  // Schema 1 keeps every key the agents repo reads: an operation's declared result shape, or null
+  // (galaxy-ops 0.3.1 declares none).
   const declared = new Map(
     allOperations.map((op) => [op.name, (op as { result?: unknown }).result ?? null]),
   );
@@ -227,6 +228,7 @@ async function tools(flavor: AgentFlavor, brand: Brand) {
           "\n",
         ),
       ),
+      result: declared.get(tool.name) ?? null,
     };
   }
   return {
