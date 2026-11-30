@@ -649,7 +649,7 @@
     },
     {
       "name": "skills_fetch",
-      "description": "Load operational know-how from a skills repo. The system\nprompt's \"Skills repositories\" section lists the repos and the canonical paths\ninside each; a repo marked bundled there is read from the package, and any other\nis fetched and cached locally for 24h. If `repo` is omitted, the first enabled\nrepo is used (typically `galaxy-skills`).\n\n`repo: \"foundry\"` reads Galaxy workflow reference material bundled\nwith Orbit, always offline. It is deliberately absent from the router, so its\npaths are not listed there: a hint names the exact file when it becomes\nrelevant, and a wrong path answers with the entry points that do exist.",
+      "description": "Load operational know-how from a skills repo. The system\nprompt's \"Skills repositories\" section lists the repos and the canonical paths\ninside each; a repo marked bundled there is read from the package, and any other\nis fetched and cached locally for 24h. If `repo` is omitted, the first enabled\nrepo is used (typically `galaxy-skills`).\n\n`repo: \"orbit\"` reads Orbit's staging skills (ones that have not\nmoved to a permanent repo yet), listed in the router under that name. `repo: \"foundry\"` reads Galaxy workflow\nreference material bundled with Orbit. Both are always offline. The\nfoundry material is deliberately absent from the router, so its\npaths are not listed there: a hint names the exact file when it becomes\nrelevant, and a wrong path answers with the entry points that do exist.",
       "parameters": [
         "path",
         "repo"
@@ -748,6 +748,7 @@
     "Skills repositories (operational know-how)",
     "Configured repos",
     "galaxy-skills skills",
+    "orbit skills",
     "Execution: remote-only (Galaxy)",
     "Your standing instructions"
   ]

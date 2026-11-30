@@ -120,14 +120,14 @@ describe("the generated catalog", () => {
     expect(Object.keys(readBundledCatalog()!)).toEqual([DEFAULT.name, "orbit"]);
   });
 
-  it("names staging paths that resolve under the orbit repo and nowhere else", () => {
+  it("names staging paths that resolve under the orbit repo and nowhere else", async () => {
     const entries = readBundledCatalog()!.orbit;
     expect(entries.length).toBeGreaterThan(0);
     for (const entry of entries) {
       expect(entry.path).toMatch(/^skills\/.+\/SKILL\.md$/);
-      expect(readBundledRepoFile({ name: "orbit" }, entry.path).ok).toBe(true);
+      expect((await readBundledRepoFile({ name: "orbit" }, entry.path)).ok).toBe(true);
       // Same prefix as galaxy-skills, different owner: the mirror must not answer for it.
-      expect(readBundledRepoFile(DEFAULT, entry.path).ok).toBe(false);
+      expect((await readBundledRepoFile(DEFAULT, entry.path)).ok).toBe(false);
     }
   });
 });
