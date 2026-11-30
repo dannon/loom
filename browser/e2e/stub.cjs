@@ -631,10 +631,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { id });
     }
     // A history's contents are a list, as Galaxy answers them; h1 holds the dataset drives open on.
+    // Asked for with stats (galaxy-ops' get_history_contents), Galaxy wraps the list with a count.
     if (/^\/api\/histories\/[^/?]+\/contents/.test(url)) {
         const contents = url.startsWith("/api/histories/h1/")
             ? [{ id: "d1", hid: 1, name: "peptide.pdb", extension: "pdb", state: "ok", history_content_type: "dataset" }]
             : [];
+        if (String(req.headers.accept || "").includes("history.contents.stats")) {
+            return json(res, 200, { contents, stats: { total_matches: contents.length } });
+        }
         return json(res, 200, contents);
     }
     if (url.includes("/api/histories")) return json(res, 200, { id: "h1", name: "stub" });
