@@ -245,7 +245,8 @@ describe("update_page", () => {
 });
 
 describe("get_page", () => {
-  it("adds content_hash to galaxy-ops' own answer, keys and all", async () => {
+  // galaxy-ops 0.5.0 answers content_hash itself, so get_page is its op under Orbit's policy.
+  it("answers galaxy-ops' own page, content_hash and all, in one read", async () => {
     galaxyWithPage(markdownPage());
     const base = await runWithEnvelope(
       getPageOp,
@@ -256,8 +257,6 @@ describe("get_page", () => {
     const result = await runOp("get_page", { page_id: PAGE_ID });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([`GET /api/pages/${PAGE_ID}`]);
     const data = result.structuredContent.data as Record<string, unknown>;
-    // galaxy-ops 0.5.0 answers content_hash itself, over the same body.
-    expect(Object.keys(data)).toEqual(Object.keys(base.data as object));
     expect(data).toEqual(base.data);
     expect(data.content_hash).toBe(pageContentHash(BODY));
     expect(data).not.toHaveProperty("content");
@@ -293,11 +292,12 @@ describe("get_page", () => {
     );
   });
 
-  it("keeps galaxy-ops' parameters and says what content_hash is for", () => {
+  it("is galaxy-ops' own tool: its parameters and its words", () => {
     const t = opsTool("get_page");
     expect(t.parameters).toEqual(renderOperation(getPageOp).parameters);
-    const said = spellParamNames(describeOperation(getPageOp), getPageOp.input, snake);
-    expect(t.description.startsWith(`${said} `)).toBe(true);
-    expect(t.description).toContain("expect_hash");
+    expect(t.description).toBe(
+      spellParamNames(describeOperation(getPageOp), getPageOp.input, snake),
+    );
+    expect(t.description).toContain("content_hash");
   });
 });

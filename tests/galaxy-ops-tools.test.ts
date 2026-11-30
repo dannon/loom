@@ -433,8 +433,8 @@ describe("the default source", () => {
     expect(tools).toHaveLength(49);
   });
 
-  // Every tool starts with galaxy-ops' own line for its operation; the two a page bridge widens
-  // say what the bridge adds after it, and the two job ops Orbit keeps its own tool for are
+  // Every tool starts with galaxy-ops' own line for its operation; the one a page bridge widens
+  // says what the bridge adds after it, and the two job ops Orbit keeps its own tool for are
   // described in Orbit's words.
   it("describes each tool in galaxy-ops' words, a widened one with its bridge's sentence after", () => {
     const tools = new Map(
@@ -442,7 +442,7 @@ describe("the default source", () => {
         .tools()
         .map((t) => [t.name, t]),
     );
-    const widened = ["get_page", "update_page"];
+    const widened = ["update_page"];
     const replaced = ["list_jobs", "get_job_logs"];
     for (const o of OPS) {
       const said = spellParamNames(describeOperation(o), o.input, snake);

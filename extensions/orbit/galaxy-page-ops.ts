@@ -1,8 +1,14 @@
 /**
- * galaxy-ops' get_page and update_page, widened with what galaxy-ops' next release gives them
- * (#155's S6): a `content_hash` on every page read and written, an `expect_hash` that refuses a
- * write to a page that changed since it was read, section edits by heading line, and a refusal
- * of directive ids that are not encoded ids. Delete this module when galaxy-ops ships S6.
+ * galaxy-ops' update_page, kept as Orbit's own (#155's S6): a `content_hash` on the page it
+ * writes, an `expect_hash` that refuses a write to a page that changed since it was read, section
+ * edits by heading line, and a refusal of directive ids that are not encoded ids.
+ *
+ * galaxy-ops 0.5.0 ships all four, and its get_page answers the same `content_hash` over the same
+ * body, so Orbit's get_page bridge is gone. update_page stays because the section edit is not the
+ * same edit: galaxy-ops splits the page at every heading and replaces each section with that
+ * heading line, while this one takes the section to the next heading of the same or a higher
+ * level, keeps its subsections when the new text names none, and refuses a heading the page
+ * repeats. The evidence gate reads the record page as this bridge would write it.
  *
  * Only that operation behaviour lives here. What the brain adds on top -- remembering the page it
  * showed the model, repairing a stale hash when the section is untouched, serializing with the
@@ -13,7 +19,6 @@
  * and the record store's own version check is the policy's business, not the operation's.
  */
 import {
-  getPageOp,
   GalaxyValidationError,
   httpError,
   updatePageOp,
@@ -49,29 +54,13 @@ export function malformedIdsRefusal(found: readonly string[]): string {
 
 type WithHash<T> = T & { content_hash: string };
 
-// Neither page op is budgeted, and a budget typed over the base op's output would not fit the
-// bridge's, so the bridges start from the rest of each op.
-const { budget: _getPageBudget, ...getPageBase } = getPageOp;
+// update_page is not budgeted, and a budget typed over the base op's output would not fit the
+// bridge's, so the bridge starts from the rest of the op.
 const { budget: _updatePageBudget, ...updatePageBase } = updatePageOp;
 
-const getPageBridgeOp: Operation<typeof getPageOp.input, WithHash<Omit<PageDetail, "content">>> = {
-  ...getPageBase,
-  async run(i, ctx) {
-    // One GET for both: galaxy-ops strips the rendered body unless asked for it, and the hash
-    // has to be taken over the raw page the server sent.
-    const raw = await getPageOp.run({ ...i, includeRendered: true }, ctx);
-    const content_hash = pageContentHash(pageBody(raw));
-    return { ...(i.includeRendered ? raw : withoutRendered(raw)), content_hash };
-  },
-};
-
-export const getPageBridge: GalaxyBridge = {
-  op: getPageBridgeOp as unknown as AnyOperation,
-  note: "Also returns content_hash, a hash of that markdown. Hand it back to update_page as expect_hash and the update only lands while the page still reads as it did for you.",
-};
-
-// Derived from update_page's own fields, so the three render and parse through galaxy-ops' zod
-// and carry the same types the next galaxy-ops gives them; only the words are Orbit's.
+// Orbit's words for the three fields galaxy-ops 0.5.0 also has, built from update_page's own
+// title and content fields so they render and parse through galaxy-ops' zod. section_heading
+// keeps title's non-empty rule: this edit has no "text before the first heading" section.
 const updatePageInput = {
   ...updatePageOp.input,
   sectionHeading: updatePageOp.input.title.describe(
