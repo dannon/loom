@@ -217,17 +217,16 @@ describe("update_page", () => {
     expect(result.structuredContent.message).toContain("html");
   });
 
-  it("keeps galaxy-ops' parameters and adds the three section and hash fields", () => {
+  // galaxy-ops 0.5.0 has the three fields too; Orbit keeps its own words and rules for them,
+  // in the same places, because its section edit is not galaxy-ops' (see galaxy-page-ops.ts).
+  it("keeps galaxy-ops' parameters, with Orbit's own section and hash fields", () => {
     const t = opsTool("update_page");
     const base = renderOperation(updatePageOp).parameters;
     const params = t.parameters as typeof base;
-    expect(Object.keys(params.properties)).toEqual([
-      ...Object.keys(base.properties),
-      "section_heading",
-      "section_content",
-      "expect_hash",
-    ]);
-    for (const key of Object.keys(base.properties)) {
+    const own = ["section_heading", "section_content", "expect_hash"];
+    expect(Object.keys(params.properties)).toEqual(Object.keys(base.properties));
+    for (const key of own) expect(Object.keys(base.properties)).toContain(key);
+    for (const key of Object.keys(base.properties).filter((k) => !own.includes(k))) {
       expect(params.properties[key]).toEqual(base.properties[key]);
     }
     expect(params.required).toEqual(base.required);
@@ -235,8 +234,9 @@ describe("update_page", () => {
     const { description: _h, ...heading } = params.properties.section_heading;
     const { description: _t, ...title } = base.properties.title;
     expect(heading).toEqual(title);
-    for (const key of ["section_content", "expect_hash", "section_heading"]) {
+    for (const key of own) {
       expect(String(params.properties[key].description).trim()).not.toBe("");
+      expect(params.properties[key].description).not.toBe(base.properties[key].description);
     }
     const said = spellParamNames(describeOperation(updatePageOp), updatePageOp.input, snake);
     expect(t.description.startsWith(`${said} `)).toBe(true);
@@ -256,7 +256,9 @@ describe("get_page", () => {
     const result = await runOp("get_page", { page_id: PAGE_ID });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([`GET /api/pages/${PAGE_ID}`]);
     const data = result.structuredContent.data as Record<string, unknown>;
-    expect(Object.keys(data)).toEqual([...Object.keys(base.data as object), "content_hash"]);
+    // galaxy-ops 0.5.0 answers content_hash itself, over the same body.
+    expect(Object.keys(data)).toEqual(Object.keys(base.data as object));
+    expect(data).toEqual(base.data);
     expect(data.content_hash).toBe(pageContentHash(BODY));
     expect(data).not.toHaveProperty("content");
     expect(result.structuredContent.message).toBe(base.message);

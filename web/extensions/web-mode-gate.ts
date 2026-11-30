@@ -75,6 +75,7 @@ export const GALAXY_TOOLS: ReadonlySet<string> = new Set([
   "recommend_iwc_workflows",
   "import_workflow_from_iwc",
   "list_user_tools",
+  "get_user_tool",
   "create_user_tool",
   "delete_user_tool",
   "run_user_tool",
@@ -197,6 +198,7 @@ export const TRUSTED_RECORD_ALLOWED: ReadonlySet<string> = new Set([
   "get_page_revision",
   "create_user_tool",
   "list_user_tools",
+  "get_user_tool",
   "download_dataset",
 ]);
 

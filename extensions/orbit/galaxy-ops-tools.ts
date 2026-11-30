@@ -9,8 +9,8 @@
  * The schema is plain JSON schema, not TypeBox: pi validates a schema without TypeBox's Kind
  * symbol by coercing values at every depth, which is what the MCP tools these replace always got.
  *
- * `@galaxyproject/galaxy-ops` is imported bare, so Node resolves the 45-operation entry and a
- * bundler's `browser` condition the 42-operation one, with no code change here.
+ * `@galaxyproject/galaxy-ops` is imported bare, so Node resolves the 48-operation entry and a
+ * bundler's `browser` condition the 45-operation one, with no code change here.
  */
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "@sinclair/typebox";
@@ -25,7 +25,7 @@ import {
   spellParamNames,
   type AnyOperation,
 } from "@galaxyproject/galaxy-ops";
-import { getJobDetailsBridge, getJobLogsBridge, listJobsBridge } from "./galaxy-job-ops";
+import { getJobLogsBridge, listJobsBridge } from "./galaxy-job-ops";
 import { permanentHttpKind } from "./galaxy-failure";
 import { GALAXY_OP_POLICY, type GalaxyOpArgs, type GalaxyOpPolicy } from "./galaxy-op-policy";
 import { inspectOutput, type OutputQuery } from "./galaxy-output";
@@ -265,7 +265,7 @@ export function galaxyReadOutputTool(): GalaxyTool {
 
 /**
  * Which galaxy-ops entry this module loaded. The browser conformance test asserts it saw the
- * 42-operation browser entry, so a resolution that silently picks the Node entry cannot pass.
+ * 45-operation browser entry, so a resolution that silently picks the Node entry cannot pass.
  * `in` rather than a read: vitest's mocked namespace throws on reading an export it lacks.
  */
 export function galaxyOpsEntry(): { operations: readonly string[]; hasUploadFile: boolean } {
@@ -288,13 +288,18 @@ export interface GalaxyBridge {
   inputOf?: (args: GalaxyOpArgs) => GalaxyOpArgs;
 }
 
-/** Bridges that widen an operation the entry has, and replace it under the same name. */
-const WIDENED: readonly GalaxyBridge[] = [getJobDetailsBridge, getPageBridge, updatePageBridge];
+/** Bridges that replace an operation the entry has, under the same name. */
+const WIDENED: readonly GalaxyBridge[] = [
+  getPageBridge,
+  updatePageBridge,
+  listJobsBridge,
+  getJobLogsBridge,
+];
 /**
  * Bridges with a name galaxy-ops lacks, registered after the operations. When galaxy-ops ships
- * one, registration refuses the duplicate name, which is the cue to delete the bridge.
+ * one, registration refuses the duplicate name, which is the cue to delete or widen the bridge.
  */
-const ADDED: readonly GalaxyBridge[] = [listJobsBridge, getJobLogsBridge];
+const ADDED: readonly GalaxyBridge[] = [];
 
 function bridgeTool(bridge: GalaxyBridge, policy: GalaxyOpPolicy | undefined): GalaxyTool {
   const { op, note } = bridge;

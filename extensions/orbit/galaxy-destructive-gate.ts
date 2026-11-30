@@ -6,7 +6,8 @@
  * shape and words wherever the bare Galaxy tools run: for every tool whose definition galaxy-ops
  * marks `destructiveHint` (cancel_workflow_invocation, delete_user_tool), and -- where exec-guard
  * is not registered to own them -- for the calls `classifyGalaxyDestructive` reads from their
- * arguments (update_history deleted/purged). So a desktop with files asks once, never twice.
+ * arguments (update_history deleted/purged; galaxy-ops 0.5.0 marks update_history too, but only
+ * its arguments say whether a call deletes). So a desktop with files asks once, never twice.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as path from "path";

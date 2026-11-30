@@ -432,10 +432,13 @@ export async function galaxyGetMostRecentHistory(
  * The fetch galaxy-ops gets, so its requests keep the redirect guard every
  * other Galaxy call here has: openapi-fetch hands over a Request carrying
  * `x-api-key`, and Node would forward that header across origins on a 3xx.
+ * galaxy-ops 0.5.0 marks the Request `redirect: "manual"` and refuses any 3xx
+ * that reaches it; this drops the mode, so a same-origin hop is still
+ * followed here as everywhere else, and only what the guard leaves reaches it.
  *
  * It also carries the caller's abort signal. galaxy-ops' ops don't all pass
  * the context's signal to their requests (getInvocations doesn't, as of
- * 0.3.1), so without this a cancelled check would keep its request running.
+ * 0.5.0), so without this a cancelled check would keep its request running.
  * Combined with the request's own signal, which galaxy-ops uses for timeouts.
  */
 function galaxyOpsFetch(callerSignal?: AbortSignal): typeof fetch {

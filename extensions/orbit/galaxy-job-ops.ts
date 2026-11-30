@@ -1,23 +1,25 @@
 /**
- * The job reads Orbit's model needs that galaxy-ops 0.3.1 does not have, written as galaxy-ops
- * operations so they run through the same wrapper as every other Galaxy tool: one envelope, the
- * same failure kinds and deadline, Python-shaped failure wording from their `failure` contracts.
+ * Orbit's job reads where galaxy-ops' own operation answers a different question than the model
+ * has been asking, kept under galaxy-ops' names so they run through the same wrapper as every
+ * other Galaxy tool: one envelope, the same failure kinds and deadline.
  *
- * `run_tool` answers with job ids, and the model polls them, but galaxy-ops' get_job_details only
- * finds a job from the dataset it made. The bridge reads a job by its own id as well, and keeps
- * the dataset route as galaxy-ops wrote it. list_jobs and get_job_logs have no galaxy-ops
- * counterpart at all. They all go away when galaxy-ops ships the same operations.
+ * galaxy-ops 0.5.0 ships get_job_details by job id, list_jobs and get_job_logs. Its
+ * get_job_details is Orbit's old bridge, so that bridge is gone. The other two stay, each
+ * replacing galaxy-ops' operation of the same name:
+ *
+ * - list_jobs keeps Orbit's tool: one history's jobs, newest first by create_time, a page capped at
+ *   500 with the `pagination` block the namespace tells the model to read. It asks Galaxy through
+ *   galaxy-ops' own list_jobs, which has no history requirement, cap or pagination.
+ * - get_job_logs keeps answering the job's state and exit code beside every log, uncut (an
+ *   oversized answer is spilled to galaxy_read_output like any other). galaxy-ops' answers only
+ *   the six log fields, each cut to a byte budget.
  */
 import {
-  getJobDetailsOp,
-  GalaxyConnectionError,
   GalaxyValidationError,
   httpError,
+  listJobsOp as galaxyListJobsOp,
   type AnyOperation,
   type GalaxyContext,
-  type GetJobDetailsResult,
-  type JobDetail,
-  type Operation,
 } from "@galaxyproject/galaxy-ops";
 import { isGalaxyEncodedId } from "./galaxy-api";
 import type { GalaxyOpArgs } from "./galaxy-op-policy";
@@ -44,70 +46,6 @@ async function fetchJob(
   if (error || !data) throw httpError(response, error);
   return data as Record<string, unknown>;
 }
-
-// The added and relaxed fields come from the operation's own zod fields, so they render, parse
-// and laxen through galaxy-ops' zod like every other parameter. dataset_id stops being required
-// because a job id alone is now enough.
-const jobDetailsInput = {
-  ...getJobDetailsOp.input,
-  datasetId: getJobDetailsOp.input.datasetId.optional(),
-  jobId: getJobDetailsOp.input.datasetId
-    .describe("Galaxy job id, as run_tool returns it. Give job_id or dataset_id.")
-    .optional(),
-};
-
-/** The dataset route's shape on both routes, so the poll guard and parsers read one result. */
-type JobDetailsOut = Omit<GetJobDetailsResult, "dataset_id"> & { dataset_id: string | null };
-
-const byJob = (i: { jobId?: string }): i is { jobId: string } => i.jobId !== undefined;
-const baseFailure = getJobDetailsOp.failure;
-
-const getJobDetailsBridgeOp: Operation<typeof jobDetailsInput, JobDetailsOut> = {
-  ...getJobDetailsOp,
-  input: jobDetailsInput,
-  async run(i, ctx) {
-    if (byJob(i)) {
-      const jobId = encodedJobId(i.jobId);
-      const job = (await fetchJob(ctx, jobId, false)) as JobDetail;
-      return { job, dataset_id: null, job_id: jobId };
-    }
-    if (i.datasetId === undefined) {
-      throw new GalaxyValidationError("Give job_id (from run_tool) or dataset_id.");
-    }
-    return getJobDetailsOp.run({ datasetId: i.datasetId, historyId: i.historyId }, ctx);
-  },
-  project(out, i, facts) {
-    if (byJob(i)) return { message: `Retrieved job details for job '${out.job_id}'` };
-    return (
-      getJobDetailsOp.project?.(
-        out as GetJobDetailsResult,
-        { datasetId: out.dataset_id ?? "", historyId: i.historyId },
-        facts,
-      ) ?? {}
-    );
-  },
-  failure: baseFailure && {
-    shape: baseFailure.shape,
-    action: baseFailure.action,
-    context: (i) =>
-      byJob(i)
-        ? { job_id: i.jobId }
-        : (baseFailure.context?.({ datasetId: i.datasetId ?? "", historyId: i.historyId }) ?? {}),
-    // The base sentence names the dataset; on the job route there is none to name.
-    sentence: (text, status, i) =>
-      byJob(i)
-        ? undefined
-        : baseFailure.sentence?.(text, status, {
-            datasetId: i.datasetId ?? "",
-            historyId: i.historyId,
-          }),
-  },
-};
-
-export const getJobDetailsBridge: GalaxyBridge = {
-  op: getJobDetailsBridgeOp as unknown as AnyOperation,
-  note: "Pass job_id to read a job directly, or dataset_id to find the job that made a dataset.",
-};
 
 /** The model's snake_case keys under these operations' camelCase ones. */
 const renamed =
@@ -155,24 +93,18 @@ const listJobsOp = {
     }
     const limit = wholeNumber("limit", i.limit, LIST_JOBS_LIMIT.default, LIST_JOBS_LIMIT.max);
     const offset = wholeNumber("offset", i.offset, 0);
-    const { data, error, response } = await ctx.client.GET("/api/jobs", {
-      params: {
-        query: {
-          history_id: i.historyId,
-          view: "collection",
-          order_by: "create_time",
-          // Galaxy sends no total, so one row past the page is how project knows another exists.
-          limit: limit + 1,
-          offset,
-        },
+    // galaxy-ops' own read, which refuses a reply that is not a list.
+    return galaxyListJobsOp.run(
+      {
+        historyId: i.historyId,
+        view: "collection",
+        orderBy: "create_time",
+        // Galaxy sends no total, so one row past the page is how project knows another exists.
+        limit: limit + 1,
+        offset,
       },
-    });
-    if (error || !data) throw httpError(response, error);
-    // A non-list here is not a job index at all; reading it as zero jobs would hide that.
-    if (!Array.isArray(data)) {
-      throw new GalaxyConnectionError("Galaxy's job index did not return a list");
-    }
-    return data as unknown[];
+      ctx,
+    );
   },
   project: (rows: unknown[], i: ListJobsInput) => {
     // run already refused anything these would throw on.

@@ -46,15 +46,17 @@ describe("get_job_details", () => {
     expect(result.details.galaxy).toMatchObject({ tool: "get_job_details" });
   });
 
-  it.each([".", "../histories", "not-hex!", "", "g".repeat(16)])(
+  // galaxy-ops 0.5.0 reads a job by id itself, so Orbit's bridge is gone and these pin its op.
+  it.each([".", "../histories", "not-hex!", "g".repeat(16)])(
     "refuses job_id %j before asking Galaxy",
     async (jobId) => {
       const seen = recordGalaxy(() => json(JOB_RECORD));
       const result = await runOp("get_job_details", { job_id: jobId });
       expect(seen).toEqual([]);
       expect(result.isError).toBe(true);
-      expect(result.structuredContent).toMatchObject({ success: false, errorKind: "validation" });
-      expect(result.structuredContent.message).toContain("is not a Galaxy job id");
+      expect(result.structuredContent).toMatchObject({ success: false, errorKind: "not_found" });
+      expect(result.structuredContent.message).toContain("that is not a Galaxy id");
+      expect(result.structuredContent.message).toContain("Nothing was sent to Galaxy");
     },
   );
 
@@ -76,24 +78,34 @@ describe("get_job_details", () => {
     expect(base.message).toBe(`Retrieved job details for dataset '${DATASET}'`);
   });
 
-  it("answers neither id with a validation envelope", async () => {
+  it("answers neither id, or an empty one, with a validation envelope", async () => {
     const seen = recordGalaxy(() => json(JOB_RECORD));
-    const result = await runOp("get_job_details", {});
+    for (const args of [{}, { job_id: "" }]) {
+      const result = await runOp("get_job_details", args);
+      expect(result.structuredContent).toMatchObject({
+        success: false,
+        errorKind: "validation",
+        message: "get_job_details needs a dataset_id or a job_id; neither was given.",
+      });
+    }
     expect(seen).toEqual([]);
-    expect(result.structuredContent).toMatchObject({
-      success: false,
-      errorKind: "validation",
-      message: "Give job_id (from run_tool) or dataset_id.",
-    });
+  });
+
+  it("refuses both ids rather than picking one", async () => {
+    const seen = recordGalaxy(() => json(JOB_RECORD));
+    const result = await runOp("get_job_details", { job_id: JOB, dataset_id: DATASET });
+    expect(seen).toEqual([]);
+    expect(result.structuredContent).toMatchObject({ success: false, errorKind: "validation" });
+    expect(result.structuredContent.message).toContain("not both");
   });
 
   it("words a failure on the job route by the job, and on the dataset route as before", async () => {
     recordGalaxy(() => json({ err_msg: "nope" }, 404));
     const byJob = await runOp("get_job_details", { job_id: JOB });
     expect(byJob.structuredContent.errorKind).toBe("not_found");
-    expect(byJob.structuredContent.message).toMatch(/^Get job details failed: /);
-    expect(byJob.structuredContent.message).toContain(`job_id=${JOB}`);
-    expect(byJob.structuredContent.message).not.toContain("Dataset ID");
+    expect(byJob.structuredContent.message).toBe(
+      `Job ID '${JOB}' not found or not accessible. Make sure the job exists and you have permission to view it.`,
+    );
 
     const byDataset = await runOp("get_job_details", { dataset_id: DATASET });
     expect(byDataset.structuredContent.message).toBe(
@@ -101,22 +113,14 @@ describe("get_job_details", () => {
     );
   });
 
-  it("offers job_id beside dataset_id and requires neither", () => {
+  it("is galaxy-ops' own tool: its schema and its words", () => {
     const t = opsTool("get_job_details");
     const base = renderOperation(getJobDetailsOp).parameters;
-    const { properties, required } = t.parameters as typeof base;
-    expect(base.required).toEqual(["dataset_id"]);
-    expect(required).toBeUndefined();
-    expect(properties).toEqual({
-      ...base.properties,
-      job_id: {
-        type: "string",
-        description: "Galaxy job id, as run_tool returns it. Give job_id or dataset_id.",
-      },
-    });
-    const said = spellParamNames(describeOperation(getJobDetailsOp), getJobDetailsOp.input, snake);
+    expect(t.parameters).toEqual(base);
+    expect(base.required).toBeUndefined();
+    expect(Object.keys(base.properties)).toEqual(["dataset_id", "history_id", "job_id"]);
     expect(t.description).toBe(
-      `${said} Pass job_id to read a job directly, or dataset_id to find the job that made a dataset.`,
+      spellParamNames(describeOperation(getJobDetailsOp), getJobDetailsOp.input, snake),
     );
   });
 });
@@ -187,7 +191,7 @@ describe("list_jobs", () => {
     expect(result.structuredContent).toMatchObject({
       success: false,
       errorKind: "connection",
-      message: "Galaxy's job index did not return a list",
+      message: "the job index did not return a list",
     });
   });
 

@@ -325,6 +325,8 @@ describe("galaxyOpsContext version cache", () => {
       () => new Promise<Response>((r) => (release = () => r(reply({ version_major: "25.0" })))),
     ]);
     const stale = galaxyOpsContext()!.galaxyVersion!();
+    // galaxy-ops 0.5.0 reaches fetch through its client's middleware, a tick or more later.
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
     resetGalaxyOpsVersion();
     release();
     await stale;

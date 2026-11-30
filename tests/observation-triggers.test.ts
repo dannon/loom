@@ -124,7 +124,6 @@ describe("factsForToolResult", () => {
       kind: "tool-error",
       trigger: "tool_error",
       mcpTool: "galaxy_run_tool",
-      inProcess: true,
       toolIds: ["Filter1"],
       datatypes: ["tabular"],
       rawSignature: "ToolExecutionError: dataset 2a56fb8e4c1d9f70b3ac55e1d2f80911 failed",

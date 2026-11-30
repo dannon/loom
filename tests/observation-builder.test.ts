@@ -666,7 +666,7 @@ describe("the generated allowlists", () => {
   });
 });
 
-describe("Loom's bridging job ops under in-process Galaxy tools", () => {
+describe("Orbit's job ops under in-process Galaxy tools", () => {
   const BARE = bareFamily(["list_jobs", "get_job_logs", "run_tool"]);
 
   it.each([
@@ -680,9 +680,9 @@ describe("Loom's bridging job ops under in-process Galaxy tools", () => {
     expect(observationProblems(obs).errors).toEqual([]);
   });
 
-  it("admits them only from an in-process call, not from the allowlist alone", () => {
-    expect(isAdmissibleMcpTool("galaxy_list_jobs")).toBe(false);
-    expect(isAdmissibleMcpTool("galaxy_get_job_logs")).toBe(false);
+  it("admits them from the generated allowlist, now that galaxy-ops names them", () => {
+    expect(isAdmissibleMcpTool("galaxy_list_jobs")).toBe(true);
+    expect(isAdmissibleMcpTool("galaxy_get_job_logs")).toBe(true);
   });
 
   it("does not name galaxy_read_output, Orbit's own reader", () => {

@@ -67,7 +67,7 @@ afterEach(() => {
 
 describe("rendered operations", () => {
   it("covers every operation of the Node entry", () => {
-    expect(OPS).toHaveLength(45);
+    expect(OPS).toHaveLength(48);
     expect(galaxyOpsEntry()).toEqual({ operations: OPS.map((o) => o.name), hasUploadFile: true });
   });
 
@@ -123,9 +123,11 @@ describe("rendered operations", () => {
       expect(tool.label).toBe(o.name);
     }
     const destructive = OPS.filter((o) => toolFromOperation(o).annotations?.destructiveHint);
+    // galaxy-ops 0.5.0 marks update_history too; the destructive gate still reads its arguments.
     expect(destructive.map((o) => o.name).sort()).toEqual([
       "cancel_workflow_invocation",
       "delete_user_tool",
+      "update_history",
     ]);
   });
 });
@@ -411,18 +413,13 @@ describe("the default source", () => {
     execute: async () => ({ content: [{ type: "text", text: "{}" }], details: {} }),
   });
 
-  it("registers every operation and the job bridges, then galaxy_read_output outside the family", () => {
+  it("registers every operation, then galaxy_read_output outside the family", () => {
     bare();
     const registerTool = vi.fn();
     const family = registerGalaxyTools({ registerTool } as unknown as ExtensionAPI);
     const names = registerTool.mock.calls.map(([t]) => t.name);
-    expect(names).toEqual([
-      ...OPS.map((o) => o.name),
-      "list_jobs",
-      "get_job_logs",
-      "galaxy_read_output",
-    ]);
-    expect(names).toHaveLength(48);
+    expect(names).toEqual([...OPS.map((o) => o.name), "galaxy_read_output"]);
+    expect(names).toHaveLength(49);
     expect(family.toolName("run_tool")).toBe("run_tool");
     expect(family.toolName("galaxy_read_output")).toBeUndefined();
     expect(galaxyToolFamily()).toBe(family);
@@ -433,32 +430,34 @@ describe("the default source", () => {
     const extra = stub("lineage_probe");
     const tools = createGalaxyOpsToolSource({ extras: [extra] }).tools();
     expect(tools.at(-1)).toBe(extra);
-    expect(tools).toHaveLength(48);
+    expect(tools).toHaveLength(49);
   });
 
-  // Every tool starts with galaxy-ops' own line for its operation; the three a bridge widens say
-  // what the bridge adds after it.
+  // Every tool starts with galaxy-ops' own line for its operation; the two a page bridge widens
+  // say what the bridge adds after it, and the two job ops Orbit keeps its own tool for are
+  // described in Orbit's words.
   it("describes each tool in galaxy-ops' words, a widened one with its bridge's sentence after", () => {
     const tools = new Map(
       createGalaxyOpsToolSource()
         .tools()
         .map((t) => [t.name, t]),
     );
-    const widened = ["get_job_details", "get_page", "update_page"];
+    const widened = ["get_page", "update_page"];
+    const replaced = ["list_jobs", "get_job_logs"];
     for (const o of OPS) {
       const said = spellParamNames(describeOperation(o), o.input, snake);
       const description = tools.get(o.name)!.description;
       if (widened.includes(o.name)) {
         expect(description.startsWith(`${said} `), o.name).toBe(true);
         expect(description.length, o.name).toBeGreaterThan(said.length + 1);
+      } else if (replaced.includes(o.name)) {
+        expect(description.trim(), o.name).not.toBe("");
+        expect(description, o.name).not.toBe(said);
+        expect(description, o.name).not.toMatch(/MCP/);
       } else {
         expect(description, o.name).toBe(said);
         expect(tools.get(o.name)!.parameters, o.name).toEqual(renderOperation(o).parameters);
       }
-    }
-    for (const name of ["list_jobs", "get_job_logs"]) {
-      expect(tools.get(name)!.description.trim(), name).not.toBe("");
-      expect(tools.get(name)!.description, name).not.toMatch(/MCP/);
     }
   });
 
