@@ -9,12 +9,13 @@
  * Policies see the tool's arguments as the model sent them: snake_case, after pi's validation.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { galaxyArtifactUrl } from "../../shared/galaxy-artifact-links.js";
 import { pageContentProblem } from "../../shared/galaxy-page-cells.js";
 import { malformedObjectIds } from "../../shared/malformed-object-ids.js";
 import { sectionsHeaded } from "../../shared/markdown-sections.js";
 import { pageContentHash } from "../../shared/page-content-hash.js";
 import { ELISION_MARKER } from "../../shared/record-excerpt.js";
-import { galaxyGet } from "./galaxy-api";
+import { galaxyCredentials, galaxyGet } from "./galaxy-api";
 import { malformedIdsRefusal, pageBody } from "./galaxy-page-ops";
 import { installedRecordStore, withRecordLock } from "./record-store-seam";
 
@@ -291,6 +292,17 @@ function unrenderable(field: string, text: unknown, pageId?: unknown): string | 
   return `Refused: ${field} holds a block Galaxy won't accept. ${problem}`;
 }
 
+/**
+ * The page a successful create_page answered with, its browser URL beside its id, so the model
+ * links the page it made instead of guessing Galaxy's route for it.
+ */
+function linkedPage<T>(env: T): T {
+  const { success, data } = (env ?? {}) as { success?: unknown; data?: unknown };
+  if (success !== true || !isRow(data) || typeof data.id !== "string") return env;
+  const url = galaxyArtifactUrl(galaxyCredentials().url, "page", data.id);
+  return url ? ({ ...env, data: { ...data, url } } as T) : env;
+}
+
 /** The record page's store when `pageId` names it, else null. */
 function recordPageStore(pageId: unknown) {
   const store = installedRecordStore();
@@ -312,6 +324,7 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
       const found = malformedObjectIds(typeof args.content === "string" ? args.content : null);
       return found.length > 0 ? malformedIdsRefusal(found) : undefined;
     },
+    around: async (call) => linkedPage(await call()),
   },
   get_page: {
     around: async (call, args) => shownPage(await call(), args),

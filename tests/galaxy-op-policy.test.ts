@@ -157,6 +157,28 @@ describe("run_tool: unreadInputs", () => {
   });
 });
 
+describe("create_page's answer", () => {
+  const around = GALAXY_OP_POLICY.create_page.around!;
+  const made = { id: PAGE_ID, title: "Report", slug: "report" };
+
+  it("carries the page's browser URL beside the fields Galaxy answered with", async () => {
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test/galaxy/", apiKey: "k" }),
+    });
+    const out = await around(async () => ({ success: true, data: made }), {}, { signal: signal() });
+    expect(out).toEqual({
+      success: true,
+      data: { ...made, url: `https://galaxy.test/galaxy/published/page?id=${PAGE_ID}` },
+    });
+  });
+
+  it("leaves a refusal as Galaxy said it", async () => {
+    setGalaxyTransport({ credentials: CREDENTIALS });
+    const refused = { success: false, error: "nope" };
+    expect(await around(async () => refused, {}, { signal: signal() })).toBe(refused);
+  });
+});
+
 describe("create_page and update_page checks", () => {
   const check = (op: string, args: Record<string, unknown>) =>
     GALAXY_OP_POLICY[op].check!(args, { signal: signal() });
