@@ -122,7 +122,18 @@ type Pending = { requestId: string; prompt: string; keys: string[] };
  * `ticks` only grows, so every commit is progress to pi-durable (a checkpoint that comes back
  * unchanged faults the task); `backoff` is the wait's step, which new or settled work resets.
  */
-type WatchState = { phase: "tick"; ticks: number; backoff?: number; pending?: Pending };
+type WatchState = {
+  phase: "tick";
+  ticks: number;
+  backoff?: number;
+  pending?: Pending;
+  /**
+   * Transitions whose follow-up was kept for the user, not yet marked delivered: written in the
+   * keep's own commit, so a tick that fails before marking them, or a reload, marks them before
+   * polling again rather than finding them undelivered and handing the follow-up over twice.
+   */
+  kept?: string[];
+};
 
 /** A ledger event as the page's Settled: the browser brain's shape, which shell.ts renders. */
 export function settledOf(event: TerminalEvent): Settled {
@@ -236,6 +247,14 @@ export function orbitWatch(options: OrbitWatchOptions) {
         };
         let backoff = checkpoint.backoff ?? 0;
         try {
+          // A follow-up kept for the user whose transitions a tick didn't live to mark delivered.
+          if (checkpoint.kept) {
+            await options.delivered(options.recordKey(id), checkpoint.kept);
+            await runtime.commit(
+              (_tx, now) => ({ status: "running", checkpoint: next(now, { kept: undefined }) }),
+              context,
+            );
+          }
           // A follow-up a tick wrote down and didn't live to finish handing over.
           if (checkpoint.pending) {
             await handOver(checkpoint.pending);
@@ -268,7 +287,7 @@ export function orbitWatch(options: OrbitWatchOptions) {
                 await runtime.commit(async (tx, now) => {
                   const followUp = { id: pending.requestId, content: pending.prompt };
                   kept = await keptForUser(tx, id, followUp);
-                  return { status: "running", checkpoint: next(now, {}) };
+                  return { status: "running", checkpoint: next(now, kept ? { kept: keys } : {}) };
                 }, context);
               }
               if (kept) {
@@ -312,7 +331,7 @@ export function orbitWatch(options: OrbitWatchOptions) {
             }
             return {
               status: "running",
-              checkpoint: next(now, { pending: undefined, backoff: step }),
+              checkpoint: next(now, { pending: undefined, kept: undefined, backoff: step }),
             };
           }, context);
           if (ended) return;

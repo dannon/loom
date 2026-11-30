@@ -4,19 +4,26 @@
  * scripted: what it posts, what follow-up it hands the conversation, when it ends, and that it
  * polls nothing for a conversation the page isn't showing.
  */
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   createRegistry,
   defineExtension,
   Harness,
   MemoryStorage,
+  UserEntry,
   type Conversation,
   type ConversationId,
+  type Storage,
 } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PollOptions, TickResult } from "../../../../../extensions/orbit/galaxy-poller";
 import type { TerminalEvent } from "../../../../../extensions/orbit/submission-ledger";
+import { FollowUps, MAX_AUTO_FOLLOW_UPS } from "../documents";
 import { text } from "../fake-model";
 import { agentModels } from "../model";
 import { resolve } from "../providers";
@@ -57,12 +64,21 @@ async function setup(
   {
     delivered: deliver = async () => {},
     pollMs = 2,
-  }: { delivered?: (keys: readonly string[]) => Promise<void>; pollMs?: number } = {},
+    storage = new MemoryStorage() as Storage,
+    reopen,
+  }: {
+    delivered?: (keys: readonly string[]) => Promise<void>;
+    pollMs?: number;
+    storage?: Storage;
+    /** A conversation already in `storage`, opened again as a reload would. */
+    reopen?: ConversationId;
+  } = {},
 ) {
   vi.stubGlobal("fetch", async () => text("ok"));
   const polls: PollOptions[] = [];
   const settled: Settled[] = [];
   const delivered: string[][] = [];
+  const held: ConversationId[] = [];
   let bound: ConversationId | undefined;
   const { wake, woken } = wakeups();
   const watch = orbitWatch({
@@ -78,6 +94,7 @@ async function setup(
       delivered.push([...keys]);
     },
     settled: (_id, s) => void settled.push(s),
+    held: (id) => void held.push(id),
     woken,
   });
   const registry = createRegistry();
@@ -85,12 +102,11 @@ async function setup(
   const { models, model } = await agentModels().connect(
     resolve({ ai_base_url: LLM, ai_model: "m", ai_api_key: "k" }),
   );
-  const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
+  const harness = await Harness.open(storage, { models, registry }, ctx);
   opened.push(harness);
-  const conversation = await harness.createConversation(
-    { ownership: { kind: "ownerless" }, agent: { model } },
-    ctx,
-  );
+  const conversation = reopen
+    ? (await harness.conversation(reopen, ctx))!
+    : await harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model } }, ctx);
   bound = conversation.id;
   harness.resume();
   const ensure = (options: { recover?: boolean } = {}) =>
@@ -103,6 +119,7 @@ async function setup(
     polls,
     settled,
     delivered,
+    held,
     ensure,
     active,
     bind: (id: ConversationId | undefined) => (bound = id),
@@ -111,6 +128,39 @@ async function setup(
       (await harness.inspect(ctx)).tasks.find((t) => t.record.kind === "olit.galaxy-watch")?.record
         .state as { checkpoint?: { ticks: number; backoff?: number } } | undefined,
   };
+}
+
+/** Hold the conversation as a Stop (or the cap) would. */
+const holdFor = (
+  harness: Harness,
+  id: ConversationId,
+  over: { paused?: boolean; automatic?: number },
+) => harness.commit(async (tx) => void Object.assign(await tx.doc(FollowUps, id), over), ctx);
+
+const pendingOf = async (harness: Harness, id: ConversationId) =>
+  (await harness.snapshot(FollowUps, id, ctx))?.pending ?? [];
+
+/** The user's next message, as Runtime.deliverHeld lets held follow-ups go ahead of it. */
+async function userWrites(harness: Harness, conversation: Conversation) {
+  const pending = await pendingOf(harness, conversation.id);
+  for (const p of pending) {
+    const message = { role: "user" as const, content: p.content as string, timestamp: Date.now() };
+    await conversation.submit(
+      {
+        type: "write",
+        requestId: `held:${p.id}`,
+        entry: { kind: UserEntry.kind, model: [message] },
+      },
+      ctx,
+    );
+  }
+  await harness.commit(async (tx) => {
+    Object.assign(await tx.doc(FollowUps, conversation.id), {
+      paused: false,
+      automatic: 0,
+      pending: [],
+    });
+  }, ctx);
 }
 
 const inputs = async (conversation: Conversation) =>
@@ -351,6 +401,84 @@ describe("the Orbit watch", () => {
     await vi.waitFor(async () =>
       expect(await inputs(w.conversation)).toEqual(["[follow-up] j1 completed"]),
     );
+    expect(w.delivered).toEqual([["job:j1:completed"]]);
+  });
+});
+
+describe("the Orbit watch on a held conversation", () => {
+  const FOLLOW_UP = "[follow-up] j1 completed";
+  const settles = (id: ConversationId, over: Partial<TickResult> = {}) =>
+    tick(key(id), { transitions: [event(key(id))], resumePrompt: FOLLOW_UP, ...over });
+
+  it("keeps its follow-up for the user past the cap, and starts no run", async () => {
+    let w!: Awaited<ReturnType<typeof setup>>;
+    w = await setup((n, id) => (n === 1 ? settles(id) : tick(key(id))));
+    await holdFor(w.harness, w.conversation.id, { automatic: MAX_AUTO_FOLLOW_UPS });
+    await w.ensure();
+    await vi.waitFor(async () => expect(await w.active()).toBe(false));
+    expect(await pendingOf(w.harness, w.conversation.id)).toEqual([
+      { id: `watch:${w.conversation.id}:job:j1:completed`, content: FOLLOW_UP },
+    ]);
+    expect(await inputs(w.conversation)).toEqual([]);
+    expect(w.delivered).toEqual([["job:j1:completed"]]);
+    expect(w.held).toEqual([w.conversation.id]);
+  });
+
+  it("keeps a held follow-up across a reload, and hands it to nobody", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "orbit-watch-")), "db.sqlite");
+    const first = await setup(
+      (n, id) => (n === 1 ? settles(id, { inProgress: 1 }) : tick(key(id), { inProgress: 1 })),
+      { pollMs: 20, storage: await openNodeSqliteStorage(file) },
+    );
+    await holdFor(first.harness, first.conversation.id, { paused: true });
+    await first.ensure();
+    await vi.waitFor(() => expect(first.held).toHaveLength(1));
+    const id = first.conversation.id;
+    await first.harness.close(ctx);
+
+    const again = await setup((_n, at) => tick(key(at)), {
+      storage: await openNodeSqliteStorage(file),
+      reopen: id,
+    });
+    await again.ensure({ recover: true });
+    await vi.waitFor(async () => expect(await again.active()).toBe(false));
+    expect(await pendingOf(again.harness, id)).toEqual([
+      { id: `watch:${id}:job:j1:completed`, content: FOLLOW_UP },
+    ]);
+    expect(await inputs(again.conversation)).toEqual([]);
+    expect((await again.harness.snapshot(FollowUps, id, ctx))?.paused).toBe(true);
+  });
+
+  it("hands a kept follow-up over once when marking it delivered failed and the user then wrote", async () => {
+    let fail = true;
+    const attempts: string[][] = [];
+    let w!: Awaited<ReturnType<typeof setup>>;
+    // Galaxy reports the transition again for as long as the ledger hasn't had it delivered.
+    w = await setup(
+      (_n, id) =>
+        w.delivered.some((k) => k.includes("job:j1:completed")) ? tick(key(id)) : settles(id),
+      {
+        pollMs: 150,
+        delivered: async (keys) => {
+          attempts.push([...keys]);
+          if (fail) {
+            fail = false;
+            throw new Error("the ledger file refused the write");
+          }
+        },
+      },
+    );
+    await holdFor(w.harness, w.conversation.id, { paused: true });
+    await w.ensure();
+    await vi.waitFor(() => expect(attempts).toHaveLength(1));
+    await vi.waitFor(async () =>
+      expect(await pendingOf(w.harness, w.conversation.id)).toHaveLength(1),
+    );
+    await userWrites(w.harness, w.conversation);
+    w.wake(w.conversation.id);
+    await vi.waitFor(async () => expect(await w.active()).toBe(false));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await inputs(w.conversation)).toEqual([FOLLOW_UP]);
     expect(w.delivered).toEqual([["job:j1:completed"]]);
   });
 });
