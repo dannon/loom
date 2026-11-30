@@ -15,7 +15,7 @@ import { malformedObjectIds } from "../../shared/malformed-object-ids.js";
 import { sectionsHeaded } from "../../shared/markdown-sections.js";
 import { pageContentHash } from "../../shared/page-content-hash.js";
 import { ELISION_MARKER } from "../../shared/record-excerpt.js";
-import { galaxyCredentials, galaxyGet } from "./galaxy-api";
+import { galaxyGet, getGalaxyConfig } from "./galaxy-api";
 import { malformedIdsRefusal, pageBody } from "./galaxy-page-ops";
 import { installedRecordStore, withRecordLock } from "./record-store-seam";
 
@@ -299,7 +299,8 @@ function unrenderable(field: string, text: unknown, pageId?: unknown): string | 
 function linkedPage<T>(env: T): T {
   const { success, data } = (env ?? {}) as { success?: unknown; data?: unknown };
   if (success !== true || !isRow(data) || typeof data.id !== "string") return env;
-  const url = galaxyArtifactUrl(galaxyCredentials().url, "page", data.id);
+  // The normalized server root every request uses: a pasted `/api` root would link a dead page.
+  const url = galaxyArtifactUrl(getGalaxyConfig()?.url, "page", data.id);
   return url ? ({ ...env, data: { ...data, url } } as T) : env;
 }
 

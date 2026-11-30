@@ -172,6 +172,16 @@ describe("create_page's answer", () => {
     });
   });
 
+  it("builds the URL from the server root, not an /api root the user pasted", async () => {
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://usegalaxy.org/api/", apiKey: "k" }),
+    });
+    const out = await around(async () => ({ success: true, data: made }), {}, { signal: signal() });
+    expect((out as { data: { url: string } }).data.url).toBe(
+      `https://usegalaxy.org/published/page?id=${PAGE_ID}`,
+    );
+  });
+
   it("leaves a refusal as Galaxy said it", async () => {
     setGalaxyTransport({ credentials: CREDENTIALS });
     const refused = { success: false, error: "nope" };
