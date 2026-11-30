@@ -98,11 +98,15 @@
     },
     {
       "name": "get_invocations",
-      "description": "View one workflow invocation by id, or list invocations, optionally filtered by workflow or history.",
+      "description": "View one workflow invocation by id, or list invocations, optionally filtered by workflow or history. Galaxy's `state` describes scheduling only, not what the jobs did. One invocation by id also carries `job_states`, how many of its jobs are in each state, and `outcome` -- failing, failed, cancelled, completed, or Galaxy's state while that is all the jobs say -- for what the run amounted to; both are left out when Galaxy's jobs summary cannot be read. Get an invocation by id to learn its outcome.",
       "parameters": [
         "history_id",
+        "include_terminal",
         "invocation_id",
         "limit",
+        "offset",
+        "sort_by",
+        "sort_desc",
         "step_details",
         "view",
         "workflow_id"
@@ -137,7 +141,7 @@
     },
     {
       "name": "get_job_details",
-      "description": "Get job details for the job that produced a dataset. Pass job_id to read a job directly, or dataset_id to find the job that made a dataset.",
+      "description": "Get a job's record, by its own id or by a dataset it created. The record carries the job's state, exit code, tool id and version, create and update times, params, inputs and outputs. It does not carry the job's stdout or stderr: a failed job's logs are one get_job_logs call away. Exactly one of dataset_id and job_id is required.",
       "parameters": [
         "dataset_id",
         "history_id",
@@ -161,7 +165,7 @@
     },
     {
       "name": "get_page",
-      "description": "Get a page and the latest revision's `content_editor` -- the editable Galaxy-flavored markdown to pass back to update_page. Also returns content_hash, a hash of that markdown. Hand it back to update_page as expect_hash and the update only lands while the page still reads as it did for you.",
+      "description": "Get a page and the latest revision's `content_editor` -- the editable Galaxy-flavored markdown to pass back to update_page -- and `content_hash`, the hash Galaxy's page assistant uses over that source, to tell on a later read whether anyone changed the page since.",
       "parameters": [
         "include_rendered",
         "page_id"
@@ -208,7 +212,8 @@
       "description": "Show a Galaxy tool's metadata by id (name, version, description). Legacy endpoint.",
       "parameters": [
         "io_details",
-        "tool_id"
+        "tool_id",
+        "tool_version"
       ],
       "annotations": {
         "readOnlyHint": true,
@@ -261,6 +266,17 @@
       }
     },
     {
+      "name": "get_user_tool",
+      "description": "Get one user-defined tool by its uuid, with its full representation.",
+      "parameters": [
+        "uuid"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      }
+    },
+    {
       "name": "get_workflow_details",
       "description": "Show a stored workflow by id (name, steps, inputs).",
       "parameters": [
@@ -278,6 +294,7 @@
       "parameters": [
         "history_id",
         "verbose",
+        "version",
         "workflow_id"
       ],
       "annotations": {
@@ -459,7 +476,7 @@
     },
     {
       "name": "search_tools_by_name",
-      "description": "Search Galaxy tools by name, id, or description substring (case-insensitive), a page at a time.",
+      "description": "Search Galaxy tools by name, id, or description substring (case-insensitive), then by every word of the query, a page at a time.",
       "parameters": [
         "limit",
         "offset",

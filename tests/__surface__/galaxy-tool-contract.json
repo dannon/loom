@@ -30,6 +30,7 @@
     "get_tool_panel",
     "get_tool_run_examples",
     "get_user",
+    "get_user_tool",
     "get_workflow_details",
     "get_workflow_input_template",
     "import_workflow_from_iwc",
@@ -86,19 +87,13 @@
     "show_visualization",
     "vega_dataset"
   ],
-  "orbitOnly": ["get_user_tool"],
+  "orbitOnly": [],
   "orbitBridging": {
     "tools": ["galaxy_read_output"],
     "wraps": ["update_page(level-aware section edit)", "list_jobs(one history, paged)"]
   },
   "knownDifferences": {
     "parameters": {
-      "get_invocations": {
-        "browserOnly": [],
-        "upstreamOnly": ["offset", "sort_by", "sort_desc", "include_terminal"]
-      },
-      "get_tool_details": { "browserOnly": [], "upstreamOnly": ["tool_version"] },
-      "get_workflow_input_template": { "browserOnly": [], "upstreamOnly": ["version"] },
       "get_job_logs": { "browserOnly": [], "upstreamOnly": ["log_bytes"] },
       "download_dataset": {
         "browserOnly": [],

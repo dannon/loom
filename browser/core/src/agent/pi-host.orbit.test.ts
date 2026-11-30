@@ -607,9 +607,9 @@ describe("Orbit on pi-host", () => {
       // status line keeps its own tool_execution_end beside the one index.ts still has.
       on: 71 + 7 + 1 + 2 + 3 + 1 + 5 + 1,
       // Orbit's own tools (ena_runs among them) less the five page-sync tools, which a page
-      // record has no use for; the Galaxy family (the browser entry's 45 operations, list_jobs and
-      // get_job_logs among them as Orbit's own, and the shell's three extras); galaxy_read_output
-      // beside it; and the probe. mcp_read_output is MCP-only.
+      // record has no use for; the Galaxy family (the browser entry's 45 operations, list_jobs
+      // and get_job_logs among them as Orbit's own, and the shell's three extras);
+      // galaxy_read_output beside it; and the probe. mcp_read_output is MCP-only.
       tools: 16 - 5 + 48 + 1 + 1,
       // The real /reconcile, in the stub's place; /sync goes with the page-sync tools, and
       // /connect and /profiles with the profiles a page-signed worker has none of.
@@ -1033,7 +1033,7 @@ describe("Orbit on pi-host", () => {
 
 // Last, on its own host: it swaps the profile and the registered family, and puts both back.
 describe("Orbit on pi-host under a read-only grant", () => {
-  it("registers the 33 read-only Galaxy tools and none of Orbit's writers", async () => {
+  it("registers the 34 read-only Galaxy tools and none of Orbit's writers", async () => {
     const loom = await import("../../../../extensions/orbit/index");
     const { setCapabilityProfile } = await import("../../../../shared/capability-profile.js");
     const source = await import("../../../../extensions/orbit/galaxy-tool-source");
@@ -1049,9 +1049,10 @@ describe("Orbit on pi-host under a read-only grant", () => {
       loom.default(readHost.api);
       const galaxy = source.registeredGalaxyTools();
       for (const tool of galaxy) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
-      // 29 read ops of the browser entry's 42, download_dataset and recommend_biocontainer
-      // (upload_file is a write extra), and the two job bridges; galaxy_read_output beside them.
-      expect(galaxy.map((t) => t.name).filter((n) => n !== "galaxy_read_output")).toHaveLength(33);
+      // 32 read ops of the browser entry's 45 (get_user_tool, list_jobs and get_job_logs among
+      // them), download_dataset and recommend_biocontainer (upload_file is a write extra);
+      // galaxy_read_output beside them.
+      expect(galaxy.map((t) => t.name).filter((n) => n !== "galaxy_read_output")).toHaveLength(34);
       expect(galaxy.map((t) => t.name)).toContain("galaxy_read_output");
       // Orbit's own 11 under write and a page record, less the record writers: the two
       // invocation checks, both record tools and loom_propose.

@@ -35,7 +35,7 @@
       "type": "function",
       "function": {
         "name": "get_invocations",
-        "description": "View one workflow invocation by id, or list invocations, optionally filtered by workflow or history.",
+        "description": "View one workflow invocation by id, or list invocations, optionally filtered by workflow or history. Galaxy's `state` describes scheduling only, not what the jobs did. One invocation by id also carries `job_states`, how many of its jobs are in each state, and `outcome` -- failing, failed, cancelled, completed, or Galaxy's state while that is all the jobs say -- for what the run amounted to; both are left out when Galaxy's jobs summary cannot be read. Get an invocation by id to learn its outcome.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -61,7 +61,7 @@
               ]
             },
             "limit": {
-              "description": "List mode: most invocations to return. Left out, the parameter is not sent and Galaxy's own index default applies -- which is a page, not everything (26.1 returns 20). Pass a limit to know what you are getting.",
+              "description": "List mode: most invocations to return, at most 100 -- Galaxy's invocation index serves no larger page, so page with offset to see more. Left out, the parameter is not sent and Galaxy's own index default applies -- which is a page, not everything (26.1 returns 20). Pass a limit to know what you are getting.",
               "anyOf": [
                 {
                   "type": "integer",
@@ -81,6 +81,32 @@
             "step_details": {
               "default": false,
               "description": "Include each step's jobs. Applies to one invocation by id, and in list mode only when view is 'element'",
+              "type": "boolean"
+            },
+            "offset": {
+              "default": 0,
+              "description": "List mode: how many invocations to skip before the page starts, for walking a listing longer than one page of limit",
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "sort_by": {
+              "description": "List mode: order the listing by 'create_time' or 'update_time'. Left out, Galaxy's own order applies, which is newest first",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sort_desc": {
+              "description": "List mode, with sortBy: true orders newest first and false oldest first. Left out, Galaxy's own direction applies",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "include_terminal": {
+              "default": true,
+              "description": "List mode: whether invocations that have finished -- scheduled, failed or cancelled -- are listed. false keeps only the ones still in flight",
               "type": "boolean"
             }
           },
@@ -285,7 +311,21 @@
             "order": {
               "default": "hid-asc",
               "description": "Sort order. 'hid-asc' (default, oldest first), 'hid-dsc', 'create_time-asc', 'create_time-dsc', 'update_time-dsc', 'name-asc'.",
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "hid-asc",
+                "hid-dsc",
+                "create_time-asc",
+                "create_time-dsc",
+                "update_time-asc",
+                "update_time-dsc",
+                "name-asc",
+                "name-dsc",
+                "extension-asc",
+                "extension-dsc",
+                "size-asc",
+                "size-dsc"
+              ]
             }
           },
           "required": [
@@ -383,6 +423,13 @@
               "default": false,
               "description": "Include full input/output details (default false)",
               "type": "boolean"
+            },
+            "tool_version": {
+              "description": "Describe this installed version of the tool rather than the one Galaxy picks for the id. Refused when Galaxy answers with a different version, so the answer is never about another one.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -396,7 +443,7 @@
       "type": "function",
       "function": {
         "name": "search_tools_by_name",
-        "description": "Search Galaxy tools by name, id, or description substring (case-insensitive), a page at a time.",
+        "description": "Search Galaxy tools by name, id, or description substring (case-insensitive), then by every word of the query, a page at a time.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -548,26 +595,85 @@
       "type": "function",
       "function": {
         "name": "get_job_details",
-        "description": "Get job details for the job that produced a dataset. Pass job_id to read a job directly, or dataset_id to find the job that made a dataset.",
+        "description": "Get a job's record, by its own id or by a dataset it created. The record carries the job's state, exit code, tool id and version, create and update times, params, inputs and outputs. It does not carry the job's stdout or stderr: a failed job's logs are one get_job_logs call away. Exactly one of dataset_id and job_id is required.",
         "parameters": {
           "type": "object",
           "properties": {
             "dataset_id": {
-              "type": "string",
-              "description": "dataset (HDA) id"
+              "description": "dataset (HDA) id whose creating job to look up; give this or jobId, not both",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "history_id": {
-              "description": "history id; speeds provenance lookup",
+              "description": "history id; speeds provenance lookup, only used with datasetId",
               "type": [
                 "string",
                 "null"
               ]
             },
             "job_id": {
-              "type": "string",
-              "description": "Galaxy job id, as run_tool returns it. Give job_id or dataset_id."
+              "description": "job id to look up directly; give this or datasetId, not both",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_job_logs",
+        "description": "Get a job's state, exit code and logs: stdout and stderr as the tool and as Galaxy's job runner wrote them. Read these to see why a job failed.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "job_id": {
+              "type": "string",
+              "description": "Galaxy job id, as run_tool or list_jobs returns it."
+            }
+          },
+          "required": [
+            "job_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_jobs",
+        "description": "List the jobs in a history, newest first: each row's id, tool_id, state and create_time. Use it to find the job behind a step or to see what is still running; get_job_details and get_job_logs take a row's id.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "history_id": {
+              "type": "string",
+              "description": "Encoded id of the history whose jobs to list."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50,
+              "description": "Most jobs to return (default 50, at most 500)."
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Jobs to skip from the newest, for the next page (default 0)."
+            }
+          },
+          "required": [
+            "history_id"
+          ],
           "additionalProperties": false
         }
       }
@@ -715,6 +821,26 @@
     {
       "type": "function",
       "function": {
+        "name": "get_user_tool",
+        "description": "Get one user-defined tool by its uuid, with its full representation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "uuid": {
+              "type": "string",
+              "description": "The tool's UUID as list_user_tools reports it (32 hex digits in 8-4-4-4-12 groups). The bare 32-digit, braced and urn:uuid: spellings name the same tool and are accepted too."
+            }
+          },
+          "required": [
+            "uuid"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
         "name": "get_tool_input_template",
         "description": "Return a ready-to-fill inputs skeleton for a Galaxy tool, plus a compact parameter summary. Call before run_tool when unsure how to shape inputs.",
         "parameters": {
@@ -755,6 +881,19 @@
               "default": false,
               "description": "Return the full readme and uncapped option lists (default false)",
               "type": "boolean"
+            },
+            "version": {
+              "description": "Stored version to template, counted as get_workflow_details counts them (0 is the oldest); the latest when left out",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -824,7 +963,7 @@
       "type": "function",
       "function": {
         "name": "get_page",
-        "description": "Get a page and the latest revision's `content_editor` -- the editable Galaxy-flavored markdown to pass back to update_page. Also returns content_hash, a hash of that markdown. Hand it back to update_page as expect_hash and the update only lands while the page still reads as it did for you.",
+        "description": "Get a page and the latest revision's `content_editor` -- the editable Galaxy-flavored markdown to pass back to update_page -- and `content_hash`, the hash Galaxy's page assistant uses over that source, to tell on a later read whether anyone changed the page since.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -894,59 +1033,6 @@
           "required": [
             "page_id",
             "revision_id"
-          ],
-          "additionalProperties": false
-        }
-      }
-    },
-    {
-      "type": "function",
-      "function": {
-        "name": "list_jobs",
-        "description": "List the jobs in a history, newest first: each row's id, tool_id, state and create_time. Use it to find the job behind a step or to see what is still running; get_job_details and get_job_logs take a row's id.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "history_id": {
-              "type": "string",
-              "description": "Encoded id of the history whose jobs to list."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 500,
-              "default": 50,
-              "description": "Most jobs to return (default 50, at most 500)."
-            },
-            "offset": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "description": "Jobs to skip from the newest, for the next page (default 0)."
-            }
-          },
-          "required": [
-            "history_id"
-          ],
-          "additionalProperties": false
-        }
-      }
-    },
-    {
-      "type": "function",
-      "function": {
-        "name": "get_job_logs",
-        "description": "Get a job's state, exit code and logs: stdout and stderr as the tool and as Galaxy's job runner wrote them. Read these to see why a job failed.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "job_id": {
-              "type": "string",
-              "description": "Galaxy job id, as run_tool or list_jobs returns it."
-            }
-          },
-          "required": [
-            "job_id"
           ],
           "additionalProperties": false
         }
