@@ -236,27 +236,33 @@ export function toolFromOperation(
             if (!parsed.ok) return invalid(parsed.message);
             // runWithEnvelope keeps only the error's kind, and galaxy-ops calls a 400 a connection
             // failure; watching the op's own throw keeps the status Galaxy answered with.
-            const send = async (): Promise<GalaxyEnvelope> => {
-              let thrown: unknown;
-              const watched: AnyOperation = {
-                ...op,
-                run: async (input, opCtx) => {
-                  try {
-                    return await op.run(input, opCtx);
-                  } catch (error) {
-                    thrown = redirectAsConnection(error);
-                    throw thrown;
-                  }
-                },
-              };
-              const env = await runWithEnvelope(watched, parsed.input as never, ctx);
-              const kind = env.success === false ? permanentHttpKind(thrown) : undefined;
-              return kind ? { ...env, errorKind: kind } : env;
+            let thrown: unknown;
+            const watched: AnyOperation = {
+              ...op,
+              run: async (input, opCtx) => {
+                try {
+                  return await op.run(input, opCtx);
+                } catch (error) {
+                  thrown = redirectAsConnection(error);
+                  throw thrown;
+                }
+              },
             };
-            if (!isSubmissionTool(op.name)) return send();
-            return sendSubmission(toolCallId, op.name, sent ?? params, send, envelopeAnswer, (m) =>
-              galaxyFailure(m),
-            );
+            const send = () => runWithEnvelope(watched, parsed.input as never, ctx);
+            // The ledger sees galaxy-ops' own kind, so a 4xx stays an unknown answer that
+            // reconcile can still find in the history; only the model is told to fix its input.
+            const env = isSubmissionTool(op.name)
+              ? await sendSubmission(
+                  toolCallId,
+                  op.name,
+                  sent ?? params,
+                  send,
+                  envelopeAnswer,
+                  (m) => galaxyFailure(m),
+                )
+              : await send();
+            const kind = env.success === false ? permanentHttpKind(thrown) : undefined;
+            return kind ? { ...env, errorKind: kind } : env;
           };
           const env = policy?.around
             ? await policy.around(run, params, { signal: joined })
