@@ -11,7 +11,6 @@
  * browser's earlier brain kept.
  */
 import {
-  InboxDoc,
   LiveDoc,
   MemoryStorage,
   watchEvents,
@@ -48,7 +47,7 @@ import type { SessionReason } from "../pi-host";
 import type { Submission } from "@earendil-works/pi-durable";
 import { processTools } from "../processes";
 import { pythonTool } from "../python";
-import { artifactsIn, context, Runtime, type Placement } from "../runtime";
+import { artifactsIn, context, drawnEvents, Runtime, type Placement } from "../runtime";
 import type { AgentFlavor } from "../tools";
 import type { Python } from "../tool";
 import { adaptTool, galaxyExtras, granted, type ShellToolHost } from "./adapter";
@@ -176,6 +175,9 @@ const makeWatch = (pollMs?: number) =>
     settled: (id, settled) => {
       if (conversation?.id === id) post({ type: "settled", settled });
     },
+    held: (id) => {
+      if (conversation?.id === id) void postHeld().catch(failed);
+    },
     woken,
   });
 
@@ -232,16 +234,15 @@ async function recordFor(id: ConversationId) {
   });
 }
 
-/** Follow-ups queued for the user while the conversation is idle, and why. */
+/** Follow-ups waiting for the user while the conversation is idle, and why. */
 async function postHeld() {
   if (!runtime || !conversation) return;
   const id = conversation.id;
-  const [policy, inbox, live] = await Promise.all([
+  const [policy, live] = await Promise.all([
     runtime.harness.snapshot(FollowUps, id, context),
-    runtime.harness.snapshot(InboxDoc, id, context),
     runtime.harness.snapshot(LiveDoc, id, context),
   ]);
-  const queued = !live?.run && (inbox?.items ?? []).some((item) => item.mode !== "write");
+  const queued = !live?.run && (policy?.pending.length ?? 0) > 0;
   const next: Waiting = queued ? heldBy(policy) : undefined;
   if (next !== held) {
     held = next;
@@ -299,9 +300,9 @@ async function enter(next: Conversation, reason: SessionReason) {
   held = undefined;
   const harness = runtime!.harness;
   const stream = await watchEvents(harness, next.id, context);
-  post({ type: "events", events: [stream.snapshot] });
+  post({ type: "events", events: await drawnEvents(next, [stream.snapshot], context) });
   stream.start(async (events) => {
-    post({ type: "events", events });
+    post({ type: "events", events: await drawnEvents(next, events, context) });
     if (events.some((e) => e.type === "run_end")) decline(next.id, true);
     await postHeld();
   });
@@ -615,13 +616,9 @@ export async function submitText(text: string): Promise<Submission | undefined> 
   const shown = conversation;
   const host = orbit.host;
   const command = text.startsWith("/") && host.commands.has(text.slice(1).split(" ")[0]);
-  // The user's own message lets settled work start runs again; a command (/pending, say) isn't a
-  // message to the agent.
-  if (!command) {
-    await shown.commit(async (tx) => {
-      Object.assign(await tx.doc(FollowUps, shown.id), { automatic: 0, paused: false });
-    }, context);
-  }
+  // The user's own message lets settled work start runs again, and what waited for it goes ahead
+  // of it; a command (/pending, say) isn't a message to the agent.
+  if (!command) await runtime!.deliverHeld(shown);
   return host.submit(text, { source: "interactive" });
 }
 

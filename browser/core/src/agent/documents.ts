@@ -1,4 +1,9 @@
-import { defineDoc, type InboxItem } from "@earendil-works/pi-durable";
+import {
+  defineDoc,
+  type ConversationId,
+  type InboxItem,
+  type Tx,
+} from "@earendil-works/pi-durable";
 
 /** What a conversation works in on Galaxy: its id there, history, record page, the dataset it opened on. */
 export const Binding = defineDoc<{
@@ -53,6 +58,22 @@ export function heldBy(policy: { automatic: number; paused: boolean } | undefine
   if (policy?.paused) return "paused" as const;
   if ((policy?.automatic ?? 0) >= MAX_AUTO_FOLLOW_UPS) return "capped" as const;
   return undefined;
+}
+
+/**
+ * In `tx`, keep a follow-up for the user's next message when the conversation is held now, once by
+ * its id; whether it was kept. A follow-up kept here is delivered only by the user's next message,
+ * so nothing pi-durable does (a write, a compaction, a reset) can start it.
+ */
+export async function keptForUser(
+  tx: Pick<Tx, "doc">,
+  conversationId: ConversationId,
+  followUp: { id: string; content: string },
+): Promise<boolean> {
+  const policy = await tx.doc(FollowUps, conversationId);
+  if (heldBy(policy) === undefined) return false;
+  if (!policy.pending.some((p) => p.id === followUp.id)) policy.pending.push({ ...followUp });
+  return true;
 }
 
 /**

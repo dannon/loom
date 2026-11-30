@@ -461,6 +461,57 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     expect(seen("settled")).toHaveLength(1);
   });
 
+  it("keeps the follow-up of work that settles after a Stop for the user's next message", async () => {
+    const { fake, send, seen, posted, prompts } = await worker(
+      [
+        () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }),
+        () => text("submitted"),
+        () => text("checked"),
+      ],
+      ["llm", "read", "write"],
+      { poll_ms: 5 },
+    );
+    send({ type: "submit", text: "run cat on it" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+    await vi.waitFor(
+      () =>
+        expect(
+          posted.some(
+            (m) =>
+              m.type === "events" &&
+              (m.events as Array<{ type: string }>).some((e) => e.type === "run_end"),
+          ),
+        ).toBe(true),
+      { timeout: 10_000 },
+    );
+    send({ type: "stop" });
+    const from = posted.length;
+    fake.job.state = "ok";
+    await vi.waitFor(() => expect(seen("settled")).toHaveLength(1), { timeout: 10_000 });
+    await vi.waitFor(
+      () =>
+        expect(posted.slice(from).some((m) => m.type === "held" && m.held === "paused")).toBe(true),
+      { timeout: 10_000 },
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(prompts).toHaveLength(2);
+
+    send({ type: "submit", text: "continue" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(3), { timeout: 10_000 });
+    const users = (JSON.parse(prompts[2]).messages as Array<{ role: string; content: unknown }>)
+      .filter((m) => m.role === "user")
+      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)));
+    expect(users.slice(-2)[0]).toContain(JOB);
+    expect(users.at(-1)).toContain("continue");
+    await vi.waitFor(
+      () =>
+        expect(posted.slice(from).some((m) => m.type === "held" && m.held === undefined)).toBe(
+          true,
+        ),
+      { timeout: 10_000 },
+    );
+  });
+
   it("lets a poll that was in flight when the user switched land on the conversation it was for", async () => {
     const { fake, send, seen, posted, prompts } = await worker(
       [

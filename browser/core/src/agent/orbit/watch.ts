@@ -26,7 +26,7 @@ import {
 
 import type { PollOptions, TickResult } from "../../../../../extensions/orbit/galaxy-poller";
 import type { TerminalEvent } from "../../../../../extensions/orbit/submission-ledger";
-import { FollowUps, heldBy } from "../documents";
+import { FollowUps, heldBy, keptForUser } from "../documents";
 
 export type WatchKind = "job" | "invocation" | "dataset";
 
@@ -103,6 +103,8 @@ export interface OrbitWatchOptions {
   delivered(recordKey: string, keys: readonly string[]): Promise<void>;
   /** Tell the page some watched work settled. */
   settled(conversationId: ConversationId, settled: Settled): void;
+  /** A follow-up was kept for the user's next message, the conversation being held. */
+  held?(conversationId: ConversationId): void;
   /**
    * Resolves when something asked this conversation's watch to look now. A wake asked for while
    * nobody was waiting counts: it resolves the next call at once. `signal` ends the wait without
@@ -114,7 +116,7 @@ export interface OrbitWatchOptions {
 
 type WatchInput = { conversationId: ConversationId };
 /** A follow-up written down before it is handed over, so a replay hands over the same one. */
-type Pending = { requestId: string; prompt: string; keys: string[]; queue: boolean };
+type Pending = { requestId: string; prompt: string; keys: string[] };
 /**
  * `ticks` only grows, so every commit is progress to pi-durable (a checkpoint that comes back
  * unchanged faults the task); `backoff` is the wait's step, which new or settled work resets.
@@ -226,12 +228,7 @@ export function orbitWatch(options: OrbitWatchOptions) {
             );
           }
           await conversation?.submit(
-            {
-              type: "input",
-              content: pending.prompt,
-              requestId: pending.requestId,
-              ...(pending.queue ? { whenIdle: "queue" as const } : {}),
-            },
+            { type: "input", content: pending.prompt, requestId: pending.requestId },
             context,
           );
           await options.delivered(options.recordKey(id), pending.keys);
@@ -258,18 +255,31 @@ export function orbitWatch(options: OrbitWatchOptions) {
             for (const event of result.transitions) options.settled(id, settledOf(event));
             const keys = result.transitions.map((t) => t.key);
             if (result.resumePrompt && keys.length) {
-              const held = heldBy(await runtime.snapshot(FollowUps, id, context)) !== undefined;
               const pending: Pending = {
                 requestId: `watch:${id}:${keys.join(",")}`,
                 prompt: result.resumePrompt,
                 keys,
-                queue: held,
               };
-              await runtime.commit(async (tx, now) => {
-                if (!held) (await tx.doc(FollowUps, id)).automatic += 1;
-                return { status: "running", checkpoint: next(now, { pending }) };
-              }, context);
-              await handOver(pending);
+              // Held: the follow-up waits in the conversation's own document, written in this
+              // tick's commit, and goes with the user's next message. Computed afresh on each call.
+              let kept = false;
+              if (heldBy(await runtime.snapshot(FollowUps, id, context)) !== undefined) {
+                await runtime.commit(async (tx, now) => {
+                  const followUp = { id: pending.requestId, content: pending.prompt };
+                  kept = await keptForUser(tx, id, followUp);
+                  return { status: "running", checkpoint: next(now, {}) };
+                }, context);
+              }
+              if (kept) {
+                await options.delivered(result.recordKey, keys);
+                options.held?.(id);
+              } else {
+                await runtime.commit(async (tx, now) => {
+                  (await tx.doc(FollowUps, id)).automatic += 1;
+                  return { status: "running", checkpoint: next(now, { pending }) };
+                }, context);
+                await handOver(pending);
+              }
             } else if (keys.length) {
               await options.delivered(result.recordKey, keys);
             }

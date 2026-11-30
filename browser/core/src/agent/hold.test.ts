@@ -5,6 +5,8 @@ import { createModels } from "@earendil-works/pi-ai";
 import {
   createRegistry,
   defineDoc,
+  defineExtension,
+  defineTask,
   Harness,
   InboxDoc,
   LiveDoc,
@@ -14,14 +16,12 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_BRAND, followUpMark } from "./brand";
-import { FollowUps, MAX_AUTO_FOLLOW_UPS } from "./documents";
+import { FollowUps, keptForUser, MAX_AUTO_FOLLOW_UPS } from "./documents";
 import { watchChat } from "./events";
 import { hanging, json, text, toolCall } from "./fake-model";
-import type { Galaxy } from "./galaxy";
 import { Headless } from "./headless";
 import { context, Runtime } from "./runtime";
 import type { Python } from "./tool";
-import { galaxyWatch, type Watched } from "./watch";
 
 const ROOT = "http://galaxy.test/";
 const LLM = "http://llm.test/v1";
@@ -79,18 +79,68 @@ async function machine(
   return session;
 }
 
+const MARK = followUpMark(DEFAULT_BRAND);
+
+type JobWatch = { phase: "poll"; polls: number };
+
+/**
+ * A watch on one Galaxy job, as a brain keeps one: polled until it settles, then its follow-up
+ * goes to the conversation, or waits for the user's next message while the conversation is held.
+ * Orbit's watch (orbit/watch.ts) hands over the same way; its own tests drive its poller.
+ */
+const jobWatch = defineTask<{ id: string }, JobWatch, { state: string }>({
+  name: "hold-test.job-watch",
+  version: 1,
+  initial: () => ({ phase: "poll", polls: 0 }),
+  phases: {
+    poll: async (task, runtime, ctx) => {
+      const id = task.input.id;
+      const answer = await fetch(`${ROOT}api/jobs/${id}`);
+      const { state } = (await answer.json()) as { state: string };
+      const polls = (task.state.checkpoint as JobWatch).polls + 1;
+      const polling = { status: "running" as const, checkpoint: { phase: "poll" as const, polls } };
+      if (state !== "ok") {
+        await runtime.commit(() => polling, ctx);
+        await runtime.sleep(Date.now() + 5, ctx);
+        return;
+      }
+      const followUp = { id: `watch:job:${id}`, content: `${MARK} Galaxy job ${id} finished.` };
+      const done = {
+        status: "terminal" as const,
+        outcome: { status: "completed" as const, result: { state } },
+      };
+      let kept = false;
+      await runtime.commit(async (tx) => {
+        kept = await keptForUser(tx, task.conversationId!, followUp);
+        return kept ? done : polling;
+      }, ctx);
+      if (kept) return;
+      const conversation = await runtime.conversation(task.conversationId!, ctx);
+      await conversation?.submit(
+        { type: "input", content: followUp.content, requestId: followUp.id },
+        ctx,
+      );
+      await runtime.commit(async (tx) => {
+        (await tx.doc(FollowUps, task.conversationId!)).automatic += 1;
+        return done;
+      }, ctx);
+    },
+  },
+  abort: async (_task, runtime, ctx) => {
+    await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx);
+  },
+});
+
 const openedRuntimes: Runtime[] = [];
 
-/** A runtime over `storage` with the shell's part only, for what holding does to its documents. */
+/** A runtime over `storage` with the shell's part only, and a job watch for its follow-ups. */
 async function runtimeMachine(
   storage = undefined as Parameters<typeof Runtime.open>[0]["storage"] | undefined,
-  py?: Python,
 ) {
   const runtime = await Runtime.open({
     storage: storage ?? (await openNodeSqliteStorage(":memory:")),
     config: { galaxy_root: ROOT, ai_base_url: LLM, ai_model: "m", ai_api_key: "k" },
-    python: py ?? stuckPython().py,
-    pollMs: 5,
+    extensions: [defineExtension({ name: "hold-test", tasks: [jobWatch] })],
   });
   openedRuntimes.push(runtime);
   return runtime;
@@ -183,9 +233,6 @@ describe("holding a conversation", { timeout: 60_000 }, () => {
   });
 });
 
-const MARK = followUpMark(DEFAULT_BRAND);
-const JOB: Watched = { kind: "job", id: "j1", label: "run_tool", state: "queued" };
-
 /**
  * A model answering each request in turn, keeping the user messages each request carried, and a
  * Galaxy whose job j1 is in `job.state`.
@@ -218,14 +265,17 @@ function world(
 
 /** Watch job j1 for the conversation, as a run_tool result would. */
 async function watchJob(conversation: Conversation) {
-  const watch = galaxyWatch({ galaxy: {} as Galaxy, editRecord: async () => undefined });
   return conversation.commit(
     (tx) =>
-      tx.createTask(watch, JOB, {
-        ownership: { kind: "conversation" },
-        conversationId: conversation.id,
-        background: true,
-      }),
+      tx.createTask(
+        jobWatch,
+        { id: "j1" },
+        {
+          ownership: { kind: "conversation" },
+          conversationId: conversation.id,
+          background: true,
+        },
+      ),
     context,
   );
 }

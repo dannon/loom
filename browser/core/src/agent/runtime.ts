@@ -300,10 +300,19 @@ export class Runtime {
 
   /**
    * The user's own message, which lets settled work start runs again. What waited for it goes
-   * first, each as the entry its input is placed as, so the run the message starts answers them
-   * together, as pi-durable's follow-up mode `all` would place them.
+   * first (`deliverHeld`), so the run the message starts answers them together.
    */
   async submit(conversation: Conversation, text: string): Promise<Submission> {
+    await this.deliverHeld(conversation);
+    return conversation.submit({ type: "input", content: text }, context);
+  }
+
+  /**
+   * What the user's next message lets go: settled work may start runs again, and what waited for
+   * the message is written ahead of it, each as the entry its input is placed as, as pi-durable's
+   * follow-up mode `all` would place them. Call it just before submitting the user's message.
+   */
+  async deliverHeld(conversation: Conversation): Promise<void> {
     const pending = await conversation.commit(async (tx) => {
       const policy = await tx.doc(FollowUps, conversation.id);
       Object.assign(policy, { automatic: 0, paused: false });
@@ -325,7 +334,6 @@ export class Runtime {
         policy.pending = policy.pending.filter((p) => !pending.some((d) => d.id === p.id));
       }, context);
     }
-    return conversation.submit({ type: "input", content: text }, context);
   }
 
   /**
