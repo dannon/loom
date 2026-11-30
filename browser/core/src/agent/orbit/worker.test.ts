@@ -41,7 +41,8 @@ function galaxy(
     }
     if (path === "/api/pages" && request.method === "POST") {
       const body = (await request.json()) as { slug: string; history_id: string; content: string };
-      const id = `page-${++created}`;
+      // An encoded-id shape, as Galaxy's are: links are made only for those.
+      const id = `fa9e${String(++created).padStart(12, "0")}`;
       pages.set(id, { id, slug: body.slug, history_id: body.history_id, content: body.content });
       return json(pages.get(id));
     }
@@ -460,6 +461,20 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(prompts).toHaveLength(3);
     expect(seen("settled")).toHaveLength(1);
+  });
+
+  it("answers create_page with the page's browser URL beside its id", async () => {
+    const { send, prompts } = await worker([
+      () => toolCall("create_page", { title: "Report", slug: "report", content: "# Report\n" }),
+      () => text("made"),
+    ]);
+    send({ type: "submit", text: "make a report page" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+    const result = (JSON.parse(prompts[1]).messages as Array<{ role: string; content: unknown }>)
+      .filter((m) => m.role === "tool")
+      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+      .at(-1);
+    expect(result).toContain(`${GALAXY}/published/page?id=fa9e000000000001`);
   });
 
   it("keeps the follow-up of work that settles after a Stop for the user's next message", async () => {
