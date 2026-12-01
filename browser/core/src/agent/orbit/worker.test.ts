@@ -417,7 +417,11 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       const OLD_PAGE = "0dd0000000000001";
       const ORBIT_PAGE = "0dd0000000000002";
       /** A save naming `recordPageId` as its record, as both versions write one. */
-      const saved = (sessionId: string, recordPageId: string, historyId: string | null = "h1") => ({
+      const saved = (
+        sessionId: string,
+        recordPageId: string | null,
+        historyId: string | null = "h1",
+      ) => ({
         saved: {
           id: "saved-1",
           document: {
@@ -429,7 +433,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
               createdAt: "2026-10-21T10:00:00.000Z",
               updatedAt: "2026-10-21T10:05:00.000Z",
               turn: 1,
-              recordPageId,
+              ...(recordPageId ? { recordPageId } : {}),
               models: [],
               usage: { input: 0, output: 0, cost: null },
             },
@@ -488,6 +492,16 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         expect(seen("ready")).toHaveLength(1);
         expect(await boundPage()).toBeUndefined();
         expect(seen("earlier")).toEqual([]);
+      });
+
+      it("that names no record page still lists the previous version's notebooks", async () => {
+        const { seen } = await worker([], undefined, undefined, previous, olit, {
+          request: saved(OLD_SESSION, null),
+        });
+        expect(seen("ready")).toHaveLength(1);
+        expect(await boundPage()).toBeUndefined();
+        const earlier = seen("earlier")[0]?.records as Array<{ pageId: string }> | undefined;
+        expect(earlier?.map((r) => r.pageId).sort()).toEqual(["page-nb", "page-prose"]);
       });
 
       it("Orbit wrote keeps its record page", async () => {

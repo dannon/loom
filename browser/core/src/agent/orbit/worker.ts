@@ -552,11 +552,10 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
  * A saved session keeps its record page only when that page is Orbit's record on the save's
  * history. A save from the previous version names that version's notebook, which Orbit can't read
  * or poll: the conversation starts a record of its own, made on its first write, and the old
- * notebook is listed to read in Galaxy with the rest of that version's.
+ * notebook is listed to read in Galaxy with the rest of that version's, as on a new launch.
  */
 async function ownRecordOnly(document: SessionDocument, brand: Brand) {
   const pageId = document.session.recordPageId;
-  if (!pageId) return { document, previous: [] };
   let found: RecordSummary[] = [];
   try {
     if (document.history_id) {
@@ -566,7 +565,9 @@ async function ownRecordOnly(document: SessionDocument, brand: Brand) {
     // Left unbound, the record's first write finds Orbit's own page again by its slug.
   }
   const previous = found.filter((r) => r.previous);
-  if (found.some((r) => !r.previous && r.pageId === pageId)) return { document, previous };
+  if (!pageId || found.some((r) => !r.previous && r.pageId === pageId)) {
+    return { document, previous };
+  }
   const { recordPageId: _old, ...session } = document.session;
   return { document: { ...document, session }, previous };
 }
