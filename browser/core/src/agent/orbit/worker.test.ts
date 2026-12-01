@@ -106,6 +106,15 @@ function galaxy(
   };
 }
 
+/** The record page the current conversation is bound to. */
+async function boundPage() {
+  const { orbitSession } = await import("./worker");
+  const { runtime, conversation } = orbitSession();
+  const { Binding } = await import("../documents");
+  const { context } = await import("../runtime");
+  return (await runtime!.harness.snapshot(Binding, conversation!.id, context))?.pageId;
+}
+
 /** A page event that lands a tool's result: the call has ended. */
 const toolResultLanded = (e: Message) =>
   e.type === "message_end" &&
@@ -118,8 +127,15 @@ async function worker(
   config: Record<string, unknown> = {},
   seed: Parameters<typeof galaxy>[0] = [],
   flavor: object = {},
-  user?: string,
-  request: Record<string, unknown> = {},
+  {
+    user,
+    request = {},
+  }: {
+    /** Who Galaxy says is signed in; nobody by default, so storage is in memory. */
+    user?: string;
+    /** More of the open request, such as a saved session. */
+    request?: Record<string, unknown>;
+  } = {},
 ) {
   vi.resetModules();
   const fake = galaxy(seed, user);
@@ -384,12 +400,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       expect(made.slug).toMatch(/^olit-orbit-/);
       expect(fake.puts).not.toContain("page-prose");
       expect(fake.puts).not.toContain("page-nb");
-      const { orbitSession } = await import("./worker");
-      const { runtime, conversation } = orbitSession();
-      const { Binding } = await import("../documents");
-      const { context } = await import("../runtime");
-      const bound = await runtime!.harness.snapshot(Binding, conversation!.id, context);
-      expect(bound?.pageId).toBe(made.id);
+      expect(await boundPage()).toBe(made.id);
     });
 
     describe("a saved session", () => {
@@ -418,27 +429,13 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
           },
         },
       });
-      const boundPage = async () => {
-        const { orbitSession } = await import("./worker");
-        const { runtime, conversation } = orbitSession();
-        const { Binding } = await import("../documents");
-        const { context } = await import("../runtime");
-        return (await runtime!.harness.snapshot(Binding, conversation!.id, context))?.pageId;
-      };
-
       it("from the previous version starts a record of its own, and lists its notebook to read", async () => {
         const seed = [
           { id: OLD_PAGE, slug: `olit-${OLD_SESSION}`, content: "- Status: submitted" },
         ];
-        const { fake, send, seen } = await worker(
-          submit,
-          undefined,
-          undefined,
-          seed,
-          olit,
-          undefined,
-          saved(OLD_SESSION, OLD_PAGE),
-        );
+        const { fake, send, seen } = await worker(submit, undefined, undefined, seed, olit, {
+          request: saved(OLD_SESSION, OLD_PAGE),
+        });
         expect(seen("ready")).toHaveLength(1);
         expect(await boundPage()).toBeUndefined();
         const earlier = seen("earlier")[0]?.records as Array<{ pageId: string }> | undefined;
@@ -453,15 +450,9 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
 
       it("Orbit wrote keeps its record page", async () => {
         const seed = [{ id: ORBIT_PAGE, slug: "olit-orbit-sess-a", content: "Orbit's record." }];
-        const { seen } = await worker(
-          [],
-          undefined,
-          undefined,
-          seed,
-          olit,
-          undefined,
-          saved("sess-a", ORBIT_PAGE),
-        );
+        const { seen } = await worker([], undefined, undefined, seed, olit, {
+          request: saved("sess-a", ORBIT_PAGE),
+        });
         expect(seen("ready")).toHaveLength(1);
         expect(await boundPage()).toBe(ORBIT_PAGE);
         expect(seen("earlier")).toEqual([]);
@@ -506,7 +497,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
 
       it("says when the previous version's database is in the pool, without opening it", async () => {
         const opened = await withPool(["/olit-u1.sqlite3", "/olit-u1-orbit.sqlite3"]);
-        const { seen } = await worker([], undefined, undefined, [], olit, "u1");
+        const { seen } = await worker([], undefined, undefined, [], olit, { user: "u1" });
         expect(seen("ready")).toHaveLength(1);
         expect(seen("earlier")).toEqual([
           expect.objectContaining({ store: "olit-u1", records: [] }),
@@ -516,7 +507,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
 
       it("says nothing when the pool holds only this version's database", async () => {
         await withPool(["/olit-u1-orbit.sqlite3", "/olit-u2.sqlite3"]);
-        const { seen } = await worker([], undefined, undefined, [], olit, "u1");
+        const { seen } = await worker([], undefined, undefined, [], olit, { user: "u1" });
         expect(seen("ready")).toHaveLength(1);
         expect(seen("earlier")).toEqual([]);
       });
