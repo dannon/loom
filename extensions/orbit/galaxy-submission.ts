@@ -302,7 +302,9 @@ function parseInvokeWorkflow(data: unknown, args: Record<string, unknown>): Pars
   const invocationId = idToken(d.id);
   if (!invocationId) return fail("invoke_workflow data.id is missing or not an id-shaped string");
 
-  const workflowId = str(d.workflow_id) ?? str(args.workflow_id);
+  // The workflow the call named: the invocation's own workflow_id is the version Galaxy ran,
+  // which the user never saw and which can share its encoded id with something else of theirs.
+  const workflowId = str(args.workflow_id) ?? str(d.workflow_id);
   return {
     ok: true,
     submission: {
