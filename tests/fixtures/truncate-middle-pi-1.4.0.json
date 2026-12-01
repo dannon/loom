@@ -1,0 +1,994 @@
+{
+  "source": "@earendil-works/pi-coding-agent@1.4.0 dist/core/tools/truncate.js truncateMiddle",
+  "cases": {
+    "underCap": {
+      "content": "plain ascii text\nwith two lines\n",
+      "truncated": false,
+      "removedChars": 0,
+      "totalBytes": 32,
+      "totalLines": 2
+    },
+    "atCap": {
+      "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "truncated": false,
+      "removedChars": 0,
+      "totalBytes": 64,
+      "totalLines": 1
+    },
+    "marker": {
+      "content": "head-…100 chars truncated…-tail",
+      "truncated": true,
+      "removedChars": 100,
+      "totalBytes": 110,
+      "totalLines": 1
+    }
+  },
+  "large": {
+    "truncated": true,
+    "removedChars": 78052,
+    "totalBytes": 121781,
+    "totalLines": 1,
+    "contentLength": 16091,
+    "contentSha256": "03d89120f2ee2f3b0a875dbb550a883778a7ae53ab63998ff7e6a33871a44026",
+    "head": "[{\"id\":0,\"name\":\"🧬 0 銀河\",\"note\":\"ééééééé\"},{\"id\":1,\"name\":\"🧬 1 銀河\",\"note\":\"ééé",
+    "marker": "…78052 chars truncated…",
+    "tail": "\"🧬 1998 銀河\",\"note\":\"ééééééé\"},{\"id\":1999,\"name\":\"🧬 1999 銀河\",\"note\":\"ééééééé\"}]"
+  },
+  "sweep": {
+    "ascii": {
+      "totalBytes": 32,
+      "totalLines": 2,
+      "byMaxBytes": [
+        ["…32 chars truncated…", true, 32],
+        ["…31 chars truncated…\n", true, 31],
+        ["p…30 chars truncated…\n", true, 30],
+        ["p…29 chars truncated…s\n", true, 29],
+        ["pl…28 chars truncated…s\n", true, 28],
+        ["pl…27 chars truncated…es\n", true, 27],
+        ["pla…26 chars truncated…es\n", true, 26],
+        ["pla…25 chars truncated…nes\n", true, 25],
+        ["plai…24 chars truncated…nes\n", true, 24],
+        ["plai…23 chars truncated…ines\n", true, 23],
+        ["plain…22 chars truncated…ines\n", true, 22],
+        ["plain…21 chars truncated…lines\n", true, 21],
+        ["plain …20 chars truncated…lines\n", true, 20],
+        ["plain …19 chars truncated… lines\n", true, 19],
+        ["plain a…18 chars truncated… lines\n", true, 18],
+        ["plain a…17 chars truncated…o lines\n", true, 17],
+        ["plain as…16 chars truncated…o lines\n", true, 16],
+        ["plain as…15 chars truncated…wo lines\n", true, 15],
+        ["plain asc…14 chars truncated…wo lines\n", true, 14],
+        ["plain asc…13 chars truncated…two lines\n", true, 13],
+        ["plain asci…12 chars truncated…two lines\n", true, 12],
+        ["plain asci…11 chars truncated… two lines\n", true, 11],
+        ["plain ascii…10 chars truncated… two lines\n", true, 10],
+        ["plain ascii…9 chars truncated…h two lines\n", true, 9],
+        ["plain ascii …8 chars truncated…h two lines\n", true, 8],
+        ["plain ascii …7 chars truncated…th two lines\n", true, 7],
+        ["plain ascii t…6 chars truncated…th two lines\n", true, 6],
+        ["plain ascii t…5 chars truncated…ith two lines\n", true, 5],
+        ["plain ascii te…4 chars truncated…ith two lines\n", true, 4],
+        ["plain ascii te…3 chars truncated…with two lines\n", true, 3],
+        ["plain ascii tex…2 chars truncated…with two lines\n", true, 2],
+        ["plain ascii tex…1 chars truncated…\nwith two lines\n", true, 1],
+        ["plain ascii text\nwith two lines\n", false, 0],
+        ["plain ascii text\nwith two lines\n", false, 0]
+      ]
+    },
+    "cjk": {
+      "totalBytes": 135,
+      "totalLines": 1,
+      "byMaxBytes": [
+        ["…45 chars truncated…", true, 45],
+        ["…45 chars truncated…", true, 45],
+        ["…45 chars truncated…", true, 45],
+        ["…45 chars truncated…", true, 45],
+        ["…45 chars truncated…", true, 45],
+        ["…44 chars truncated…。", true, 44],
+        ["銀…43 chars truncated…。", true, 43],
+        ["銀…43 chars truncated…。", true, 43],
+        ["銀…43 chars truncated…。", true, 43],
+        ["銀…43 chars truncated…。", true, 43],
+        ["銀…43 chars truncated…。", true, 43],
+        ["銀…42 chars truncated…い。", true, 42],
+        ["銀河…41 chars truncated…い。", true, 41],
+        ["銀河…41 chars truncated…い。", true, 41],
+        ["銀河…41 chars truncated…い。", true, 41],
+        ["銀河…41 chars truncated…い。", true, 41],
+        ["銀河…41 chars truncated…い。", true, 41],
+        ["銀河…40 chars truncated…多い。", true, 40],
+        ["銀河の…39 chars truncated…多い。", true, 39],
+        ["銀河の…39 chars truncated…多い。", true, 39],
+        ["銀河の…39 chars truncated…多い。", true, 39],
+        ["銀河の…39 chars truncated…多い。", true, 39],
+        ["銀河の…39 chars truncated…多い。", true, 39],
+        ["銀河の…38 chars truncated…は多い。", true, 38],
+        ["銀河の道…37 chars truncated…は多い。", true, 37],
+        ["銀河の道…37 chars truncated…は多い。", true, 37],
+        ["銀河の道…37 chars truncated…は多い。", true, 37],
+        ["銀河の道…37 chars truncated…は多い。", true, 37],
+        ["銀河の道…37 chars truncated…は多い。", true, 37],
+        ["銀河の道…36 chars truncated…具は多い。", true, 36],
+        ["銀河の道具…35 chars truncated…具は多い。", true, 35],
+        ["銀河の道具…35 chars truncated…具は多い。", true, 35],
+        ["銀河の道具…35 chars truncated…具は多い。", true, 35],
+        ["銀河の道具…35 chars truncated…具は多い。", true, 35],
+        ["銀河の道具…35 chars truncated…具は多い。", true, 35],
+        ["銀河の道具…34 chars truncated…道具は多い。", true, 34],
+        ["銀河の道具は…33 chars truncated…道具は多い。", true, 33],
+        ["銀河の道具は…33 chars truncated…道具は多い。", true, 33],
+        ["銀河の道具は…33 chars truncated…道具は多い。", true, 33],
+        ["銀河の道具は…33 chars truncated…道具は多い。", true, 33],
+        ["銀河の道具は…33 chars truncated…道具は多い。", true, 33],
+        ["銀河の道具は…32 chars truncated…の道具は多い。", true, 32],
+        ["銀河の道具は多…31 chars truncated…の道具は多い。", true, 31],
+        ["銀河の道具は多…31 chars truncated…の道具は多い。", true, 31],
+        ["銀河の道具は多…31 chars truncated…の道具は多い。", true, 31],
+        ["銀河の道具は多…31 chars truncated…の道具は多い。", true, 31],
+        ["銀河の道具は多…31 chars truncated…の道具は多い。", true, 31],
+        ["銀河の道具は多…30 chars truncated…河の道具は多い。", true, 30],
+        ["銀河の道具は多い…29 chars truncated…河の道具は多い。", true, 29],
+        ["銀河の道具は多い…29 chars truncated…河の道具は多い。", true, 29],
+        ["銀河の道具は多い…29 chars truncated…河の道具は多い。", true, 29],
+        ["銀河の道具は多い…29 chars truncated…河の道具は多い。", true, 29],
+        ["銀河の道具は多い…29 chars truncated…河の道具は多い。", true, 29],
+        ["銀河の道具は多い…28 chars truncated…銀河の道具は多い。", true, 28],
+        ["銀河の道具は多い。…27 chars truncated…銀河の道具は多い。", true, 27],
+        ["銀河の道具は多い。…27 chars truncated…銀河の道具は多い。", true, 27],
+        ["銀河の道具は多い。…27 chars truncated…銀河の道具は多い。", true, 27],
+        ["銀河の道具は多い。…27 chars truncated…銀河の道具は多い。", true, 27],
+        ["銀河の道具は多い。…27 chars truncated…銀河の道具は多い。", true, 27],
+        ["銀河の道具は多い。…26 chars truncated…。銀河の道具は多い。", true, 26],
+        ["銀河の道具は多い。銀…25 chars truncated…。銀河の道具は多い。", true, 25],
+        ["銀河の道具は多い。銀…25 chars truncated…。銀河の道具は多い。", true, 25],
+        ["銀河の道具は多い。銀…25 chars truncated…。銀河の道具は多い。", true, 25],
+        ["銀河の道具は多い。銀…25 chars truncated…。銀河の道具は多い。", true, 25],
+        ["銀河の道具は多い。銀…25 chars truncated…。銀河の道具は多い。", true, 25],
+        ["銀河の道具は多い。銀…24 chars truncated…い。銀河の道具は多い。", true, 24],
+        ["銀河の道具は多い。銀河…23 chars truncated…い。銀河の道具は多い。", true, 23],
+        ["銀河の道具は多い。銀河…23 chars truncated…い。銀河の道具は多い。", true, 23],
+        ["銀河の道具は多い。銀河…23 chars truncated…い。銀河の道具は多い。", true, 23],
+        ["銀河の道具は多い。銀河…23 chars truncated…い。銀河の道具は多い。", true, 23],
+        ["銀河の道具は多い。銀河…23 chars truncated…い。銀河の道具は多い。", true, 23],
+        ["銀河の道具は多い。銀河…22 chars truncated…多い。銀河の道具は多い。", true, 22],
+        ["銀河の道具は多い。銀河の…21 chars truncated…多い。銀河の道具は多い。", true, 21],
+        ["銀河の道具は多い。銀河の…21 chars truncated…多い。銀河の道具は多い。", true, 21],
+        ["銀河の道具は多い。銀河の…21 chars truncated…多い。銀河の道具は多い。", true, 21],
+        ["銀河の道具は多い。銀河の…21 chars truncated…多い。銀河の道具は多い。", true, 21],
+        ["銀河の道具は多い。銀河の…21 chars truncated…多い。銀河の道具は多い。", true, 21],
+        ["銀河の道具は多い。銀河の…20 chars truncated…は多い。銀河の道具は多い。", true, 20],
+        ["銀河の道具は多い。銀河の道…19 chars truncated…は多い。銀河の道具は多い。", true, 19],
+        ["銀河の道具は多い。銀河の道…19 chars truncated…は多い。銀河の道具は多い。", true, 19],
+        ["銀河の道具は多い。銀河の道…19 chars truncated…は多い。銀河の道具は多い。", true, 19],
+        ["銀河の道具は多い。銀河の道…19 chars truncated…は多い。銀河の道具は多い。", true, 19],
+        ["銀河の道具は多い。銀河の道…19 chars truncated…は多い。銀河の道具は多い。", true, 19],
+        ["銀河の道具は多い。銀河の道…18 chars truncated…具は多い。銀河の道具は多い。", true, 18],
+        ["銀河の道具は多い。銀河の道具…17 chars truncated…具は多い。銀河の道具は多い。", true, 17],
+        ["銀河の道具は多い。銀河の道具…17 chars truncated…具は多い。銀河の道具は多い。", true, 17],
+        ["銀河の道具は多い。銀河の道具…17 chars truncated…具は多い。銀河の道具は多い。", true, 17],
+        ["銀河の道具は多い。銀河の道具…17 chars truncated…具は多い。銀河の道具は多い。", true, 17],
+        ["銀河の道具は多い。銀河の道具…17 chars truncated…具は多い。銀河の道具は多い。", true, 17],
+        [
+          "銀河の道具は多い。銀河の道具…16 chars truncated…道具は多い。銀河の道具は多い。",
+          true,
+          16
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は…15 chars truncated…道具は多い。銀河の道具は多い。",
+          true,
+          15
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は…15 chars truncated…道具は多い。銀河の道具は多い。",
+          true,
+          15
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は…15 chars truncated…道具は多い。銀河の道具は多い。",
+          true,
+          15
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は…15 chars truncated…道具は多い。銀河の道具は多い。",
+          true,
+          15
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は…15 chars truncated…道具は多い。銀河の道具は多い。",
+          true,
+          15
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は…14 chars truncated…の道具は多い。銀河の道具は多い。",
+          true,
+          14
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多…13 chars truncated…の道具は多い。銀河の道具は多い。",
+          true,
+          13
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多…13 chars truncated…の道具は多い。銀河の道具は多い。",
+          true,
+          13
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多…13 chars truncated…の道具は多い。銀河の道具は多い。",
+          true,
+          13
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多…13 chars truncated…の道具は多い。銀河の道具は多い。",
+          true,
+          13
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多…13 chars truncated…の道具は多い。銀河の道具は多い。",
+          true,
+          13
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多…12 chars truncated…河の道具は多い。銀河の道具は多い。",
+          true,
+          12
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い…11 chars truncated…河の道具は多い。銀河の道具は多い。",
+          true,
+          11
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い…11 chars truncated…河の道具は多い。銀河の道具は多い。",
+          true,
+          11
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い…11 chars truncated…河の道具は多い。銀河の道具は多い。",
+          true,
+          11
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い…11 chars truncated…河の道具は多い。銀河の道具は多い。",
+          true,
+          11
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い…11 chars truncated…河の道具は多い。銀河の道具は多い。",
+          true,
+          11
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い…10 chars truncated…銀河の道具は多い。銀河の道具は多い。",
+          true,
+          10
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。…9 chars truncated…銀河の道具は多い。銀河の道具は多い。",
+          true,
+          9
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。…9 chars truncated…銀河の道具は多い。銀河の道具は多い。",
+          true,
+          9
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。…9 chars truncated…銀河の道具は多い。銀河の道具は多い。",
+          true,
+          9
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。…9 chars truncated…銀河の道具は多い。銀河の道具は多い。",
+          true,
+          9
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。…9 chars truncated…銀河の道具は多い。銀河の道具は多い。",
+          true,
+          9
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。…8 chars truncated…。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          8
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀…7 chars truncated…。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          7
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀…7 chars truncated…。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          7
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀…7 chars truncated…。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          7
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀…7 chars truncated…。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          7
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀…7 chars truncated…。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          7
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀…6 chars truncated…い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          6
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河…5 chars truncated…い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          5
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河…5 chars truncated…い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          5
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河…5 chars truncated…い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          5
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河…5 chars truncated…い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          5
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河…5 chars truncated…い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          5
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河…4 chars truncated…多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          4
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の…3 chars truncated…多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          3
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の…3 chars truncated…多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          3
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の…3 chars truncated…多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          3
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の…3 chars truncated…多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          3
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の…3 chars truncated…多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          3
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の…2 chars truncated…は多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          2
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の道…1 chars truncated…は多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          1
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の道…1 chars truncated…は多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          1
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の道…1 chars truncated…は多い。銀河の道具は多い。銀河の道具は多い。",
+          true,
+          1
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の道具は多い。銀河の道具は多い。銀河の道具は多い。",
+          false,
+          0
+        ],
+        [
+          "銀河の道具は多い。銀河の道具は多い。銀河の道具は多い。銀河の道具は多い。銀河の道具は多い。",
+          false,
+          0
+        ]
+      ]
+    },
+    "emoji": {
+      "totalBytes": 84,
+      "totalLines": 1,
+      "byMaxBytes": [
+        ["…21 chars truncated…", true, 21],
+        ["…21 chars truncated…", true, 21],
+        ["…21 chars truncated…", true, 21],
+        ["…21 chars truncated…", true, 21],
+        ["…21 chars truncated…", true, 21],
+        ["…21 chars truncated…", true, 21],
+        ["…21 chars truncated…", true, 21],
+        ["…20 chars truncated…🧪", true, 20],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…19 chars truncated…🧪", true, 19],
+        ["🧬…18 chars truncated…🔬🧪", true, 18],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…17 chars truncated…🔬🧪", true, 17],
+        ["🧬🔬…16 chars truncated…🧬🔬🧪", true, 16],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…15 chars truncated…🧬🔬🧪", true, 15],
+        ["🧬🔬🧪…14 chars truncated…🧪🧬🔬🧪", true, 14],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…13 chars truncated…🧪🧬🔬🧪", true, 13],
+        ["🧬🔬🧪🧬…12 chars truncated…🔬🧪🧬🔬🧪", true, 12],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…11 chars truncated…🔬🧪🧬🔬🧪", true, 11],
+        ["🧬🔬🧪🧬🔬…10 chars truncated…🧬🔬🧪🧬🔬🧪", true, 10],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…9 chars truncated…🧬🔬🧪🧬🔬🧪", true, 9],
+        ["🧬🔬🧪🧬🔬🧪…8 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 8],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…7 chars truncated…🧪🧬🔬🧪🧬🔬🧪", true, 7],
+        ["🧬🔬🧪🧬🔬🧪🧬…6 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 6],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…5 chars truncated…🔬🧪🧬🔬🧪🧬🔬🧪", true, 5],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬…4 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 4],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…3 chars truncated…🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 3],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪…2 chars truncated…🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 2],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬…1 chars truncated…🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 1],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬…1 chars truncated…🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 1],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬…1 chars truncated…🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 1],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬…1 chars truncated…🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", true, 1],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", false, 0],
+        ["🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪🧬🔬🧪", false, 0]
+      ]
+    },
+    "loneHigh": {
+      "totalBytes": 16,
+      "totalLines": 1,
+      "byMaxBytes": [
+        ["…14 chars truncated…", true, 14],
+        ["…13 chars truncated…r", true, 13],
+        ["b…12 chars truncated…r", true, 12],
+        ["b…11 chars truncated…er", true, 11],
+        ["be…10 chars truncated…er", true, 10],
+        ["be…9 chars truncated…ter", true, 9],
+        ["bef…8 chars truncated…ter", true, 8],
+        ["bef…7 chars truncated…fter", true, 7],
+        ["befo…6 chars truncated…fter", true, 6],
+        ["befo…5 chars truncated…after", true, 5],
+        ["befor…4 chars truncated…after", true, 4],
+        ["befor…3 chars truncated… after", true, 3],
+        ["before…2 chars truncated… after", true, 2],
+        ["before…2 chars truncated… after", true, 2],
+        ["before …1 chars truncated… after", true, 1],
+        ["before …1 chars truncated… after", true, 1],
+        ["before \ud83e after", false, 0],
+        ["before \ud83e after", false, 0]
+      ]
+    },
+    "loneLow": {
+      "totalBytes": 16,
+      "totalLines": 1,
+      "byMaxBytes": [
+        ["…14 chars truncated…", true, 14],
+        ["…13 chars truncated…r", true, 13],
+        ["b…12 chars truncated…r", true, 12],
+        ["b…11 chars truncated…er", true, 11],
+        ["be…10 chars truncated…er", true, 10],
+        ["be…9 chars truncated…ter", true, 9],
+        ["bef…8 chars truncated…ter", true, 8],
+        ["bef…7 chars truncated…fter", true, 7],
+        ["befo…6 chars truncated…fter", true, 6],
+        ["befo…5 chars truncated…after", true, 5],
+        ["befor…4 chars truncated…after", true, 4],
+        ["befor…3 chars truncated… after", true, 3],
+        ["before…2 chars truncated… after", true, 2],
+        ["before…2 chars truncated… after", true, 2],
+        ["before …1 chars truncated… after", true, 1],
+        ["before …1 chars truncated… after", true, 1],
+        ["before \udd2c after", false, 0],
+        ["before \udd2c after", false, 0]
+      ]
+    },
+    "trailingHigh": {
+      "totalBytes": 13,
+      "totalLines": 1,
+      "byMaxBytes": [
+        ["…11 chars truncated…", true, 11],
+        ["…11 chars truncated…", true, 11],
+        ["e…10 chars truncated…", true, 10],
+        ["e…10 chars truncated…", true, 10],
+        ["en…9 chars truncated…", true, 9],
+        ["en…8 chars truncated…�", true, 8],
+        ["end…7 chars truncated…�", true, 7],
+        ["end…6 chars truncated… �", true, 6],
+        ["ends…5 chars truncated… �", true, 5],
+        ["ends…4 chars truncated…h �", true, 4],
+        ["ends …3 chars truncated…h �", true, 3],
+        ["ends …2 chars truncated…th �", true, 2],
+        ["ends w…1 chars truncated…th �", true, 1],
+        ["ends with \ud83e", false, 0],
+        ["ends with \ud83e", false, 0]
+      ]
+    },
+    "mixed": {
+      "totalBytes": 126,
+      "totalLines": 9,
+      "byMaxBytes": [
+        ["…54 chars truncated…", true, 54],
+        ["…53 chars truncated…\n", true, 53],
+        ["a…52 chars truncated…\n", true, 52],
+        ["a…52 chars truncated…\n", true, 52],
+        ["a…52 chars truncated…\n", true, 52],
+        ["a…52 chars truncated…\n", true, 52],
+        ["aé…51 chars truncated…\n", true, 51],
+        ["aé…50 chars truncated…�\n", true, 50],
+        ["aé…50 chars truncated…�\n", true, 50],
+        ["aé…50 chars truncated…�\n", true, 50],
+        ["aé…50 chars truncated…�\n", true, 50],
+        ["aé…50 chars truncated…�\n", true, 50],
+        ["aé中…49 chars truncated…�\n", true, 49],
+        ["aé中…49 chars truncated…�\n", true, 49],
+        ["aé中…49 chars truncated…�\n", true, 49],
+        ["aé中…48 chars truncated…🧬�\n", true, 48],
+        ["aé中…48 chars truncated…🧬�\n", true, 48],
+        ["aé中…48 chars truncated…🧬�\n", true, 48],
+        ["aé中…48 chars truncated…🧬�\n", true, 48],
+        ["aé中…48 chars truncated…🧬�\n", true, 48],
+        ["aé中🧬…47 chars truncated…🧬�\n", true, 47],
+        ["aé中🧬…46 chars truncated…中🧬�\n", true, 46],
+        ["aé中🧬…46 chars truncated…中🧬�\n", true, 46],
+        ["aé中🧬…46 chars truncated…中🧬�\n", true, 46],
+        ["aé中🧬…46 chars truncated…中🧬�\n", true, 46],
+        ["aé中🧬…45 chars truncated…é中🧬�\n", true, 45],
+        ["aé中🧬�…44 chars truncated…é中🧬�\n", true, 44],
+        ["aé中🧬�…43 chars truncated…aé中🧬�\n", true, 43],
+        ["aé中🧬�\n…42 chars truncated…aé中🧬�\n", true, 42],
+        ["aé中🧬�\n…41 chars truncated…\naé中🧬�\n", true, 41],
+        ["aé中🧬�\na…40 chars truncated…\naé中🧬�\n", true, 40],
+        ["aé中🧬�\na…40 chars truncated…\naé中🧬�\n", true, 40],
+        ["aé中🧬�\na…40 chars truncated…\naé中🧬�\n", true, 40],
+        ["aé中🧬�\na…40 chars truncated…\naé中🧬�\n", true, 40],
+        ["aé中🧬�\naé…39 chars truncated…\naé中🧬�\n", true, 39],
+        ["aé中🧬�\naé…38 chars truncated…�\naé中🧬�\n", true, 38],
+        ["aé中🧬�\naé…38 chars truncated…�\naé中🧬�\n", true, 38],
+        ["aé中🧬�\naé…38 chars truncated…�\naé中🧬�\n", true, 38],
+        ["aé中🧬�\naé…38 chars truncated…�\naé中🧬�\n", true, 38],
+        ["aé中🧬�\naé…38 chars truncated…�\naé中🧬�\n", true, 38],
+        ["aé中🧬�\naé中…37 chars truncated…�\naé中🧬�\n", true, 37],
+        ["aé中🧬�\naé中…37 chars truncated…�\naé中🧬�\n", true, 37],
+        ["aé中🧬�\naé中…37 chars truncated…�\naé中🧬�\n", true, 37],
+        ["aé中🧬�\naé中…36 chars truncated…🧬�\naé中🧬�\n", true, 36],
+        ["aé中🧬�\naé中…36 chars truncated…🧬�\naé中🧬�\n", true, 36],
+        ["aé中🧬�\naé中…36 chars truncated…🧬�\naé中🧬�\n", true, 36],
+        ["aé中🧬�\naé中…36 chars truncated…🧬�\naé中🧬�\n", true, 36],
+        ["aé中🧬�\naé中…36 chars truncated…🧬�\naé中🧬�\n", true, 36],
+        ["aé中🧬�\naé中🧬…35 chars truncated…🧬�\naé中🧬�\n", true, 35],
+        ["aé中🧬�\naé中🧬…34 chars truncated…中🧬�\naé中🧬�\n", true, 34],
+        ["aé中🧬�\naé中🧬…34 chars truncated…中🧬�\naé中🧬�\n", true, 34],
+        ["aé中🧬�\naé中🧬…34 chars truncated…中🧬�\naé中🧬�\n", true, 34],
+        ["aé中🧬�\naé中🧬…34 chars truncated…中🧬�\naé中🧬�\n", true, 34],
+        ["aé中🧬�\naé中🧬…33 chars truncated…é中🧬�\naé中🧬�\n", true, 33],
+        ["aé中🧬�\naé中🧬�…32 chars truncated…é中🧬�\naé中🧬�\n", true, 32],
+        ["aé中🧬�\naé中🧬�…31 chars truncated…aé中🧬�\naé中🧬�\n", true, 31],
+        ["aé中🧬�\naé中🧬�\n…30 chars truncated…aé中🧬�\naé中🧬�\n", true, 30],
+        ["aé中🧬�\naé中🧬�\n…29 chars truncated…\naé中🧬�\naé中🧬�\n", true, 29],
+        ["aé中🧬�\naé中🧬�\na…28 chars truncated…\naé中🧬�\naé中🧬�\n", true, 28],
+        ["aé中🧬�\naé中🧬�\na…28 chars truncated…\naé中🧬�\naé中🧬�\n", true, 28],
+        ["aé中🧬�\naé中🧬�\na…28 chars truncated…\naé中🧬�\naé中🧬�\n", true, 28],
+        ["aé中🧬�\naé中🧬�\na…28 chars truncated…\naé中🧬�\naé中🧬�\n", true, 28],
+        ["aé中🧬�\naé中🧬�\naé…27 chars truncated…\naé中🧬�\naé中🧬�\n", true, 27],
+        ["aé中🧬�\naé中🧬�\naé…26 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 26],
+        ["aé中🧬�\naé中🧬�\naé…26 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 26],
+        ["aé中🧬�\naé中🧬�\naé…26 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 26],
+        ["aé中🧬�\naé中🧬�\naé…26 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 26],
+        ["aé中🧬�\naé中🧬�\naé…26 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 26],
+        ["aé中🧬�\naé中🧬�\naé中…25 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 25],
+        ["aé中🧬�\naé中🧬�\naé中…25 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 25],
+        ["aé中🧬�\naé中🧬�\naé中…25 chars truncated…�\naé中🧬�\naé中🧬�\n", true, 25],
+        ["aé中🧬�\naé中🧬�\naé中…24 chars truncated…🧬�\naé中🧬�\naé中🧬�\n", true, 24],
+        ["aé中🧬�\naé中🧬�\naé中…24 chars truncated…🧬�\naé中🧬�\naé中🧬�\n", true, 24],
+        ["aé中🧬�\naé中🧬�\naé中…24 chars truncated…🧬�\naé中🧬�\naé中🧬�\n", true, 24],
+        ["aé中🧬�\naé中🧬�\naé中…24 chars truncated…🧬�\naé中🧬�\naé中🧬�\n", true, 24],
+        ["aé中🧬�\naé中🧬�\naé中…24 chars truncated…🧬�\naé中🧬�\naé中🧬�\n", true, 24],
+        ["aé中🧬�\naé中🧬�\naé中🧬…23 chars truncated…🧬�\naé中🧬�\naé中🧬�\n", true, 23],
+        ["aé中🧬�\naé中🧬�\naé中🧬…22 chars truncated…中🧬�\naé中🧬�\naé中🧬�\n", true, 22],
+        ["aé中🧬�\naé中🧬�\naé中🧬…22 chars truncated…中🧬�\naé中🧬�\naé中🧬�\n", true, 22],
+        ["aé中🧬�\naé中🧬�\naé中🧬…22 chars truncated…中🧬�\naé中🧬�\naé中🧬�\n", true, 22],
+        ["aé中🧬�\naé中🧬�\naé中🧬…22 chars truncated…中🧬�\naé中🧬�\naé中🧬�\n", true, 22],
+        ["aé中🧬�\naé中🧬�\naé中🧬…21 chars truncated…é中🧬�\naé中🧬�\naé中🧬�\n", true, 21],
+        ["aé中🧬�\naé中🧬�\naé中🧬�…20 chars truncated…é中🧬�\naé中🧬�\naé中🧬�\n", true, 20],
+        ["aé中🧬�\naé中🧬�\naé中🧬�…19 chars truncated…aé中🧬�\naé中🧬�\naé中🧬�\n", true, 19],
+        ["aé中🧬�\naé中🧬�\naé中🧬�\n…18 chars truncated…aé中🧬�\naé中🧬�\naé中🧬�\n", true, 18],
+        ["aé中🧬�\naé中🧬�\naé中🧬�\n…17 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\n", true, 17],
+        ["aé中🧬�\naé中🧬�\naé中🧬�\na…16 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\n", true, 16],
+        ["aé中🧬�\naé中🧬�\naé中🧬�\na…16 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\n", true, 16],
+        ["aé中🧬�\naé中🧬�\naé中🧬�\na…16 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\n", true, 16],
+        ["aé中🧬�\naé中🧬�\naé中🧬�\na…16 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\n", true, 16],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé…15 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          15
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé…14 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          14
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé…14 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          14
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé…14 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          14
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé…14 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          14
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé…14 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          14
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…13 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          13
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…13 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          13
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…13 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          13
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…12 chars truncated…🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          12
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…12 chars truncated…🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          12
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…12 chars truncated…🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          12
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…12 chars truncated…🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          12
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中…12 chars truncated…🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          12
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬…11 chars truncated…🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          11
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬…10 chars truncated…中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          10
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬…10 chars truncated…中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          10
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬…10 chars truncated…中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          10
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬…10 chars truncated…中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          10
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬…9 chars truncated…é中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          9
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�…8 chars truncated…é中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          8
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�…7 chars truncated…aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          7
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n…6 chars truncated…aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          6
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n…5 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          5
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\na…4 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          4
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\na…4 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          4
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\na…4 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          4
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\na…4 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          4
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé…3 chars truncated…\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          3
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé…2 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          2
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé…2 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          2
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé…2 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          2
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé…2 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          2
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé…2 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          2
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé中…1 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          1
+        ],
+        [
+          "aé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\naé中…1 chars truncated…�\naé中🧬�\naé中🧬�\naé中🧬�\naé中🧬�\n",
+          true,
+          1
+        ],
+        [
+          "aé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\n",
+          false,
+          0
+        ],
+        [
+          "aé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\naé中🧬\ud83e\n",
+          false,
+          0
+        ]
+      ]
+    },
+    "bom": {
+      "totalBytes": 73,
+      "totalLines": 1,
+      "byMaxBytes": [
+        ["…71 chars truncated…", true, 71],
+        ["…70 chars truncated…x", true, 70],
+        ["…70 chars truncated…x", true, 70],
+        ["…69 chars truncated…xx", true, 69],
+        ["…69 chars truncated…xx", true, 69],
+        ["…68 chars truncated…xxx", true, 68],
+        ["﻿…67 chars truncated…xxx", true, 67],
+        ["﻿…66 chars truncated…xxxx", true, 66],
+        ["﻿s…65 chars truncated…xxxx", true, 65],
+        ["﻿s…64 chars truncated…xxxxx", true, 64],
+        ["﻿st…63 chars truncated…xxxxx", true, 63],
+        ["﻿st…62 chars truncated…xxxxxx", true, 62],
+        ["﻿sta…61 chars truncated…xxxxxx", true, 61],
+        ["﻿sta…60 chars truncated…xxxxxxx", true, 60],
+        ["﻿star…59 chars truncated…xxxxxxx", true, 59],
+        ["﻿star…58 chars truncated…xxxxxxxx", true, 58],
+        ["﻿start…57 chars truncated…xxxxxxxx", true, 57],
+        ["﻿start…56 chars truncated…xxxxxxxxx", true, 56],
+        ["﻿starts…55 chars truncated…xxxxxxxxx", true, 55],
+        ["﻿starts…54 chars truncated…xxxxxxxxxx", true, 54],
+        ["﻿starts …53 chars truncated…xxxxxxxxxx", true, 53],
+        ["﻿starts …52 chars truncated…xxxxxxxxxxx", true, 52],
+        ["﻿starts w…51 chars truncated…xxxxxxxxxxx", true, 51],
+        ["﻿starts w…50 chars truncated…xxxxxxxxxxxx", true, 50],
+        ["﻿starts wi…49 chars truncated…xxxxxxxxxxxx", true, 49],
+        ["﻿starts wi…48 chars truncated…xxxxxxxxxxxxx", true, 48],
+        ["﻿starts wit…47 chars truncated…xxxxxxxxxxxxx", true, 47],
+        ["﻿starts wit…46 chars truncated…xxxxxxxxxxxxxx", true, 46],
+        ["﻿starts with…45 chars truncated…xxxxxxxxxxxxxx", true, 45],
+        ["﻿starts with…44 chars truncated…xxxxxxxxxxxxxxx", true, 44],
+        ["﻿starts with …43 chars truncated…xxxxxxxxxxxxxxx", true, 43],
+        ["﻿starts with …42 chars truncated…xxxxxxxxxxxxxxxx", true, 42],
+        ["﻿starts with a…41 chars truncated…xxxxxxxxxxxxxxxx", true, 41],
+        ["﻿starts with a…40 chars truncated…xxxxxxxxxxxxxxxxx", true, 40],
+        ["﻿starts with a …39 chars truncated…xxxxxxxxxxxxxxxxx", true, 39],
+        ["﻿starts with a …38 chars truncated…xxxxxxxxxxxxxxxxxx", true, 38],
+        ["﻿starts with a b…37 chars truncated…xxxxxxxxxxxxxxxxxx", true, 37],
+        ["﻿starts with a b…36 chars truncated…xxxxxxxxxxxxxxxxxxx", true, 36],
+        ["﻿starts with a by…35 chars truncated…xxxxxxxxxxxxxxxxxxx", true, 35],
+        ["﻿starts with a by…34 chars truncated…xxxxxxxxxxxxxxxxxxxx", true, 34],
+        ["﻿starts with a byt…33 chars truncated…xxxxxxxxxxxxxxxxxxxx", true, 33],
+        ["﻿starts with a byt…32 chars truncated…xxxxxxxxxxxxxxxxxxxxx", true, 32],
+        ["﻿starts with a byte…31 chars truncated…xxxxxxxxxxxxxxxxxxxxx", true, 31],
+        ["﻿starts with a byte…30 chars truncated…xxxxxxxxxxxxxxxxxxxxxx", true, 30],
+        ["﻿starts with a byte …29 chars truncated…xxxxxxxxxxxxxxxxxxxxxx", true, 29],
+        ["﻿starts with a byte …28 chars truncated…xxxxxxxxxxxxxxxxxxxxxxx", true, 28],
+        ["﻿starts with a byte o…27 chars truncated…xxxxxxxxxxxxxxxxxxxxxxx", true, 27],
+        ["﻿starts with a byte o…26 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxx", true, 26],
+        ["﻿starts with a byte or…25 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxx", true, 25],
+        ["﻿starts with a byte or…24 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxx", true, 24],
+        ["﻿starts with a byte ord…23 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxx", true, 23],
+        ["﻿starts with a byte ord…22 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxx", true, 22],
+        ["﻿starts with a byte orde…21 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxx", true, 21],
+        ["﻿starts with a byte orde…20 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 20],
+        ["﻿starts with a byte order…19 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 19],
+        ["﻿starts with a byte order…18 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 18],
+        ["﻿starts with a byte order …17 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 17],
+        ["﻿starts with a byte order …16 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 16],
+        ["﻿starts with a byte order m…15 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 15],
+        ["﻿starts with a byte order m…14 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", true, 14],
+        [
+          "﻿starts with a byte order ma…13 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          13
+        ],
+        [
+          "﻿starts with a byte order ma…12 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          12
+        ],
+        [
+          "﻿starts with a byte order mar…11 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          11
+        ],
+        [
+          "﻿starts with a byte order mar…10 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          10
+        ],
+        [
+          "﻿starts with a byte order mark…9 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          9
+        ],
+        [
+          "﻿starts with a byte order mark…8 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          8
+        ],
+        [
+          "﻿starts with a byte order mark …7 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          7
+        ],
+        [
+          "﻿starts with a byte order mark …6 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          6
+        ],
+        [
+          "﻿starts with a byte order mark x…5 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          5
+        ],
+        [
+          "﻿starts with a byte order mark x…4 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          4
+        ],
+        [
+          "﻿starts with a byte order mark xx…3 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          3
+        ],
+        [
+          "﻿starts with a byte order mark xx…2 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          2
+        ],
+        [
+          "﻿starts with a byte order mark xxx…1 chars truncated…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          true,
+          1
+        ],
+        ["﻿starts with a byte order mark xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", false, 0],
+        ["﻿starts with a byte order mark xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", false, 0]
+      ]
+    }
+  }
+}

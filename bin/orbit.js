@@ -10,6 +10,7 @@ import { migrateStateDir } from "../shared/state-dir.js";
 import { spawn } from "child_process";
 import { getOrbitVersion, detectInstall } from "./update-check.js";
 import { resolveHideThinking, isInteractiveTerminal } from "./thinking-pref.js";
+import { applyCacheWarmingDefault } from "./cache-warming.js";
 import { hasStoredCredential, isProviderUsable, pickSignedInFallback } from "./provider-auth.js";
 import { SEED_OAUTH_ONLY_PROVIDERS } from "../shared/provider-auth-caps.js";
 import { EX_CONFIG } from "../shared/brain-exit.js";
@@ -767,6 +768,7 @@ if (userArgs[0] === "update") {
   //    persistently with `ui.showThinking: true` in ~/.orbit/config.json, or
   //    just toggle it live in-session with Ctrl+T.
   //  - TUI mode (interactive terminal only): see below.
+  //  - Cache warming (every mode): see bin/cache-warming.js.
   {
     const piSettingsPath = join(agentDir, "settings.json");
     try {
@@ -787,6 +789,8 @@ if (userArgs[0] === "update") {
           changed = true;
         }
       }
+
+      if (applyCacheWarmingDefault(piSettings)) changed = true;
 
       if (isInteractiveTerminal(userArgs)) {
         const hideThinking = resolveHideThinking({

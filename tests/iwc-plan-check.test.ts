@@ -71,8 +71,8 @@ describe("registerIwcPlanCheck", () => {
     const get = (name: string) => on.mock.calls.find(([n]) => n === name)![1];
     return {
       sessionStart: () => get("session_start")({}),
-      toolStart: (toolName: string, args: unknown = {}) =>
-        get("tool_execution_start")({ toolName, args }),
+      toolEnd: (toolName: string, isError = false) =>
+        get("tool_execution_end")({ toolName, isError }),
       agentEnd: (messages: unknown[]) => get("agent_end")({ messages }),
     };
   }
@@ -109,7 +109,7 @@ describe("registerIwcPlanCheck", () => {
 
   it("sends one follow-up when a plan is drafted without an IWC lookup", async () => {
     const h = hooks();
-    await h.toolStart("search_tools_by_name");
+    await h.toolEnd("search_tools_by_name");
     await h.agentEnd([assistant(PLAN)]);
     expect(delivered).toEqual([iwcPlanNudge(GALAXY)]);
     expect(activityKinds()).toEqual(["plan.iwc_check"]);
@@ -127,10 +127,18 @@ describe("registerIwcPlanCheck", () => {
 
   it("stays quiet once IWC has been consulted this session", async () => {
     const h = hooks();
-    await h.toolStart("recommend_iwc_workflows", {});
+    await h.toolEnd("recommend_iwc_workflows");
     await h.agentEnd([assistant("some answer")]);
     await h.agentEnd([assistant(PLAN)]);
     expect(delivered).toEqual([]);
+  });
+
+  // A Stop mid-batch still reports the calls it never ran, ended as "Operation aborted".
+  it("doesn't count an IWC lookup that errored or never ran", async () => {
+    const h = hooks();
+    await h.toolEnd("recommend_iwc_workflows", true);
+    await h.agentEnd([assistant(PLAN)]);
+    expect(delivered).toHaveLength(1);
   });
 
   it("stays quiet without a plan, without Galaxy, without the IWC tools, or after Stop", async () => {

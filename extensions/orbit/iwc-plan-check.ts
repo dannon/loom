@@ -66,8 +66,10 @@ export function registerIwcPlanCheck(pi: ExtensionAPI, family: GalaxyToolFamily)
     nudged = false;
   });
 
-  pi.on("tool_execution_start", async (event) => {
-    if (isIwcLookup(event.toolName, family)) consulted = true;
+  // Counted once it returns: after a Stop mid-batch pi still reports the calls it never ran,
+  // ended as errors.
+  pi.on("tool_execution_end", async (event) => {
+    if (!event.isError && isIwcLookup(event.toolName, family)) consulted = true;
   });
 
   pi.on("agent_end", async (event) => {
