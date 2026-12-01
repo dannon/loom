@@ -520,7 +520,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
 
     describe("its conversations, in the browser's files", () => {
       /** Storage the test can say holds the previous version's database, without OPFS. */
-      async function withPool(files: string[]) {
+      async function withPool(files: string[], unkept?: string) {
         const { MemoryStorage } = await import("@earendil-works/pi-durable");
         const { createMemoryLedger } =
           await import("../../../../../extensions/orbit/submission-ledger");
@@ -533,7 +533,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
           holdStorage: async () => {},
           openStorage: async (name: string) => {
             opened.push(name);
-            return { storage };
+            return { storage, ...(unkept ? { unkept } : {}) };
           },
           poolHolds: async (name: string, pool: string) => {
             probed.push(`${pool}/${name}`);
@@ -577,6 +577,14 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         expect(seen("earlier")).toEqual([
           expect.objectContaining({ store: "olit-u1", records: [] }),
         ]);
+      });
+
+      it("isn't looked for when the browser can't keep files", async () => {
+        const { probed } = await withPool(["/olit/olit-u1.sqlite3"], "storage is blocked");
+        const { seen } = await worker([], undefined, undefined, [], olit, { user: "u1" });
+        expect(seen("ready")).toHaveLength(1);
+        expect(seen("earlier")).toEqual([]);
+        expect(probed).toEqual([]);
       });
 
       it("isn't looked for by a flavor with no previous version", async () => {
