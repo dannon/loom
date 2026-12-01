@@ -395,12 +395,6 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
       python: { ...python, run: (code) => python.run(code, signal) },
     }),
     conversation: () => conversation?.id,
-    binding: async (id) => ({ ...((await runtime!.harness.snapshot(Binding, id, context)) ?? {}) }),
-    rebind: async (id, changed) => {
-      await runtime!.harness.commit(async (tx) => {
-        Object.assign(await tx.doc(Binding, id), changed);
-      }, context);
-    },
     artifacts: async (id) => {
       const found = await runtime!.harness.conversation(id, context);
       return found ? artifactsIn(found, context) : [];
@@ -414,10 +408,8 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
   ];
   const callContext = async () => {
     const id = conversation?.id;
-    const [binding, prior] = id
-      ? await Promise.all([shell.binding(id), shell.artifacts(id)])
-      : [{}, []];
-    return { ...shell.clients(undefined), binding, artifacts: { prior, produced: [] } };
+    const prior = id ? await shell.artifacts(id) : [];
+    return { ...shell.clients(undefined), artifacts: { prior, produced: [] } };
   };
   orbit = bootOrbit({
     capabilities,

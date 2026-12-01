@@ -57,7 +57,6 @@ const context = (galaxy: unknown) =>
   ({
     galaxy: galaxy as Galaxy,
     artifacts: { prior: [], produced: [] },
-    binding: {},
   }) as unknown as Context;
 
 function call(name: string, galaxy: unknown, args: Json, charts = fakeCharts()): Promise<any> {

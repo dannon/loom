@@ -23,7 +23,6 @@ function context(galaxy: Fake, extra: Partial<Context> = {}): Context {
     galaxy: galaxy as unknown as Galaxy,
     web: connectWeb(),
     python: files(),
-    binding: {},
     artifacts: { prior: [], produced: [] },
     ...extra,
   } as Context;

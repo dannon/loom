@@ -17,21 +17,16 @@ import {
 import { galaxyOutputStore } from "../../../../../extensions/orbit/galaxy-output-store";
 import { GALAXY_SPILL_BYTES } from "../../../../../extensions/orbit/galaxy-tool-wrap";
 import { pythonTool } from "../python";
-import { Outcome, type AgentTool, type Artifact, type Binding } from "../tool";
+import { Outcome, type AgentTool, type Artifact } from "../tool";
 import { adaptTool, galaxyExtras, granted, shellTool, type ShellToolHost } from "./adapter";
 
 const conv = (n: number) => n as unknown as ConversationId;
 
-/** A host whose bound conversation, bindings and artifacts the test moves between calls. */
+/** A host whose bound conversation and artifacts the test moves between calls. */
 function host(start = 1) {
-  const bindings = new Map<ConversationId, Binding>([
-    [conv(1), { historyId: "h1" }],
-    [conv(2), { historyId: "h2" }],
-  ]);
   const artifacts = new Map<ConversationId, Artifact[]>([
     [conv(1), [{ kind: "vega", title: "one" } as unknown as Artifact]],
   ]);
-  const rebound: Array<[ConversationId, Binding]> = [];
   const state = { current: conv(start) as ConversationId | undefined };
   const h: ShellToolHost = {
     clients: () => ({
@@ -41,11 +36,9 @@ function host(start = 1) {
       python: {} as never,
     }),
     conversation: () => state.current,
-    binding: async (id) => ({ ...(bindings.get(id) ?? {}) }),
-    rebind: async (id, b) => void rebound.push([id, b]),
     artifacts: async (id) => artifacts.get(id) ?? [],
   };
-  return { h, state, rebound };
+  return { h, state };
 }
 
 const echo: AgentTool = {
@@ -53,10 +46,7 @@ const echo: AgentTool = {
   description: "says which history",
   parameters: { type: "object", properties: {} },
   capability: "read",
-  run: async (_args, ctx) => ({
-    history: ctx.binding.historyId,
-    prior: ctx.artifacts.prior.length,
-  }),
+  run: async (_args, ctx) => ({ prior: ctx.artifacts.prior.length }),
 };
 
 const run = (tool: ReturnType<typeof adaptTool>, args: Record<string, unknown> = {}) =>
@@ -87,29 +77,9 @@ describe("a browser tool as an Orbit tool", () => {
   it("reads the conversation the call runs in when it runs, not when it was registered", async () => {
     const { h, state } = host();
     const tool = adaptTool(echo, h);
-    expect(textOf(await run(tool))).toBe(JSON.stringify({ data: { history: "h1", prior: 1 } }));
+    expect(textOf(await run(tool))).toBe(JSON.stringify({ data: { prior: 1 } }));
     state.current = conv(2);
-    expect(textOf(await run(tool))).toBe(JSON.stringify({ data: { history: "h2", prior: 0 } }));
-  });
-
-  it("keeps a binding the tool changed, for that conversation", async () => {
-    const { h, rebound } = host();
-    const tool = adaptTool(
-      {
-        ...echo,
-        run: async (_args, ctx) => {
-          ctx.binding.pageId = "p9";
-          return "made the page";
-        },
-      },
-      h,
-    );
-    expect(textOf(await run(tool))).toBe("made the page");
-    // Only what changed: the history it read stays as whoever last wrote it left it.
-    expect(rebound).toEqual([[conv(1), { pageId: "p9" }]]);
-    // A tool that changes nothing writes nothing.
-    await run(adaptTool(echo, h));
-    expect(rebound).toHaveLength(1);
+    expect(textOf(await run(tool))).toBe(JSON.stringify({ data: { prior: 0 } }));
   });
 
   it("carries a refusal, a throw and a produced artifact as the browser brain does", async () => {

@@ -4,8 +4,8 @@
  * recommend_biocontainer). Each keeps its browser implementation; what changes is that it's
  * declared as a pi ToolDefinition, so Orbit's guards, capture and grant see it like any other.
  *
- * A browser tool reads its conversation's binding and earlier artifacts when it runs. They're
- * resolved at execute time from the conversation the call runs in, never captured at
+ * A browser tool reads its conversation's earlier artifacts when it runs. They're resolved at
+ * execute time from the conversation the call runs in, never captured at
  * registration, since one registration serves every conversation the worker attaches.
  */
 import type { ConversationId } from "@earendil-works/pi-durable";
@@ -24,7 +24,6 @@ import {
   rendered,
   type AgentTool,
   type Artifact,
-  type Binding,
   type Capability,
   type Context,
 } from "../tool";
@@ -35,9 +34,6 @@ export interface ShellToolHost {
   clients(signal: AbortSignal | undefined): Pick<Context, "galaxy" | "web" | "python">;
   /** The conversation the call runs in: the bound one. */
   conversation(): ConversationId | undefined;
-  binding(id: ConversationId): Promise<Binding>;
-  /** Keep the binding fields the tool changed (a record page it made, a history it switched to). */
-  rebind(id: ConversationId, changed: Partial<Binding>): Promise<void>;
   /** The artifacts the conversation's results carried, newest last. */
   artifacts(id: ConversationId): Promise<Artifact[]>;
 }
@@ -71,10 +67,9 @@ export function adaptTool(tool: AgentTool, host: ShellToolHost): GalaxyTool {
           isError: true,
         };
       }
-      const [bound, prior] = await Promise.all([host.binding(id), host.artifacts(id)]);
+      const prior = await host.artifacts(id);
       const ctx: Context = {
         ...host.clients(signal),
-        binding: { ...bound },
         artifacts: { prior, produced: [] },
       };
       let value: unknown;
@@ -91,15 +86,6 @@ export function adaptTool(tool: AgentTool, host: ShellToolHost): GalaxyTool {
           : typeof value === "string"
             ? value
             : rendered({ data: claim(value, ctx) });
-      // Only what the tool changed: a whole snapshot written back would undo a binding write
-      // that landed while the call ran (the record page made, the model switched).
-      const changed = Object.fromEntries(
-        Object.entries(ctx.binding).filter(
-          ([key, value]) =>
-            JSON.stringify(value) !== JSON.stringify((bound as Record<string, unknown>)[key]),
-        ),
-      );
-      if (Object.keys(changed).length) await host.rebind(id, changed);
       const guard = value instanceof Outcome ? value.guard : undefined;
       return {
         content: [{ type: "text" as const, text }],

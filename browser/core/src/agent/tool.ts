@@ -31,20 +31,11 @@ export interface Python {
   read(path: string): Promise<Uint8Array | undefined>;
 }
 
-/** The conversation's identity in Galaxy: its id, its record page, the history it works in. */
-export interface Binding {
-  sessionId?: string;
-  pageId?: string;
-  historyId?: string;
-}
-
 export interface Context {
   galaxy: Galaxy;
   /** Hosts other than Galaxy, ended with the call or once its time is up. */
   web: Web;
   python: Python;
-  /** What this session is bound to; the session owns it and reports its changes. */
-  binding: Binding;
   /** Earlier turns' artifacts and this turn's, which a page may place. */
   artifacts: { prior: Artifact[]; produced: Artifact[] };
 }

@@ -33,8 +33,6 @@ async function shellPieces(capabilities: string[]) {
   const host = {
     clients: () => ({}) as never,
     conversation: () => undefined,
-    binding: async () => ({}),
-    rebind: async () => {},
     artifacts: async () => [],
   };
   const tools = [pythonTool(), ...processTools()].filter((t) => granted(t, capabilities));
