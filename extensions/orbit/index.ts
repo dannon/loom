@@ -38,6 +38,7 @@ import { registerSessionIndexTools } from "./session-index/tools";
 import { isSessionIndexEnabled } from "./session-index/is-enabled";
 import { registerSkillTriggers } from "./skill-triggers";
 import { registerIwcPlanCheck } from "./iwc-plan-check";
+import { registerGalaxyToolStatus } from "./galaxy-tool-status";
 import { registerEmptyCompletionCheck } from "./empty-completion";
 import { registerSraImportGate } from "./sra-import-gate";
 import { registerGalaxyRepeatGuard } from "./galaxy-repeat-guard";
@@ -60,7 +61,6 @@ import { registerObservationsCommand } from "./observations-command";
 import { registerMcpOutputRecovery } from "./mcp-output";
 import { registerOrbitMcpServers } from "./mcp-servers";
 import { registerGalaxyVersionCapture } from "./galaxy-version-capture";
-import type { GalaxyToolFamily } from "../../shared/galaxy-tool-family.js";
 import { registerGalaxyTools } from "./galaxy-tool-source";
 import { registerGalaxyDestructiveGate } from "./galaxy-destructive-gate";
 import { registerGalaxyOpPolicy } from "./galaxy-op-policy";
@@ -83,15 +83,6 @@ import {
   normalizeGalaxyUrl,
 } from "./profiles";
 import { OrbitWidgetKey, encodeMarkdownWidget } from "../../shared/orbit-shell-contract.js";
-
-/** Status-bar label for a Galaxy tool -- galaxy-ops' or Orbit's own -- else undefined. */
-function galaxyToolLabel(
-  toolName: string | undefined,
-  family: GalaxyToolFamily,
-): string | undefined {
-  const bare = family.toolName(toolName) ?? toolName?.match(/^galaxy_(.+)/)?.[1];
-  return bare?.replace(/_/g, " ");
-}
 
 export default function galaxyAnalystExtension(pi: ExtensionAPI): void {
   // Before anything registers a command, so every one of them counts as user
@@ -523,44 +514,15 @@ export default function galaxyAnalystExtension(pi: ExtensionAPI): void {
   // ─────────────────────────────────────────────────────────────────────────────
   // Tool execution lifecycle: show status when Galaxy tools run
   // ─────────────────────────────────────────────────────────────────────────────
-  const toolStartTimes = new Map<string, number>();
+  registerGalaxyToolStatus(pi, family);
 
-  pi.on("tool_execution_start", async (event, ctx) => {
-    const label = galaxyToolLabel(event.toolName, family);
-    if (label) {
-      toolStartTimes.set(event.toolName, Date.now());
-      ctx.ui.setStatus("galaxy-tool", `🔧 Running ${label}...`);
-    }
-  });
-
-  pi.on("tool_execution_end", async (event, ctx) => {
+  pi.on("tool_execution_end", async (event) => {
     // Re-sync the Notebook panel after any tool. A bash write to notebook.md
     // can slip past the single-file watcher -- an atomic temp-and-rename save
     // (`sed -i`, editors) swaps the inode, and a plain truncate can race the
     // watcher's awaitWriteFinish window. This is content-guarded so it only
     // emits on a real change and is a no-op otherwise. #253
     await reemitNotebookIfChanged();
-
-    const label = galaxyToolLabel(event.toolName, family);
-    if (label) {
-      const startTime = toolStartTimes.get(event.toolName);
-      if (startTime) {
-        const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-        ctx.ui.setStatus("galaxy-tool", `✓ ${label} (${elapsed}s)`);
-        toolStartTimes.delete(event.toolName);
-        setTimeout(() => {
-          // pi throws on a ctx captured before a reload or session switch (/connect,
-          // /new); uncaught, that takes the whole brain down three seconds later.
-          try {
-            ctx.ui.setStatus("galaxy-tool", "");
-          } catch {
-            // The session that showed the label is gone, and its status with it.
-          }
-        }, 3000);
-      } else {
-        ctx.ui.setStatus("galaxy-tool", "");
-      }
-    }
 
     if (family.toolName(event.toolName) === "create_history" && !event.isError) {
       try {
