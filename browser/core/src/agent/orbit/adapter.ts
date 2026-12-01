@@ -11,8 +11,12 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 
 import type { GalaxyExtra } from "../../../../../extensions/orbit/galaxy-ops-tools";
-import { wrapGalaxyTool } from "../../../../../extensions/orbit/galaxy-tool-wrap";
+import {
+  GALAXY_SPILL_BYTES,
+  wrapGalaxyTool,
+} from "../../../../../extensions/orbit/galaxy-tool-wrap";
 import type { GalaxyTool } from "../../../../../extensions/orbit/galaxy-tool-source";
+import { truncateMiddle } from "../../../../../shared/truncate-middle.js";
 import {
   claim,
   fail,
@@ -116,4 +120,39 @@ export function adaptTool(tool: AgentTool, host: ShellToolHost): GalaxyTool {
  */
 export function galaxyExtras(tools: readonly AgentTool[], host: ShellToolHost): GalaxyExtra[] {
   return tools.map((tool) => wrapGalaxyTool(adaptTool(tool, host)) as GalaxyExtra);
+}
+
+/**
+ * Shell tools whose text is a program's raw output. Nothing keeps it for a later read, as Orbit's
+ * spill keeps a Galaxy answer, so past Orbit's spill size the model gets its first and last halves.
+ * The others answer in JSON that a cut would break, and size their own answers.
+ */
+const RAW_OUTPUT = new Set(["run_python"]);
+
+/** `text` cut to `maxBytes` around its middle, with a line saying how much there was. */
+function capped(tool: string, text: string, maxBytes: number): string {
+  const cut = truncateMiddle(text, maxBytes);
+  if (!cut.truncated) return text;
+  return (
+    `${cut.content}\n[${tool}'s output was cut to ${maxBytes} of ${cut.totalBytes} bytes, ` +
+    "keeping its start and end. Print a summary or a slice to see the rest.]"
+  );
+}
+
+/** A shell tool as registered beside the brain's: adapted, and raw output capped. */
+export function shellTool(tool: AgentTool, host: ShellToolHost): GalaxyTool {
+  const adapted = adaptTool(tool, host);
+  if (!RAW_OUTPUT.has(tool.name)) return adapted;
+  return {
+    ...adapted,
+    async execute(...args: Parameters<GalaxyTool["execute"]>) {
+      const result = await adapted.execute(...args);
+      return {
+        ...result,
+        content: result.content.map((c) =>
+          c.type === "text" ? { ...c, text: capped(tool.name, c.text, GALAXY_SPILL_BYTES) } : c,
+        ),
+      };
+    },
+  };
 }

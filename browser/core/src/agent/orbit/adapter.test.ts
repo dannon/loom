@@ -14,8 +14,11 @@ import {
   setSubmissionLedger,
   submissionLedger,
 } from "../../../../../extensions/orbit/submission-ledger";
+import { galaxyOutputStore } from "../../../../../extensions/orbit/galaxy-output-store";
+import { GALAXY_SPILL_BYTES } from "../../../../../extensions/orbit/galaxy-tool-wrap";
+import { pythonTool } from "../python";
 import { Outcome, type AgentTool, type Artifact, type Binding } from "../tool";
-import { adaptTool, galaxyExtras, granted, type ShellToolHost } from "./adapter";
+import { adaptTool, galaxyExtras, granted, shellTool, type ShellToolHost } from "./adapter";
 
 const conv = (n: number) => n as unknown as ConversationId;
 
@@ -186,5 +189,82 @@ describe("the grant and the extras", () => {
     expect(await submissionLedger().open("/orbit/1/notebook.md")).toMatchObject([
       { state: "responded" },
     ]);
+  });
+});
+
+describe("run_python's output", () => {
+  /** A host whose Python answers with `output`, or throws it. */
+  function pythonHost(output: string, throws = false) {
+    const { h } = host();
+    return {
+      ...h,
+      clients: () => ({
+        ...h.clients(undefined),
+        python: {
+          run: async () => {
+            if (throws) throw new Error(output);
+            return output;
+          },
+        } as never,
+      }),
+    } satisfies ShellToolHost;
+  }
+  const bytes = (s: string) => new TextEncoder().encode(s).length;
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `row ${i}`).join("\n");
+
+  it("reaches the model whole when it is small", async () => {
+    const out = lines(50);
+    const result = await run(shellTool(pythonTool(), pythonHost(out)), { code: "x" });
+    expect(textOf(result)).toBe(out);
+    expect(result.isError).toBe(false);
+  });
+
+  it("keeps the first and last of a large output, within Orbit's spill size, and says it was cut", async () => {
+    const out = lines(20_000);
+    const result = await run(shellTool(pythonTool(), pythonHost(out)), { code: "x" });
+    const text = textOf(result);
+    expect(text.startsWith("row 0\nrow 1\n")).toBe(true);
+    expect(text).toContain("row 19999");
+    expect(text).toMatch(/chars truncated/);
+    expect(text).toContain(
+      `run_python's output was cut to ${GALAXY_SPILL_BYTES} of ${bytes(out)} bytes`,
+    );
+    expect(bytes(text)).toBeLessThanOrEqual(GALAXY_SPILL_BYTES + 400);
+    expect(result.isError).toBe(false);
+  });
+
+  it("cuts on character boundaries", async () => {
+    const out = "é🧬".repeat(10_000);
+    const text = textOf(await run(shellTool(pythonTool(), pythonHost(out)), { code: "x" }));
+    expect(text).not.toContain("�");
+    expect(text.startsWith("é🧬é🧬")).toBe(true);
+  });
+
+  it("cuts a large failure too, and it stays a failure", async () => {
+    const out = `Traceback\n${lines(20_000)}`;
+    const result = await run(shellTool(pythonTool(), pythonHost(out, true)), { code: "x" });
+    expect(result.isError).toBe(true);
+    expect(bytes(textOf(result))).toBeLessThanOrEqual(GALAXY_SPILL_BYTES + 400);
+    expect(textOf(result)).toContain("was cut");
+  });
+
+  it("leaves the other shell tools' text as they wrote it", async () => {
+    const big = { rows: Array.from({ length: 3000 }, (_, i) => ({ i, name: `dataset ${i}` })) };
+    const tool = shellTool({ ...echo, name: "organize_datasets", run: async () => big }, host().h);
+    const text = textOf(await run(tool));
+    expect(bytes(text)).toBeGreaterThan(GALAXY_SPILL_BYTES);
+    expect(JSON.parse(text)).toEqual({ data: big });
+  });
+
+  it("leaves an extra's large answer to Orbit's spill, saved whole", async () => {
+    const big = { rows: Array.from({ length: 3000 }, (_, i) => ({ i, name: `dataset ${i}` })) };
+    const [extra] = galaxyExtras(
+      [{ ...echo, name: "download_dataset", run: async () => big }],
+      host().h,
+    );
+    const result = await run(extra);
+    const outputId = (result.details as { galaxy: { outputId?: string } }).galaxy.outputId;
+    expect(typeof outputId).toBe("string");
+    expect(JSON.parse(galaxyOutputStore().get(outputId!)!)).toEqual({ data: big });
   });
 });

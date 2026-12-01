@@ -50,7 +50,7 @@ import { watchChat } from "../events";
 import { artifactsIn, context, Runtime, type Placement } from "../runtime";
 import type { AgentFlavor } from "../tools";
 import type { Python } from "../tool";
-import { adaptTool, galaxyExtras, granted, type ShellToolHost } from "./adapter";
+import { galaxyExtras, granted, shellTool, type ShellToolHost } from "./adapter";
 import type { OpenRequest, PageMessage, Waiting, WorkerMessage } from "../worker";
 import { bootOrbit, closeOrbit, type OrbitBoot } from "./boot";
 import { setOrbitCwd } from "./env";
@@ -427,7 +427,7 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     ledger,
     // The grant filters these with every other Galaxy tool (upload_file is a writer).
     extras: galaxyExtras(galaxyTools(), shell),
-    shellTools: shellTools.map((t) => adaptTool(t, shell)),
+    shellTools: shellTools.map((t) => shellTool(t, shell)),
     layers: {
       brandName: brand.name,
       // Every registered tool that isn't Galaxy's: Orbit's own, the core's and the flavor's.
