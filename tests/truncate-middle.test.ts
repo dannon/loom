@@ -6,7 +6,10 @@ import { truncateMiddle, utf8ByteLength } from "../shared/truncate-middle.js";
 
 // The port has to cut exactly where pi did. pi 1.7 moved its truncateMiddle into pi-mcp as a private
 // helper, reachable only through limitMcpContent at its fixed 20 KiB cap, so the reference is pi
-// 1.4.0's output for these exact inputs, recorded once in the fixture.
+// 1.4.0's output for these exact inputs, recorded once in the fixture. To add a sample, rebuild the
+// fixture from pi 1.4.0 itself (`npm pack @earendil-works/pi-coding-agent@1.4.0` in a scratch dir,
+// then run its dist/core/tools/truncate.js truncateMiddle over every max from 0 to byteLength + 1),
+// never from shared/truncate-middle.js, which would turn the reference into a snapshot of the port.
 type Result = ReturnType<typeof truncateMiddle>;
 type Row = [content: string, truncated: boolean, removedChars: number];
 const PI = JSON.parse(
