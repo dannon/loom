@@ -264,6 +264,19 @@ describe("get_page", () => {
     expect(result.structuredContent.message).toBe(base.message);
   });
 
+  // remember(), expect_hash and the record store hash with Orbit's copy; galaxy-ops' must agree
+  // past ASCII, or every expect_hash after a get_page is refused.
+  it.each([
+    ["an astral character", "## Result \u{1F9EC} done\n"],
+    ["a combining mark", "Cafe\u0301 and na\u0308ive\n"],
+    ["CRLF line ends", "## Plan\r\nstep one\r\n"],
+  ])("hashes %s the way Orbit's own hash does", async (_name, body) => {
+    galaxyWithPage(markdownPage({ content_editor: body }));
+    const result = await runOp("get_page", { page_id: PAGE_ID });
+    const data = result.structuredContent.data as Record<string, unknown>;
+    expect(data.content_hash).toBe(pageContentHash(body));
+  });
+
   it("hashes the rendered body when the editable one is empty, and returns it when asked", async () => {
     galaxyWithPage(markdownPage({ content_editor: "", content: "<p>only rendered</p>" }));
     const result = await runOp("get_page", { page_id: PAGE_ID, include_rendered: true });
