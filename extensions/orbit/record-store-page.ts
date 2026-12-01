@@ -161,6 +161,10 @@ export function createPageRecordStore(opts: {
       // Another writer made the page while this one waited, so a version taken from the empty
       // record no longer describes it.
       if (!made && expect === EMPTY_RECORD_VERSION) throw new NotebookChangedError(key);
+      // create() may have found the page by its slug, holding a record this writer never read.
+      if (made && expect === EMPTY_RECORD_VERSION && (await stat()) !== pageContentHash("")) {
+        throw new NotebookChangedError(key);
+      }
       const put = (body: string) =>
         updatePage(target, { content: body, content_format: "markdown", edit_source: "agent" });
       try {

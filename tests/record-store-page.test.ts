@@ -252,6 +252,20 @@ describe("a conversation with no page yet", () => {
     expect(galaxy.pages.get(store.pageId!)).toBe("first\nsecond\n");
   });
 
+  it("refuses a write against the sentinel when the page it found already holds a record", async () => {
+    const galaxy = galaxyPages();
+    galaxy.pages.set("found", "earlier notes\n");
+    const store = createPageRecordStore({ key, create: async () => "found" });
+    await expect(store.write("clobber\n", EMPTY_RECORD_VERSION)).rejects.toBeInstanceOf(
+      NotebookChangedError,
+    );
+    expect(galaxy.puts).toEqual([]);
+    expect(store.pageId).toBe("found");
+    // The retry reads what the page holds and writes on top of it.
+    await withRecordCas(store, (content) => ({ content: content + "more\n", result: undefined }));
+    expect(galaxy.pages.get("found")).toBe("earlier notes\nmore\n");
+  });
+
   it("refuses a first write with nothing to create a page through", async () => {
     galaxyPages();
     const store = createPageRecordStore({ key });
