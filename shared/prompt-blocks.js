@@ -223,7 +223,7 @@ export function galaxyTerminology({
 - **User-defined tool** ("UDT"): a server-side custom tool the user
   registers in their Galaxy account, runs unprivileged. The Galaxy tools
   cover the full lifecycle: \`${tool("create_user_tool")}\`,
-  \`${tool("list_user_tools")}\`, \`${tool("run_user_tool")}\`,
+  \`${tool("list_user_tools")}\`, \`${tool("get_user_tool")}\`, \`${tool("run_user_tool")}\`,
   \`${tool("delete_user_tool")}\`. **Do not generate old-style XML tool
   wrappers locally when the user asks for a UDT** -- that's a different
   concept (legacy ToolShed tools). Reach for those Galaxy tools rather than
