@@ -816,9 +816,10 @@ describe("pi-host across conversations", () => {
     harness: Harness,
     left: Conversation,
     next: Conversation,
+    abort = true,
   ) {
     // As hold() does it: the abort mark enqueued, not waited on.
-    void left.abort(ctx).catch(() => {});
+    if (abort) void left.abort(ctx).catch(() => {});
     host.quiesce(left.id);
     const outcome = await host.settle(left.id, 30);
     await host.shutdown("new");
@@ -827,20 +828,41 @@ describe("pi-host across conversations", () => {
     return outcome;
   }
 
-  it("never runs a call whose tool_call handler was still waiting when its conversation was switched away", async () => {
+  /** A switch while the call's tool_call handler waits; what ran once the handler let go. */
+  async function guardAcrossSwitch(abort: boolean, asks = true) {
     model(
-      () => toolCall("echo", { n: 1 }),
+      () => toolCall("probe_exec", {}),
       () => text("done"),
     );
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let waiting = false;
+    let asked = 0;
     const ran: string[] = [];
     const { host, harness, conversation, another } = await boot({
+      ui: {
+        ask: async () => {
+          asked += 1;
+          return true;
+        },
+      },
       extras: (api) => {
-        api.on("tool_call", async () => {
+        api.registerTool({
+          name: "probe_exec",
+          label: "Probe",
+          description: "records that it ran",
+          parameters: obj({}, { open: true }),
+          execute: async () => {
+            ran.push("execute");
+            return { content: [{ type: "text", text: "ran" }], details: {} };
+          },
+        });
+        // A guard that asks the user once whatever it waited on is back, as the destructive
+        // gate does.
+        api.on("tool_call", async (_e, c) => {
           waiting = true;
           await gate;
+          if (asks) await c.ui.confirm("Delete?", "really");
         });
         api.on("tool_execution_end", () => void ran.push("end"));
       },
@@ -849,11 +871,20 @@ describe("pi-host across conversations", () => {
     const next = await another();
     void host.submit("hi");
     await until(() => waiting);
-    await switchAway(host, harness, conversation, next);
+    await switchAway(host, harness, conversation, next, abort);
     release();
-    await new Promise((r) => setTimeout(r, 200));
-    expect(await results(conversation)).not.toContain("echo 1");
-    expect(ran).toEqual([]);
+    await new Promise((r) => setTimeout(r, 300));
+    return { ran, asked };
+  }
+
+  it("never runs a call, nor its guard's prompt, whose tool_call handler was still waiting when the worker switched away", async () => {
+    expect(await guardAcrossSwitch(true)).toEqual({ ran: [], asked: 0 });
+  });
+
+  it("without the run's abort, the guard's prompt still never reaches the next conversation", async () => {
+    // The stale ctx stops the prompt even without the abort. (Without the abort, a guard that
+    // asks nothing lets execute run after the switch: the worker's hold() is what prevents it.)
+    expect((await guardAcrossSwitch(false)).asked).toBe(0);
   });
 
   it("runs none of a switched-away call's end events under the next conversation", async () => {
