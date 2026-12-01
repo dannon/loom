@@ -142,4 +142,27 @@ describe("galaxy-ops requests honour the caller's abort signal", () => {
     setTimeout(() => controller.abort(new Error("cancelled during")), 10);
     await expect(pending).rejects.toThrow(/cancelled during/);
   });
+
+  // galaxy-ops swallows any failure of the jobs_summary read that follows the invocation, abort
+  // included, so a check cancelled there would otherwise come back as if it had finished.
+  it("aborts during the jobs summary read that follows the invocation", async () => {
+    const controller = new AbortController();
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      if (!url.includes("/jobs_summary")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: "a1b2c3d4e5f60718", state: "scheduled", steps: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      controller.abort(new Error("cancelled at the summary"));
+      return Promise.reject(signal?.reason ?? new Error("aborted"));
+    });
+    await expect(galaxyGetInvocation("a1b2c3d4e5f60718", controller.signal)).rejects.toThrow(
+      /cancelled at the summary/,
+    );
+  });
 });

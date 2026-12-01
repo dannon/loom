@@ -550,6 +550,8 @@ export async function galaxyGetInvocation(
   } catch (err) {
     throw asOrbitFailure(err);
   }
+  // galaxy-ops swallows a failed jobs_summary read after the invocation, an abort included.
+  signal?.throwIfAborted();
   if (Array.isArray(result)) {
     throw new Error(`Galaxy answered a listing for invocation ${invocationId}`);
   }
