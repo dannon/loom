@@ -164,7 +164,6 @@ export function factsForToolResult(
     kind: "tool-error",
     trigger: "tool_error",
     mcpTool: name,
-    inProcess: true as const,
     toolIds: extractToolIds(args),
     datatypes: extractDatatypes(args),
     rawSignature: raw,

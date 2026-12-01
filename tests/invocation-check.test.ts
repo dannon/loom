@@ -159,13 +159,18 @@ describe("checkInvocations", () => {
     // here mocks galaxyGetInvocation with jobs already populated, which is
     // exactly why the suite stayed green while this was broken. So this one
     // runs the real read and asserts the request that reaches the wire.
-    writeFileSync(nbPath, renderInvocationYaml(invocation()), "utf-8");
+    // A hex id: galaxy-ops 0.5.0 refuses anything else before it reaches the wire.
+    writeFileSync(
+      nbPath,
+      renderInvocationYaml(invocation({ invocationId: "f00dfeed01" })),
+      "utf-8",
+    );
     const urls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       urls.push(String(input instanceof Request ? input.url : input));
       return new Response(
         JSON.stringify({
-          id: "inv-1",
+          id: "f00dfeed01",
           state: "scheduled",
           workflow_id: "wf-1",
           history_id: "hist-1",
@@ -177,7 +182,10 @@ describe("checkInvocations", () => {
 
     await checkInvocations(undefined);
 
-    expect(urls).toEqual(["https://usegalaxy.org/api/invocations/inv-1?step_details=true"]);
+    expect(urls).toEqual([
+      "https://usegalaxy.org/api/invocations/f00dfeed01?step_details=true",
+      "https://usegalaxy.org/api/invocations/f00dfeed01/jobs_summary",
+    ]);
   });
 
   it("does not rewrite already completed invocations in check_all", async () => {

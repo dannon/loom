@@ -21,10 +21,10 @@
  *   - `content_format` defaults to `"html"` server-side; always pass
  *     `"markdown"` explicitly for notebook content.
  *
- * The model's page tools do not go through this client. get_page and update_page
- * are galaxy-ops operations, widened in galaxy-page-ops.ts until galaxy-ops ships
- * #155's S6, and `updatePage` here always sends `content_format`, which would
- * relabel a page authored as HTML.
+ * The model's page tools do not go through this client. get_page is galaxy-ops'
+ * own operation, update_page is Orbit's in galaxy-page-ops.ts, and `updatePage`
+ * here always sends `content_format`, which would relabel a page authored as
+ * HTML.
  */
 
 import { galaxyGet, galaxyPost, galaxyPut } from "./galaxy-api";

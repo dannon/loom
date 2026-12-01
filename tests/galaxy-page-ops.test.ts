@@ -217,17 +217,16 @@ describe("update_page", () => {
     expect(result.structuredContent.message).toContain("html");
   });
 
-  it("keeps galaxy-ops' parameters and adds the three section and hash fields", () => {
+  // galaxy-ops 0.5.0 has the three fields too; Orbit keeps its own words and rules for them,
+  // in the same places, because its section edit is not galaxy-ops' (see galaxy-page-ops.ts).
+  it("keeps galaxy-ops' parameters, with Orbit's own section and hash fields", () => {
     const t = opsTool("update_page");
     const base = renderOperation(updatePageOp).parameters;
     const params = t.parameters as typeof base;
-    expect(Object.keys(params.properties)).toEqual([
-      ...Object.keys(base.properties),
-      "section_heading",
-      "section_content",
-      "expect_hash",
-    ]);
-    for (const key of Object.keys(base.properties)) {
+    const own = ["section_heading", "section_content", "expect_hash"];
+    expect(Object.keys(params.properties)).toEqual(Object.keys(base.properties));
+    for (const key of own) expect(Object.keys(base.properties)).toContain(key);
+    for (const key of Object.keys(base.properties).filter((k) => !own.includes(k))) {
       expect(params.properties[key]).toEqual(base.properties[key]);
     }
     expect(params.required).toEqual(base.required);
@@ -235,17 +234,20 @@ describe("update_page", () => {
     const { description: _h, ...heading } = params.properties.section_heading;
     const { description: _t, ...title } = base.properties.title;
     expect(heading).toEqual(title);
-    for (const key of ["section_content", "expect_hash", "section_heading"]) {
+    for (const key of own) {
       expect(String(params.properties[key].description).trim()).not.toBe("");
+      expect(params.properties[key].description).not.toBe(base.properties[key].description);
     }
+    // galaxy-ops' own description already covers section edits and expect_hash.
     const said = spellParamNames(describeOperation(updatePageOp), updatePageOp.input, snake);
-    expect(t.description.startsWith(`${said} `)).toBe(true);
+    expect(t.description).toBe(said);
     expect(t.description).not.toMatch(/MCP/);
   });
 });
 
 describe("get_page", () => {
-  it("adds content_hash to galaxy-ops' own answer, keys and all", async () => {
+  // galaxy-ops 0.5.0 answers content_hash itself, so get_page is its op under Orbit's policy.
+  it("answers galaxy-ops' own page, content_hash and all, in one read", async () => {
     galaxyWithPage(markdownPage());
     const base = await runWithEnvelope(
       getPageOp,
@@ -256,10 +258,23 @@ describe("get_page", () => {
     const result = await runOp("get_page", { page_id: PAGE_ID });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([`GET /api/pages/${PAGE_ID}`]);
     const data = result.structuredContent.data as Record<string, unknown>;
-    expect(Object.keys(data)).toEqual([...Object.keys(base.data as object), "content_hash"]);
+    expect(data).toEqual(base.data);
     expect(data.content_hash).toBe(pageContentHash(BODY));
     expect(data).not.toHaveProperty("content");
     expect(result.structuredContent.message).toBe(base.message);
+  });
+
+  // remember(), expect_hash and the record store hash with Orbit's copy; galaxy-ops' must agree
+  // past ASCII, or every expect_hash after a get_page is refused.
+  it.each([
+    ["an astral character", "## Result \u{1F9EC} done\n"],
+    ["a combining mark", "Cafe\u0301 and na\u0308ive\n"],
+    ["CRLF line ends", "## Plan\r\nstep one\r\n"],
+  ])("hashes %s the way Orbit's own hash does", async (_name, body) => {
+    galaxyWithPage(markdownPage({ content_editor: body }));
+    const result = await runOp("get_page", { page_id: PAGE_ID });
+    const data = result.structuredContent.data as Record<string, unknown>;
+    expect(data.content_hash).toBe(pageContentHash(body));
   });
 
   it("hashes the rendered body when the editable one is empty, and returns it when asked", async () => {
@@ -291,11 +306,12 @@ describe("get_page", () => {
     );
   });
 
-  it("keeps galaxy-ops' parameters and says what content_hash is for", () => {
+  it("is galaxy-ops' own tool: its parameters and its words", () => {
     const t = opsTool("get_page");
     expect(t.parameters).toEqual(renderOperation(getPageOp).parameters);
-    const said = spellParamNames(describeOperation(getPageOp), getPageOp.input, snake);
-    expect(t.description.startsWith(`${said} `)).toBe(true);
-    expect(t.description).toContain("expect_hash");
+    expect(t.description).toBe(
+      spellParamNames(describeOperation(getPageOp), getPageOp.input, snake),
+    );
+    expect(t.description).toContain("content_hash");
   });
 });

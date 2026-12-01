@@ -4,7 +4,9 @@ import {
   galaxyOpsContext,
   resetGalaxyOpsVersion,
   galaxyCredentials,
+  GalaxyApiError,
   galaxyGet,
+  galaxyGetInvocation,
   galaxyGetJobDetails,
   galaxyListHistoryJobs,
   getGalaxyConfig,
@@ -237,6 +239,15 @@ describe("job details and listing requests", () => {
     });
   });
 
+  // galaxy-ops refuses a malformed id before sending it; callers that treat a 400 or 404 as
+  // "gone" must still see one, as they did when Galaxy itself answered.
+  it("reads an invocation id galaxy-ops refuses unsent as Galaxy's not-found", async () => {
+    const err = await galaxyGetInvocation("inv-1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GalaxyApiError);
+    expect((err as GalaxyApiError).status).toBe(404);
+    expect(seen.filter((u) => u.includes("/invocations"))).toEqual([]);
+  });
+
   it("knows a Galaxy id from a path segment", () => {
     expect(isGalaxyEncodedId("0a248a1f62a0cc04")).toBe(true);
     for (const bad of [".", "..", "a/b", "", "0a24 8a", 7]) {
@@ -325,6 +336,8 @@ describe("galaxyOpsContext version cache", () => {
       () => new Promise<Response>((r) => (release = () => r(reply({ version_major: "25.0" })))),
     ]);
     const stale = galaxyOpsContext()!.galaxyVersion!();
+    // galaxy-ops 0.5.0 reaches fetch through its client's middleware, a tick or more later.
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
     resetGalaxyOpsVersion();
     release();
     await stale;

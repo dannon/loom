@@ -60,6 +60,13 @@ function fakeGalaxy(replies: Record<string, Reply>) {
     if (headers.get("x-api-key") !== KEY) {
       return json({ err_msg: "Provided API key is not valid.", err_code: 403001 }, 403);
     }
+    const summary = url.pathname.match(/^\/api\/invocations\/([^/]+)\/jobs_summary$/);
+    const asked = summary ? replies[summary[1]] : undefined;
+    if (summary && asked?.kind === "invocation") {
+      const states: Record<string, number> = {};
+      for (const j of asked.steps.flat()) states[j.state] = (states[j.state] ?? 0) + 1;
+      return json({ id: summary[1], model: "WorkflowInvocation", states, populated_state: "ok" });
+    }
     const m = url.pathname.match(/^\/api\/invocations\/([^/]+)$/);
     const reply = m ? replies[m[1]] : undefined;
     if (!m || !reply) return json({ err_msg: "Not found", err_code: 404001 }, 404);
@@ -141,15 +148,18 @@ describe("invocation reads end to end", () => {
   }
 
   describe("checkInvocations", () => {
-    it("sends one keyed GET per in-flight block, asking for step details", async () => {
+    it("sends one keyed read per in-flight block, asking for step details, and its jobs summary", async () => {
       notebookWith(block("aa01"), block("aa02"), block("aa03", { status: "completed" }));
       const seen = fakeGalaxy({
         aa01: { kind: "invocation", state: "scheduled", steps: [[job("ok")]] },
         aa02: { kind: "invocation", state: "scheduled", steps: [[job("running")]] },
       });
       await check();
+      // galaxy-ops 0.5.0 follows each invocation read with its jobs summary.
       expect(seen.map((s) => s.url).sort()).toEqual([
+        `${GALAXY}/api/invocations/aa01/jobs_summary`,
         `${GALAXY}/api/invocations/aa01?step_details=true`,
+        `${GALAXY}/api/invocations/aa02/jobs_summary`,
         `${GALAXY}/api/invocations/aa02?step_details=true`,
       ]);
       expect(seen.every((s) => s.key === KEY)).toBe(true);
@@ -259,13 +269,13 @@ describe("invocation reads end to end", () => {
     async function trackThenDelete(id: string, reply: Reply) {
       const notify = vi.fn();
       notebookWith(block(id));
-      fakeGalaxy({ [id]: reply });
+      const seen = fakeGalaxy({ [id]: reply });
       startGalaxyPoller(notify);
       stopGalaxyPoller();
       await pollGalaxyNow();
       writeFileSync(nbPath, "", "utf-8");
       await pollGalaxyNow();
-      return notify;
+      return { notify, seen };
     }
 
     function missingRows() {
@@ -279,21 +289,23 @@ describe("invocation reads end to end", () => {
     }
 
     it("warns when a block for a run still scheduling is deleted", async () => {
-      const notify = await trackThenDelete("gg01", {
+      const { notify } = await trackThenDelete("0a01", {
         kind: "invocation",
         state: "ready",
         steps: [[job("new")]],
       });
-      expect(notify).toHaveBeenCalledWith(expect.stringContaining("run gg01"), "warning");
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining("run 0a01"), "warning");
       expect(missingRows()).toHaveLength(1);
     });
 
     it("says nothing when the deleted block's run had finished", async () => {
-      const notify = await trackThenDelete("hh01", {
+      const { notify, seen } = await trackThenDelete("0b01", {
         kind: "invocation",
         state: "scheduled",
         steps: [[job("ok")]],
       });
+      // Silence only means something if the run was actually read.
+      expect(seen.some((s) => new URL(s.url).pathname === "/api/invocations/0b01")).toBe(true);
       expect(notify).not.toHaveBeenCalledWith(expect.anything(), "warning");
       expect(missingRows()).toHaveLength(0);
     });
@@ -301,12 +313,12 @@ describe("invocation reads end to end", () => {
     it("warns when a scheduled run still has a job going (deliberate change)", async () => {
       // The old check never sent step_details, so it saw no jobs at all and read
       // this run as finished. With step details it sees the running job.
-      const notify = await trackThenDelete("ii01", {
+      const { notify } = await trackThenDelete("0c01", {
         kind: "invocation",
         state: "scheduled",
         steps: [[job("ok"), job("running")]],
       });
-      expect(notify).toHaveBeenCalledWith(expect.stringContaining("run ii01"), "warning");
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining("run 0c01"), "warning");
       expect(missingRows()).toHaveLength(1);
     });
   });

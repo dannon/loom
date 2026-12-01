@@ -44,14 +44,9 @@ if (!flag("--no-galaxy")) runs.push({ name: "galaxy", galaxy: true });
 
 const tok = (s) => Math.round(s.length / 4);
 
-// The in-process Galaxy tools' bare names: galaxy-ops' operations plus the
-// ones Orbit adds beside them.
-const GALAXY_OPS_NAMES = new Set([
-  ...allOperations.map((op) => op.name),
-  "list_jobs",
-  "get_job_logs",
-  "galaxy_read_output",
-]);
+// The in-process Galaxy tools' bare names: galaxy-ops' operations plus Orbit's
+// output reader beside them.
+const GALAXY_OPS_NAMES = new Set([...allOperations.map((op) => op.name), "galaxy_read_output"]);
 
 // Buckets are checked in order; first match wins. Empty ones are not printed.
 const TOOL_GROUPS = [

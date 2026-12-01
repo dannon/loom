@@ -145,18 +145,39 @@ describe("Orbit's Galaxy tools against the browser's galaxy-ops fork", () => {
   // update_page is compared against Orbit's bridge below. get_history_contents' order is an enum
   // with its own wording in the fork and a plain string in root's galaxy-ops.
   const COMPARED_ELSEWHERE = new Set(["update_page", "get_history_contents"]);
+  // Parameters galaxy-ops 0.5.0 added that the fork lacks. The fork does not move again, so these
+  // stay until the browser leaves it; the root tool contract pins the same list.
+  const ROOT_AHEAD: Record<string, string[]> = {
+    get_invocations: ["include_terminal", "offset", "sort_by", "sort_desc"],
+    get_job_details: ["job_id"],
+    get_tool_details: ["tool_version"],
+    get_workflow_input_template: ["version"],
+  };
 
   it("covers the fork's 42 operations, every one of which root has", () => {
     expect(forks).toHaveLength(42);
     expect(forks.filter((op) => !roots.has(op.name)).map((op) => op.name)).toEqual([]);
   });
 
-  it.each(forks.filter((op) => !COMPARED_ELSEWHERE.has(op.name)).map((op) => [op.name, op]))(
-    "%s: Orbit renders the parameters the fork renders",
-    (name, op) => {
-      expect(renderOperation(roots.get(name as string)!).parameters).toEqual(
-        forkParameters(op as AnyOperation),
+  it.each(
+    forks
+      .filter((op) => !COMPARED_ELSEWHERE.has(op.name) && !(op.name in ROOT_AHEAD))
+      .map((op) => [op.name, op]),
+  )("%s: Orbit renders the parameters the fork renders", (name, op) => {
+    expect(renderOperation(roots.get(name as string)!).parameters).toEqual(
+      forkParameters(op as AnyOperation),
+    );
+  });
+
+  it.each(Object.entries(ROOT_AHEAD))(
+    "%s: Orbit has every parameter the fork renders, and only 0.5.0's beside them",
+    (name, added) => {
+      const root = Object.keys(
+        (renderOperation(roots.get(name)!).parameters as JsonSchema).properties,
       );
+      const fork = Object.keys(forkParameters(forks.find((op) => op.name === name)!).properties);
+      expect(fork.filter((p) => !root.includes(p))).toEqual([]);
+      expect(root.filter((p) => !fork.includes(p)).sort()).toEqual(added);
     },
   );
 

@@ -9,6 +9,7 @@ import {
   createGalaxyContext,
   GalaxyConnectionError,
   GalaxyError,
+  GalaxyNotFoundError,
   getDatasetDetails,
   getInvocations,
   type GalaxyContext,
@@ -255,9 +256,8 @@ export async function galaxyPut<T = unknown>(
  * Fetch one job by id. The poller reads only `state`; enrichment asks for
  * `full` to get the effective params and the input/output maps.
  *
- * Hand-rolled because galaxy-ops' `getJobDetails` takes a *dataset* id and
- * resolves the job from it, mirroring galaxy-mcp 1.9.0; nothing there looks a
- * job up by its own id.
+ * Hand-rolled because galaxy-ops' `get_job_details` reads a job without
+ * `full`, so it has no way to ask for what enrichment needs.
  */
 export async function galaxyGetJobDetails(
   jobId: string,
@@ -288,7 +288,7 @@ export interface GalaxyJobListing {
  * bare date has always parsed. That makes the page a superset of what the
  * caller wants, and the caller filters on `create_time` itself.
  *
- * Hand-rolled because galaxy-ops has no job listing.
+ * Not yet on galaxy-ops' `list_jobs`, which takes the same filters since 0.5.0.
  */
 export async function galaxyListHistoryJobs(
   params: { historyId: string; sinceDay?: string; limit: number; offset: number },
@@ -432,10 +432,13 @@ export async function galaxyGetMostRecentHistory(
  * The fetch galaxy-ops gets, so its requests keep the redirect guard every
  * other Galaxy call here has: openapi-fetch hands over a Request carrying
  * `x-api-key`, and Node would forward that header across origins on a 3xx.
+ * galaxy-ops 0.5.0 marks the Request `redirect: "manual"` and refuses any 3xx
+ * that reaches it; this drops the mode, so a same-origin hop is still
+ * followed here as everywhere else, and only what the guard leaves reaches it.
  *
  * It also carries the caller's abort signal. galaxy-ops' ops don't all pass
  * the context's signal to their requests (getInvocations doesn't, as of
- * 0.3.1), so without this a cancelled check would keep its request running.
+ * 0.5.0), so without this a cancelled check would keep its request running.
  * Combined with the request's own signal, which galaxy-ops uses for timeouts.
  */
 function galaxyOpsFetch(callerSignal?: AbortSignal): typeof fetch {
@@ -516,7 +519,8 @@ export function galaxyOpsContext(signal?: AbortSignal): GalaxyContext | null {
  * failure becomes the GalaxyApiError galaxyGet throws -- same status, same
  * message, built from the same raw body -- and a request that never got a
  * reply (a refused redirect, an abort, a dead network) rethrows what fetch
- * threw, which galaxy-ops had wrapped.
+ * threw, which galaxy-ops had wrapped. An id galaxy-ops refused unsent reads
+ * as the 404 Galaxy would have answered, so callers still treat it as gone.
  */
 function asOrbitFailure(err: unknown): unknown {
   if (!(err instanceof GalaxyError)) return err;
@@ -524,6 +528,7 @@ function asOrbitFailure(err: unknown): unknown {
   if (http && http.status !== null) {
     return new GalaxyApiError(http.status, http.bodyText, http.reason ?? "");
   }
+  if (err instanceof GalaxyNotFoundError && !http) return new GalaxyApiError(404, err.message, "");
   if (err instanceof GalaxyConnectionError && err.cause !== undefined) return err.cause;
   return err;
 }
@@ -545,6 +550,8 @@ export async function galaxyGetInvocation(
   } catch (err) {
     throw asOrbitFailure(err);
   }
+  // galaxy-ops swallows a failed jobs_summary read after the invocation, an abort included.
+  signal?.throwIfAborted();
   if (Array.isArray(result)) {
     throw new Error(`Galaxy answered a listing for invocation ${invocationId}`);
   }
@@ -571,9 +578,9 @@ export async function galaxyGetDataset(
 }
 
 /**
- * A page of one history's invocations, through galaxy-ops. galaxy-ops takes
- * no offset or time filter, so this is the newest `limit` and the caller
- * filters by `create_time`.
+ * A page of one history's invocations, through galaxy-ops: the newest `limit`,
+ * which the caller filters by `create_time`. galaxy-ops takes no time filter;
+ * it has taken an offset since 0.5.0, which this does not use yet.
  */
 export async function galaxyListHistoryInvocations(
   historyId: string,

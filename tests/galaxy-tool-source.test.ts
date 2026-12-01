@@ -67,7 +67,7 @@ describe("galaxy tool source", () => {
     expect(family.toolName("get_job_logs")).toBe("get_job_logs");
     expect(family.toolName("galaxy_read_output")).toBeUndefined();
     expect(galaxyToolFamily().toolName("run_tool")).toBe("run_tool");
-    expect(registeredGalaxyTools()).toHaveLength(48);
+    expect(registeredGalaxyTools()).toHaveLength(49);
   });
 
   it("registers a source's companions after its tools, outside the family", () => {

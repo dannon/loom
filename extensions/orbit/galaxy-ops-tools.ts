@@ -9,8 +9,8 @@
  * The schema is plain JSON schema, not TypeBox: pi validates a schema without TypeBox's Kind
  * symbol by coercing values at every depth, which is what the MCP tools these replace always got.
  *
- * `@galaxyproject/galaxy-ops` is imported bare, so Node resolves the 45-operation entry and a
- * bundler's `browser` condition the 42-operation one, with no code change here.
+ * `@galaxyproject/galaxy-ops` is imported bare, so Node resolves the 48-operation entry and a
+ * bundler's `browser` condition the 45-operation one, with no code change here.
  */
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "@sinclair/typebox";
@@ -19,18 +19,21 @@ import * as galaxyOps from "@galaxyproject/galaxy-ops";
 import {
   allOperations,
   describeOperation,
+  GalaxyConnectionError,
+  GalaxyValidationError,
   isPlainObject,
   laxenLikePydantic,
+  redirectRefusal,
   runWithEnvelope,
   spellParamNames,
   type AnyOperation,
 } from "@galaxyproject/galaxy-ops";
-import { getJobDetailsBridge, getJobLogsBridge, listJobsBridge } from "./galaxy-job-ops";
+import { listJobsBridge } from "./galaxy-job-ops";
 import { permanentHttpKind } from "./galaxy-failure";
 import { GALAXY_OP_POLICY, type GalaxyOpArgs, type GalaxyOpPolicy } from "./galaxy-op-policy";
 import { inspectOutput, type OutputQuery } from "./galaxy-output";
 import { galaxyOutputStore } from "./galaxy-output-store";
-import { getPageBridge, updatePageBridge } from "./galaxy-page-ops";
+import { updatePageBridge } from "./galaxy-page-ops";
 import type { GalaxyTool, GalaxyToolSource } from "./galaxy-tool-source";
 import {
   GALAXY_ENVELOPE_SCHEMA,
@@ -129,6 +132,24 @@ export function parseInput(op: AnyOperation, input: GalaxyOpArgs): ParsedInput {
   return { ok: true, input: out };
 }
 
+/**
+ * galaxy-ops 0.5.0 refuses a redirect that reaches it as a validation failure: a 3xx the redirect
+ * guard hands back (no Location, or a status it does not follow) or a browser's opaque redirect.
+ * Galaxy never read such a request, but it is not an answer about the model's input either, so it
+ * stays what 0.3.1 made of it -- a connection failure, with the result-unknown advice and an open
+ * ledger entry -- keeping galaxy-ops' wording.
+ */
+function redirectAsConnection(error: unknown): unknown {
+  if (!(error instanceof GalaxyValidationError)) return error;
+  const http = error.http;
+  const unfollowed =
+    http?.redirectedTo !== undefined || error.message === redirectRefusal(null, undefined);
+  if (!unfollowed) return error;
+  const out = new GalaxyConnectionError(error.message, http?.status ?? undefined, error);
+  out.http = http;
+  return out;
+}
+
 // The envelope's `data` is whatever Galaxy sent, which pi's JsonValue cannot spell.
 const asToolResult = (result: ReturnType<typeof renderGalaxyResult>) =>
   result as unknown as AgentToolResult<GalaxyCallDetails>;
@@ -142,9 +163,8 @@ const NAMESPACE = Object.freeze({
 
 export interface ToolFromOperationOptions {
   policy?: GalaxyOpPolicy;
-  /** Bridging ops replace the rendered schema, description or key mapping; nothing else does. */
+  /** Bridging ops replace the rendered schema or key mapping; nothing else does. */
   parameters?: RenderedOperation["parameters"];
-  description?: string;
   inputOf?: (args: GalaxyOpArgs) => GalaxyOpArgs;
   context?: GalaxyContextFactory;
   deadlineMs?: number;
@@ -162,7 +182,7 @@ export function toolFromOperation(
   return {
     name: op.name,
     label: op.name,
-    description: opts.description ?? spellParamNames(describeOperation(op), op.input, snake),
+    description: spellParamNames(describeOperation(op), op.input, snake),
     parameters: (opts.parameters ?? rendered.parameters) as unknown as TSchema,
     // The MCP servers decode ints and bools the way pydantic does ("5", "yes", "off"); keeping
     // every spelling they accepted means a model's habits carry over.
@@ -200,8 +220,8 @@ export function toolFromOperation(
                 try {
                   return await op.run(input, opCtx);
                 } catch (error) {
-                  thrown = error;
-                  throw error;
+                  thrown = redirectAsConnection(error);
+                  throw thrown;
                 }
               },
             };
@@ -265,7 +285,7 @@ export function galaxyReadOutputTool(): GalaxyTool {
 
 /**
  * Which galaxy-ops entry this module loaded. The browser conformance test asserts it saw the
- * 42-operation browser entry, so a resolution that silently picks the Node entry cannot pass.
+ * 45-operation browser entry, so a resolution that silently picks the Node entry cannot pass.
  * `in` rather than a read: vitest's mocked namespace throws on reading an export it lacks.
  */
 export function galaxyOpsEntry(): { operations: readonly string[]; hasUploadFile: boolean } {
@@ -276,35 +296,24 @@ export function galaxyOpsEntry(): { operations: readonly string[]; hasUploadFile
 }
 
 /**
- * An operation Orbit supplies because galaxy-ops does not have it yet, in galaxy-ops' own shape.
- * It runs through the same wrapper as every operation; only its tool's words and schema may
- * differ from what the operation would render on its own.
+ * Orbit's own version of an operation galaxy-ops ships, in galaxy-ops' shape, for where galaxy-ops'
+ * answers differently. It runs through the same wrapper as every operation; only its tool's schema
+ * may differ from what the operation would render on its own.
  */
 export interface GalaxyBridge {
   op: AnyOperation;
-  /** A sentence after galaxy-ops' own description of the operation, saying what the bridge adds. */
-  note?: string;
   parameters?: RenderedOperation["parameters"];
   inputOf?: (args: GalaxyOpArgs) => GalaxyOpArgs;
 }
 
-/** Bridges that widen an operation the entry has, and replace it under the same name. */
-const WIDENED: readonly GalaxyBridge[] = [getJobDetailsBridge, getPageBridge, updatePageBridge];
-/**
- * Bridges with a name galaxy-ops lacks, registered after the operations. When galaxy-ops ships
- * one, registration refuses the duplicate name, which is the cue to delete the bridge.
- */
-const ADDED: readonly GalaxyBridge[] = [listJobsBridge, getJobLogsBridge];
+/** Bridges that replace an operation the entry has, under the same name. */
+const WIDENED: readonly GalaxyBridge[] = [updatePageBridge, listJobsBridge];
 
 function bridgeTool(bridge: GalaxyBridge, policy: GalaxyOpPolicy | undefined): GalaxyTool {
-  const { op, note } = bridge;
-  return toolFromOperation(op, {
+  return toolFromOperation(bridge.op, {
     policy,
     parameters: bridge.parameters,
     inputOf: bridge.inputOf,
-    ...(note === undefined
-      ? {}
-      : { description: `${spellParamNames(describeOperation(op), op.input, snake)} ${note}` }),
   });
 }
 
@@ -316,7 +325,7 @@ export interface GalaxyOpsToolSourceOptions {
 
 /**
  * Orbit's default Galaxy tool source: every operation of the loaded galaxy-ops entry, the widened
- * ones replaced by their bridges, then the added bridges, then the shell's extras.
+ * ones replaced by their bridges, then the shell's extras.
  */
 export function createGalaxyOpsToolSource(
   options: GalaxyOpsToolSourceOptions = {},
@@ -327,6 +336,13 @@ export function createGalaxyOpsToolSource(
       // A snapshot: allOperations is one array both entries share, and grows when the other loads.
       const ops = [...allOperations];
       const widened = new Map(WIDENED.map((bridge) => [bridge.op.name, bridge]));
+      // Without its operation a bridge would never register, and the model would lose the tool.
+      const orphaned = WIDENED.filter((bridge) => !ops.some((op) => op.name === bridge.op.name));
+      if (orphaned.length > 0) {
+        throw new Error(
+          `galaxy-ops lacks ${orphaned.map((b) => b.op.name).join(", ")}, which Orbit replaces`,
+        );
+      }
       return [
         ...ops.map((op) => {
           const bridge = widened.get(op.name);
@@ -334,7 +350,6 @@ export function createGalaxyOpsToolSource(
             ? bridgeTool(bridge, policies[op.name])
             : toolFromOperation(op, { policy: policies[op.name] });
         }),
-        ...ADDED.map((bridge) => bridgeTool(bridge, policies[bridge.op.name])),
         ...(options.extras ?? []),
       ];
     },

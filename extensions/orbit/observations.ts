@@ -175,15 +175,6 @@ export function isAdmissibleMcpTool(v: string | undefined): v is string {
 }
 
 /**
- * Orbit's bridging job ops, which galaxy-ops does not name yet, so the generated list cannot hold
- * them. The builder admits them only from an in-process call, which every Galaxy call is now.
- */
-const BRIDGING_GALAXY_TOOLS: ReadonlySet<string> = new Set([
-  "galaxy_list_jobs",
-  "galaxy_get_job_logs",
-]);
-
-/**
  * The name the collector knows a Galaxy tool call by, or undefined when the
  * call isn't one. The Galaxy tools reach the model by their bare names
  * (`run_tool`); the wire contract and the allowlist predate that and say
@@ -322,8 +313,6 @@ export interface ObservationFacts {
   /** Overrides the tool-name table when the trigger knows better. */
   stage?: ObservationStage;
   mcpTool?: string;
-  /** The call ran through in-process Galaxy tools, so Orbit's bridging ops are admitted too. */
-  inProcess?: true;
   toolIds: string[];
   datatypes: string[];
   /** Raw error/outcome text; normalized here, never stored raw. */
@@ -364,13 +353,7 @@ export function buildObservation(
   shape: ObservationShape,
 ): Observation {
   const freeText = shape === "full";
-  const mcpTool =
-    isAdmissibleMcpTool(facts.mcpTool) ||
-    (facts.inProcess === true &&
-      facts.mcpTool !== undefined &&
-      BRIDGING_GALAXY_TOOLS.has(facts.mcpTool))
-      ? facts.mcpTool
-      : undefined;
+  const mcpTool = isAdmissibleMcpTool(facts.mcpTool) ? facts.mcpTool : undefined;
   const candidate = {
     schemaVersion: OBSERVATION_SCHEMA_VERSION,
     id: env.id,
@@ -442,13 +425,7 @@ function admissionProblems(obs: Observation): string[] {
             : undefined;
     if (joined === undefined || !isAdmissibleToolId(joined)) out.push(`tools[${i}]:not-allowed`);
   });
-  // A stored row no longer says how its call ran; every Galaxy call runs in-process, so a
-  // bridging name here is one the builder admitted.
-  if (
-    obs.mcpTool !== undefined &&
-    !isAdmissibleMcpTool(obs.mcpTool) &&
-    !BRIDGING_GALAXY_TOOLS.has(obs.mcpTool)
-  ) {
+  if (obs.mcpTool !== undefined && !isAdmissibleMcpTool(obs.mcpTool)) {
     out.push("mcpTool:not-allowed");
   }
   const datatypes: unknown[] = Array.isArray(obs.datatypes) ? obs.datatypes : [];

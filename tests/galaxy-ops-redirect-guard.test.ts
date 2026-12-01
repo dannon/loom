@@ -40,7 +40,7 @@ describe("galaxy-ops requests keep the redirect guard", () => {
   }
 
   const invocation = () =>
-    new Response(JSON.stringify({ id: "inv-1", state: "scheduled", steps: [] }), {
+    new Response(JSON.stringify({ id: "a1b2c3d4e5f60718", state: "scheduled", steps: [] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -52,7 +52,7 @@ describe("galaxy-ops requests keep the redirect guard", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(
       new TypeError("fetch failed", { cause: undici }),
     );
-    const err = await galaxyGetInvocation("inv-1").catch((e: unknown) => e);
+    const err = await galaxyGetInvocation("a1b2c3d4e5f60718").catch((e: unknown) => e);
     expect((err as Error).message).toMatch(/fetch failed \(UND_ERR_CONNECT_TIMEOUT\)/);
     expect((err as Error).cause).toBe(undici);
   });
@@ -69,9 +69,11 @@ describe("galaxy-ops requests keep the redirect guard", () => {
           }),
     );
 
-    await expect(galaxyGetInvocation("inv-1")).rejects.toThrow(/elsewhere\.example|refused/);
+    await expect(galaxyGetInvocation("a1b2c3d4e5f60718")).rejects.toThrow(
+      /elsewhere\.example|refused/,
+    );
     expect(seen.map((s) => s.url)).toEqual([
-      expect.stringMatching(/^https:\/\/galaxy\.example\/api\/invocations\/inv-1/),
+      expect.stringMatching(/^https:\/\/galaxy\.example\/api\/invocations\/a1b2c3d4e5f60718/),
     ]);
     expect(seen.some((s) => s.url.startsWith("https://elsewhere.example"))).toBe(false);
   });
@@ -82,19 +84,25 @@ describe("galaxy-ops requests keep the redirect guard", () => {
         ? invocation()
         : new Response(null, {
             status: 307,
-            headers: { location: "https://galaxy.example/moved/api/invocations/inv-1" },
+            headers: { location: url.replace("/api/", "/moved/api/") },
           }),
     );
 
-    const inv = await galaxyGetInvocation("inv-1");
-    expect(inv.id).toBe("inv-1");
-    expect(seen).toHaveLength(2);
+    const inv = await galaxyGetInvocation("a1b2c3d4e5f60718");
+    expect(inv.id).toBe("a1b2c3d4e5f60718");
+    // galaxy-ops 0.5.0 reads the invocation's jobs summary after it; both hop the same way.
+    expect(seen.map((s) => new URL(s.url).pathname)).toEqual([
+      "/api/invocations/a1b2c3d4e5f60718",
+      "/moved/api/invocations/a1b2c3d4e5f60718",
+      "/api/invocations/a1b2c3d4e5f60718/jobs_summary",
+      "/moved/api/invocations/a1b2c3d4e5f60718/jobs_summary",
+    ]);
     expect(seen.every((s) => s.key === "secret-key")).toBe(true);
   });
 });
 
-// galaxy-ops 0.3.1's getInvocations doesn't pass the context's signal to its
-// request, so the caller's signal has to ride in on the fetch itself.
+// galaxy-ops' getInvocations doesn't pass the context's signal to its request
+// (0.3.1, still so in 0.5.0), so the caller's signal has to ride in on the fetch itself.
 describe("galaxy-ops requests honour the caller's abort signal", () => {
   beforeEach(() => {
     process.env.GALAXY_URL = "https://galaxy.example";
@@ -122,7 +130,7 @@ describe("galaxy-ops requests honour the caller's abort signal", () => {
     hangUntilAborted();
     const controller = new AbortController();
     controller.abort(new Error("cancelled before"));
-    await expect(galaxyGetInvocation("inv-1", controller.signal)).rejects.toThrow(
+    await expect(galaxyGetInvocation("a1b2c3d4e5f60718", controller.signal)).rejects.toThrow(
       /cancelled before/,
     );
   });
@@ -130,8 +138,31 @@ describe("galaxy-ops requests honour the caller's abort signal", () => {
   it("aborts a request in flight", async () => {
     hangUntilAborted();
     const controller = new AbortController();
-    const pending = galaxyGetInvocation("inv-1", controller.signal);
+    const pending = galaxyGetInvocation("a1b2c3d4e5f60718", controller.signal);
     setTimeout(() => controller.abort(new Error("cancelled during")), 10);
     await expect(pending).rejects.toThrow(/cancelled during/);
+  });
+
+  // galaxy-ops swallows any failure of the jobs_summary read that follows the invocation, abort
+  // included, so a check cancelled there would otherwise come back as if it had finished.
+  it("aborts during the jobs summary read that follows the invocation", async () => {
+    const controller = new AbortController();
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      if (!url.includes("/jobs_summary")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: "a1b2c3d4e5f60718", state: "scheduled", steps: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      controller.abort(new Error("cancelled at the summary"));
+      return Promise.reject(signal?.reason ?? new Error("aborted"));
+    });
+    await expect(galaxyGetInvocation("a1b2c3d4e5f60718", controller.signal)).rejects.toThrow(
+      /cancelled at the summary/,
+    );
   });
 });

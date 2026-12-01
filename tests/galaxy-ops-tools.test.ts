@@ -67,7 +67,7 @@ afterEach(() => {
 
 describe("rendered operations", () => {
   it("covers every operation of the Node entry", () => {
-    expect(OPS).toHaveLength(45);
+    expect(OPS).toHaveLength(48);
     expect(galaxyOpsEntry()).toEqual({ operations: OPS.map((o) => o.name), hasUploadFile: true });
   });
 
@@ -123,9 +123,11 @@ describe("rendered operations", () => {
       expect(tool.label).toBe(o.name);
     }
     const destructive = OPS.filter((o) => toolFromOperation(o).annotations?.destructiveHint);
+    // galaxy-ops 0.5.0 marks update_history too; the destructive gate still reads its arguments.
     expect(destructive.map((o) => o.name).sort()).toEqual([
       "cancel_workflow_invocation",
       "delete_user_tool",
+      "update_history",
     ]);
   });
 });
@@ -354,6 +356,37 @@ describe("running an operation", () => {
     expect(result.details.galaxy.kind).toBe("dropped");
   });
 
+  // galaxy-ops 0.5.0 calls an unfollowed redirect a validation failure; Orbit keeps 0.3.1's kind.
+  it.each([
+    ["a 3xx with no Location", () => new Response(null, { status: 302 })],
+    [
+      "a 300, which the guard does not follow",
+      () => new Response(null, { status: 300, headers: { location: "/elsewhere" } }),
+    ],
+    [
+      // The browser's keyed request: fetch hands back status 0 and no headers. galaxy-ops refuses
+      // it with no http facts, so Orbit can only know it by galaxy-ops' wording.
+      "an opaque redirect",
+      () =>
+        Object.defineProperties(new Response(null), {
+          type: { value: "opaqueredirect" },
+          status: { value: 0 },
+        }),
+    ],
+  ])("keeps %s a connection failure, in galaxy-ops' words", async (_name, reply) => {
+    recordGalaxy(reply);
+    const result = await toolFromOperation(op("get_collection_details")).execute(
+      "c1",
+      { collection_id: "9787c80789a9018e" },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(result.structuredContent).toMatchObject({ success: false, errorKind: "connection" });
+    expect(result.structuredContent.message).toContain("redirects are not followed");
+    expect(result.details.galaxy.kind).toBe("dropped");
+  });
+
   it("runs a policy's check, around and refused hooks", async () => {
     const seen = recordGalaxy(({ path }) =>
       path.endsWith("/contents") ? json({ err_msg: "nope" }, 400) : json([]),
@@ -411,18 +444,13 @@ describe("the default source", () => {
     execute: async () => ({ content: [{ type: "text", text: "{}" }], details: {} }),
   });
 
-  it("registers every operation and the job bridges, then galaxy_read_output outside the family", () => {
+  it("registers every operation, then galaxy_read_output outside the family", () => {
     bare();
     const registerTool = vi.fn();
     const family = registerGalaxyTools({ registerTool } as unknown as ExtensionAPI);
     const names = registerTool.mock.calls.map(([t]) => t.name);
-    expect(names).toEqual([
-      ...OPS.map((o) => o.name),
-      "list_jobs",
-      "get_job_logs",
-      "galaxy_read_output",
-    ]);
-    expect(names).toHaveLength(48);
+    expect(names).toEqual([...OPS.map((o) => o.name), "galaxy_read_output"]);
+    expect(names).toHaveLength(49);
     expect(family.toolName("run_tool")).toBe("run_tool");
     expect(family.toolName("galaxy_read_output")).toBeUndefined();
     expect(galaxyToolFamily()).toBe(family);
@@ -433,32 +461,44 @@ describe("the default source", () => {
     const extra = stub("lineage_probe");
     const tools = createGalaxyOpsToolSource({ extras: [extra] }).tools();
     expect(tools.at(-1)).toBe(extra);
-    expect(tools).toHaveLength(48);
+    expect(tools).toHaveLength(49);
   });
 
-  // Every tool starts with galaxy-ops' own line for its operation; the three a bridge widens say
-  // what the bridge adds after it.
-  it("describes each tool in galaxy-ops' words, a widened one with its bridge's sentence after", () => {
+  it("refuses an entry that lacks an operation Orbit replaces, rather than dropping the tool", () => {
+    const ops = allOperations as AnyOperation[];
+    const at = ops.findIndex((o) => o.name === "list_jobs");
+    const [listJobs] = ops.splice(at, 1);
+    try {
+      expect(() => createGalaxyOpsToolSource().tools()).toThrow(/list_jobs/);
+    } finally {
+      ops.splice(at, 0, listJobs!);
+    }
+  });
+
+  // Every tool is described in galaxy-ops' own words for its operation, update_page included
+  // (its bridge words only its section fields); list_jobs, which Orbit keeps its own tool for, is
+  // described in Orbit's words.
+  it("describes each tool in galaxy-ops' words, and Orbit's list_jobs in Orbit's", () => {
     const tools = new Map(
       createGalaxyOpsToolSource()
         .tools()
         .map((t) => [t.name, t]),
     );
-    const widened = ["get_job_details", "get_page", "update_page"];
+    const ownFields = ["update_page"];
+    const replaced = ["list_jobs"];
     for (const o of OPS) {
       const said = spellParamNames(describeOperation(o), o.input, snake);
       const description = tools.get(o.name)!.description;
-      if (widened.includes(o.name)) {
-        expect(description.startsWith(`${said} `), o.name).toBe(true);
-        expect(description.length, o.name).toBeGreaterThan(said.length + 1);
+      if (ownFields.includes(o.name)) {
+        expect(description, o.name).toBe(said);
+      } else if (replaced.includes(o.name)) {
+        expect(description.trim(), o.name).not.toBe("");
+        expect(description, o.name).not.toBe(said);
+        expect(description, o.name).not.toMatch(/MCP/);
       } else {
         expect(description, o.name).toBe(said);
         expect(tools.get(o.name)!.parameters, o.name).toEqual(renderOperation(o).parameters);
       }
-    }
-    for (const name of ["list_jobs", "get_job_logs"]) {
-      expect(tools.get(name)!.description.trim(), name).not.toBe("");
-      expect(tools.get(name)!.description, name).not.toMatch(/MCP/);
     }
   });
 

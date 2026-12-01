@@ -1,7 +1,7 @@
 {
   "sources": {
     "browser": "bare/src/__surface__/request-plain.json + olit/src/agent/__surface__/traits.json",
-    "orbit": "@galaxyproject/galaxy-ops 0.3.1 allOperations (Node entry)",
+    "orbit": "@galaxyproject/galaxy-ops 0.5.0 allOperations (Node entry)",
     "parameters": "createGalaxyOpsToolSource().tools() (root galaxy-ops + Loom bridges)"
   },
   "intersection": [
@@ -78,27 +78,22 @@
     "show_visualization",
     "vega_dataset"
   ],
-  "orbitOnly": [],
+  "orbitOnly": ["get_job_logs", "get_user_tool", "list_jobs"],
   "orbitBridging": {
-    "tools": ["list_jobs", "get_job_logs", "galaxy_read_output"],
-    "wraps": [
-      "get_job_details(job_id)",
-      "update_page(section, expect_hash)",
-      "get_page(content_hash)"
-    ]
+    "tools": ["galaxy_read_output"],
+    "wraps": ["update_page(level-aware section edit)", "list_jobs(one history, paged)"]
   },
-  "upstreamPending": [
-    "get_invocations.offset",
-    "get_invocations.sort_by",
-    "get_invocations.sort_desc",
-    "get_invocations.include_terminal",
-    "get_tool_details.tool_version",
-    "get_workflow_input_template.version",
-    "get_user_tool"
-  ],
+  "upstreamPending": [],
+  "browserPending": ["get_job_logs", "get_user_tool", "list_jobs"],
   "knownDifferences": {
     "parameters": {
+      "get_invocations": {
+        "browserOnly": [],
+        "upstreamOnly": ["offset", "sort_by", "sort_desc", "include_terminal"]
+      },
+      "get_tool_details": { "browserOnly": [], "upstreamOnly": ["tool_version"] },
       "get_job_details": { "browserOnly": [], "upstreamOnly": ["job_id"] },
+      "get_workflow_input_template": { "browserOnly": [], "upstreamOnly": ["version"] },
       "download_dataset": {
         "browserOnly": [],
         "upstreamOnly": ["file_path", "use_default_filename", "require_ok_state"]
