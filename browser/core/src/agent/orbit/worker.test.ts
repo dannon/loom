@@ -520,6 +520,33 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     expect(prompts[1]).toContain("user typed this");
   });
 
+  it("cuts run_python's output to Orbit's spill size before the model reads it", async () => {
+    vi.doMock("../python", async (original) => ({
+      ...(await original<typeof import("../python")>()),
+      browserPython: () => ({
+        run: async () => "x".repeat(40_000),
+        write: async () => {},
+        read: async () => undefined,
+      }),
+    }));
+    try {
+      const { send, prompts } = await worker(
+        [() => toolCall("run_python", { code: "print('x' * 40000)" }), () => text("done")],
+        ["llm", "local", "read", "write"],
+      );
+      send({ type: "submit", text: "print a lot" });
+      await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+      const { messages } = JSON.parse(prompts[1]) as {
+        messages: Array<{ role: string; content: unknown }>;
+      };
+      const result = JSON.stringify(messages.filter((m) => m.role === "tool").at(-1)?.content);
+      expect(result).toContain("run_python's output was cut");
+      expect(result.length).toBeLessThan(30_000);
+    } finally {
+      vi.doUnmock("../python");
+    }
+  });
+
   it("answers a slash command with a notice and tells the page nothing is running", async () => {
     const { send, seen } = await worker([]);
     send({ type: "submit", text: "/pending" });
