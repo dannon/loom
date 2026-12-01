@@ -55,6 +55,7 @@ function galaxyPages(other: (req: SeenRequest) => Response | Promise<Response> =
   const puts: string[] = [];
   let created = 0;
   let holdGets: Promise<void> | null = null;
+  let refused: ((content: string) => boolean) | undefined;
   const seen = recordGalaxy(async (req) => {
     const id = req.path.match(/^\/api\/pages\/([^/]+)$/)?.[1];
     if (!id) return other(req);
@@ -67,6 +68,7 @@ function galaxyPages(other: (req: SeenRequest) => Response | Promise<Response> =
     const content = String(req.body?.content ?? "");
     const problem = pageContentProblem(content);
     if (problem) return json({ err_msg: problem }, 400);
+    if (refused?.(content)) return json({ err_msg: "Invalid Galaxy markdown directive" }, 400);
     puts.push(id);
     pages.set(id, content);
     return json({ id });
@@ -84,6 +86,10 @@ function galaxyPages(other: (req: SeenRequest) => Response | Promise<Response> =
     },
     hold(gate: Promise<void> | null) {
       holdGets = gate;
+    },
+    /** Refuse a page write whose content `test` matches, as Galaxy refuses a directive it can't render. */
+    refuse(test: (content: string) => boolean) {
+      refused = test;
     },
   };
 }
@@ -376,6 +382,19 @@ describe("what a person reading the page in Galaxy sees", () => {
     // Checked once: the next write doesn't ask Galaxy again.
     await store.write(RUN.replace("in_progress", "completed"));
     expect(galaxy.seen.filter((r) => r.path === `/api/invocations/${INVOCATION}`)).toHaveLength(1);
+  });
+
+  it("writes the plain form when Galaxy refuses the page with the directives", async () => {
+    const galaxy = galaxyPages((req) =>
+      req.path === `/api/invocations/${INVOCATION}` ? json({ id: INVOCATION }) : json({}),
+    );
+    galaxy.pages.set("p1", "");
+    const refuseDirectives = galaxy.refuse;
+    refuseDirectives((content) => content.includes("```galaxy"));
+    const store = createPageRecordStore({ key: "/pages/a/notebook.md", pageId: "p1" });
+    await store.write(RUN);
+    expect(galaxy.pages.get("p1")).not.toContain("```galaxy");
+    expect((await store.read()).content).toBe(RUN);
   });
 
   it("leaves the directive out for an id Galaxy doesn't know, which would fail the whole page", async () => {

@@ -17,10 +17,12 @@
  * gets on the desktop: the page is the record.
  */
 
+import { GalaxyApiError } from "./galaxy-api";
 import { getPage, updatePage, type GalaxyPage } from "./galaxy-pages-api";
 import {
   galaxyDirectiveValidators,
   galaxyMarkdownToOrbit,
+  orbitToGalaxyMarkdown,
   orbitToGalaxyMarkdownRich,
   type DirectiveValidators,
   type IdValidator,
@@ -147,11 +149,16 @@ export function createPageRecordStore(opts: {
       // Another writer made the page while this one waited, so a version taken from the empty
       // record no longer describes it.
       if (!made && expect === EMPTY_RECORD_VERSION) throw new NotebookChangedError(key);
-      await updatePage(target, {
-        content: stored,
-        content_format: "markdown",
-        edit_source: "agent",
-      });
+      const put = (body: string) =>
+        updatePage(target, { content: body, content_format: "markdown", edit_source: "agent" });
+      try {
+        await put(stored);
+      } catch (err) {
+        // The directives are for a reader; a page Galaxy refuses with them still has to be written.
+        const plain = orbitToGalaxyMarkdown(content);
+        if (!(err instanceof GalaxyApiError && err.status === 400) || plain === stored) throw err;
+        await put(plain);
+      }
       // Own writes are the whole feed here: chokidar reports Orbit's own file
       // writes on the desktop, and the subscribers (widget, proposal drift,
       // auto-push) expect to see a poller write right away. Out-of-band page
