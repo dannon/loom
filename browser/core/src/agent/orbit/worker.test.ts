@@ -501,6 +501,25 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     expect(fake.pages.size).toBe(0);
   });
 
+  it("queues a message sent while a run is live, and keeps the page busy until that run ends", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { send, seen, prompts } = await worker([
+      () => gate.then(() => text("followed up")) as unknown as Response,
+      () => text("answered the user"),
+    ]);
+    const { orbitSession } = await import("./worker");
+    // A run the page hasn't heard of yet, as the watch's hand-over of a follow-up starts one.
+    void orbitSession().host!.submit("the watch's follow-up", { source: "extension" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 10_000 });
+    send({ type: "submit", text: "user typed this" });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(seen("quiet")).toHaveLength(0);
+    release();
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+    expect(prompts[1]).toContain("user typed this");
+  });
+
   it("answers a slash command with a notice and tells the page nothing is running", async () => {
     const { send, seen } = await worker([]);
     send({ type: "submit", text: "/pending" });

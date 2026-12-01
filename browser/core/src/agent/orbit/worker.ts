@@ -632,7 +632,8 @@ export async function submitText(text: string): Promise<Submission | undefined> 
   // of it; a command (/pending, say) isn't a message to the agent, but one that sends the agent a
   // message lets them go just before it (beforeCommandInput).
   if (!command) await runtime!.deliverHeld(shown);
-  return host.submit(text, { source: "interactive" });
+  // Queued behind a run that is live, as a follow-up starts one the page may not have heard of yet.
+  return host.submit(text, { source: "interactive", deliverAs: "followUp" });
 }
 
 function onMessage({ data }: MessageEvent<PageMessage>) {
@@ -653,8 +654,8 @@ function onMessage({ data }: MessageEvent<PageMessage>) {
 async function handle(data: PageMessage) {
   if (data.type === "submit") {
     const submitted = await submitText(data.text);
-    // A command, a handled input or a busy refusal starts no run, so no stream event will tell
-    // the page it's idle again.
+    // A command or a handled input starts no run, so no stream event will tell the page it's idle
+    // again. A message sent during a run is queued behind it, so the page stays busy.
     if (!submitted) post({ type: "quiet" });
   } else if (data.type === "reset") {
     const left = conversation!;
