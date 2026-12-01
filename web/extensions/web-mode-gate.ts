@@ -41,7 +41,7 @@ const ALLOWED_PREFIXES = ["mcp__brc_analytics__", "galaxy_", "gtn_", "notebook_"
 
 /**
  * The brain's in-process Galaxy tools: galaxy-ops' operations under their wire
- * names, plus the bridges Orbit adds. Bare names carry no prefix, so they are
+ * names, a few of them replaced by Orbit's own. Bare names carry no prefix, so they are
  * listed exactly; a tool galaxy-ops adds later stays closed until it is listed
  * here (the test walks the registered tools to catch one). upload_file is
  * registered but hidden, and is denied below.

@@ -305,7 +305,7 @@ export async function surveyHistory(
 
   const rawInvocations = await deps.listInvocations(historyId, INVOCATION_LISTING_LIMIT);
   let incomplete: string | undefined;
-  // galaxy-ops' listing has no offset, so a full page may not be all of them.
+  // Only one page is read, so a full page may not be all of them.
   if (rawInvocations.length >= INVOCATION_LISTING_LIMIT) {
     incomplete = `the history has at least ${INVOCATION_LISTING_LIMIT} invocations; only the newest were listed`;
   }

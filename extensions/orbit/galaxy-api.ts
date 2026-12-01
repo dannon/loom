@@ -255,9 +255,8 @@ export async function galaxyPut<T = unknown>(
  * Fetch one job by id. The poller reads only `state`; enrichment asks for
  * `full` to get the effective params and the input/output maps.
  *
- * Hand-rolled because galaxy-ops' `getJobDetails` takes a *dataset* id and
- * resolves the job from it, mirroring galaxy-mcp 1.9.0; nothing there looks a
- * job up by its own id.
+ * Hand-rolled because galaxy-ops' `get_job_details` reads a job without
+ * `full`, so it has no way to ask for what enrichment needs.
  */
 export async function galaxyGetJobDetails(
   jobId: string,
@@ -288,7 +287,7 @@ export interface GalaxyJobListing {
  * bare date has always parsed. That makes the page a superset of what the
  * caller wants, and the caller filters on `create_time` itself.
  *
- * Hand-rolled because galaxy-ops has no job listing.
+ * Not yet on galaxy-ops' `list_jobs`, which takes the same filters since 0.5.0.
  */
 export async function galaxyListHistoryJobs(
   params: { historyId: string; sinceDay?: string; limit: number; offset: number },
@@ -574,9 +573,9 @@ export async function galaxyGetDataset(
 }
 
 /**
- * A page of one history's invocations, through galaxy-ops. galaxy-ops takes
- * no offset or time filter, so this is the newest `limit` and the caller
- * filters by `create_time`.
+ * A page of one history's invocations, through galaxy-ops: the newest `limit`,
+ * which the caller filters by `create_time`. galaxy-ops takes no time filter;
+ * it has taken an offset since 0.5.0, which this does not use yet.
  */
 export async function galaxyListHistoryInvocations(
   historyId: string,
