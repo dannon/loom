@@ -45,7 +45,8 @@ export function buildResumePrompt(runs: GalaxyFollowUp[]): string {
     "batch is ready for downstream use. Record the evidence in the notebook " +
     "before marking an existing step verified. Galaxy success alone is not verification.\n" +
     "For failed or failing runs, investigate now: read invocation messages (for workflows), " +
-    "the failing job details, exit state and stderr. A failing workflow still has active jobs; " +
+    "the failing job's state and exit code with get_job_details, then its stderr with " +
+    "get_job_logs. A failing workflow still has active jobs; " +
     "do not treat it as terminal or resubmit it while those jobs are running. Establish and " +
     "record the cause before choosing a repair. Carry out safe recovery already covered by " +
     "the user's request; do not blindly retry, repeat a failed recovery, or start dependent " +

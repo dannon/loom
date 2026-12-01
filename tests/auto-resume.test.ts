@@ -68,6 +68,12 @@ describe("buildResumePrompt", () => {
     expect(p).toContain("never ask them to ask you");
   });
 
+  it("names the reads that diagnose a failed job: details for state and exit code, then logs", () => {
+    const p = buildResumePrompt([{ kind: "job", id: "j", label: "x", outcome: "failed" }]);
+    expect(p).toMatch(/state and exit code with get_job_details[^.]*stderr with get_job_logs/);
+    expect(p.indexOf("get_job_logs")).toBeLessThan(p.indexOf("Establish and record the cause"));
+  });
+
   it("continues authorized work while preserving evidence, scope and stop boundaries", () => {
     const p = buildResumePrompt([{ kind: "job", id: "j", label: "x", outcome: "completed" }]);
     expect(p).toContain("Record the evidence in the notebook before marking");
