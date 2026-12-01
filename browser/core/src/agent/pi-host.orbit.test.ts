@@ -37,7 +37,7 @@ const tripwire = vi.hoisted(() => {
     phase: "import",
     hits: new Map<string, { count: number }>(),
   };
-  const FRAME = /\/(extensions\/loom|shared|lessons)\/([^\s):]+)/;
+  const FRAME = /\/(extensions\/orbit|shared|lessons)\/([^\s):]+)/;
   /** Node's own frames: the module loader resolving an import, or fs calling fs (writeFileSync -> openSync). */
   const NODE = /\(node:|^\s*at node:/;
   /** The runner's frames: vite transforming a source is not Orbit reading a file. */
@@ -88,7 +88,7 @@ const tripwire = vi.hoisted(() => {
       },
     });
   }
-  return { ledger, record, recordingProxy };
+  return { ledger, record, recordingProxy, FRAME };
 });
 
 // The root galaxy-ops package's own two entries, by resolved path. From browser/core the bare
@@ -1023,6 +1023,21 @@ describe("Orbit on pi-host", () => {
     const { galaxyMarkdownToOrbit } =
       await import("../../../../extensions/orbit/galaxy-markdown-adapter");
     expect(galaxyMarkdownToOrbit(page1)).toContain("```orbit-session");
+  });
+
+  // The rename moved Orbit's source; a pattern still naming the old directory would attribute none
+  // of Orbit's own reaches, and the golden could never move.
+  it("attributes a reach to the Orbit source that made it", () => {
+    const at = (file: string) => `    at register (${REPO}/${file}:12:7)`;
+    expect(tripwire.FRAME.exec(at("extensions/orbit/evidence-gate.ts"))?.slice(1)).toEqual([
+      "extensions/orbit",
+      "evidence-gate.ts",
+    ]);
+    expect(tripwire.FRAME.exec(at("extensions/orbit/lessons/store.ts"))?.slice(1)).toEqual([
+      "extensions/orbit",
+      "lessons/store.ts",
+    ]);
+    expect(tripwire.FRAME.exec(at("shared/record-excerpt.js"))?.[1]).toBe("shared");
   });
 
   it("ran every handler without a missing ctx member", () => {

@@ -1,6 +1,8 @@
 {
   "reaches": [],
-  "informational": [],
+  "informational": [
+    "crypto.createHash @ extensions/orbit/tool-retry-breaker.ts"
+  ],
   "edges": [
     "extensions/orbit/activity.ts -> fs",
     "extensions/orbit/dashboard-store.ts -> node:fs/promises",

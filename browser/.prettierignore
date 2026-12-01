@@ -1,2 +1,4 @@
 # Written by vitest as the agent sends them; formatting them would break the comparison.
 **/__surface__/
+# The conformance golden is the test's own JSON.stringify output, compared byte for byte.
+core/src/agent/pi-host.orbit.golden.json
