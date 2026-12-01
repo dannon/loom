@@ -265,6 +265,16 @@ describe("get_job_logs", () => {
     expect(whole.tool_stderr).toBe(lines);
   });
 
+  // The cut itself is galaxy-ops'; Orbit's part is getting the model's spelling of log_bytes to it.
+  it("takes log_bytes as the model may send it, a string included", async () => {
+    const lines = Array.from({ length: 2000 }, (_, i) => `line ${i}`).join("\n");
+    recordGalaxy(() => json({ ...JOB_RECORD, tool_stderr: lines }));
+    const tool = opsTool("get_job_logs");
+    const args = tool.prepareArguments!({ job_id: JOB, log_bytes: "0" }) as object;
+    const result = await tool.execute("call-1", args, undefined, undefined, {} as never);
+    expect((result.structuredContent.data as Record<string, string>).tool_stderr).toBe(lines);
+  });
+
   it("spills an uncut answer too large to show whole", async () => {
     const big = "x".repeat(30 * 1024);
     recordGalaxy(() => json({ ...JOB_RECORD, tool_stderr: big }));
