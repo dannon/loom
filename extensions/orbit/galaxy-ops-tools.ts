@@ -163,9 +163,8 @@ const NAMESPACE = Object.freeze({
 
 export interface ToolFromOperationOptions {
   policy?: GalaxyOpPolicy;
-  /** Bridging ops replace the rendered schema, description or key mapping; nothing else does. */
+  /** Bridging ops replace the rendered schema or key mapping; nothing else does. */
   parameters?: RenderedOperation["parameters"];
-  description?: string;
   inputOf?: (args: GalaxyOpArgs) => GalaxyOpArgs;
   context?: GalaxyContextFactory;
   deadlineMs?: number;
@@ -183,7 +182,7 @@ export function toolFromOperation(
   return {
     name: op.name,
     label: op.name,
-    description: opts.description ?? spellParamNames(describeOperation(op), op.input, snake),
+    description: spellParamNames(describeOperation(op), op.input, snake),
     parameters: (opts.parameters ?? rendered.parameters) as unknown as TSchema,
     // The MCP servers decode ints and bools the way pydantic does ("5", "yes", "off"); keeping
     // every spelling they accepted means a model's habits carry over.
@@ -297,35 +296,24 @@ export function galaxyOpsEntry(): { operations: readonly string[]; hasUploadFile
 }
 
 /**
- * An operation Orbit supplies because galaxy-ops does not have it yet, in galaxy-ops' own shape.
- * It runs through the same wrapper as every operation; only its tool's words and schema may
- * differ from what the operation would render on its own.
+ * Orbit's own version of an operation galaxy-ops ships, in galaxy-ops' shape, for where galaxy-ops'
+ * answers differently. It runs through the same wrapper as every operation; only its tool's schema
+ * may differ from what the operation would render on its own.
  */
 export interface GalaxyBridge {
   op: AnyOperation;
-  /** A sentence after galaxy-ops' own description of the operation, saying what the bridge adds. */
-  note?: string;
   parameters?: RenderedOperation["parameters"];
   inputOf?: (args: GalaxyOpArgs) => GalaxyOpArgs;
 }
 
 /** Bridges that replace an operation the entry has, under the same name. */
 const WIDENED: readonly GalaxyBridge[] = [updatePageBridge, listJobsBridge];
-/**
- * Bridges with a name galaxy-ops lacks, registered after the operations. When galaxy-ops ships
- * one, registration refuses the duplicate name, which is the cue to delete or widen the bridge.
- */
-const ADDED: readonly GalaxyBridge[] = [];
 
 function bridgeTool(bridge: GalaxyBridge, policy: GalaxyOpPolicy | undefined): GalaxyTool {
-  const { op, note } = bridge;
-  return toolFromOperation(op, {
+  return toolFromOperation(bridge.op, {
     policy,
     parameters: bridge.parameters,
     inputOf: bridge.inputOf,
-    ...(note === undefined
-      ? {}
-      : { description: `${spellParamNames(describeOperation(op), op.input, snake)} ${note}` }),
   });
 }
 
@@ -337,7 +325,7 @@ export interface GalaxyOpsToolSourceOptions {
 
 /**
  * Orbit's default Galaxy tool source: every operation of the loaded galaxy-ops entry, the widened
- * ones replaced by their bridges, then the added bridges, then the shell's extras.
+ * ones replaced by their bridges, then the shell's extras.
  */
 export function createGalaxyOpsToolSource(
   options: GalaxyOpsToolSourceOptions = {},
@@ -362,7 +350,6 @@ export function createGalaxyOpsToolSource(
             ? bridgeTool(bridge, policies[op.name])
             : toolFromOperation(op, { policy: policies[op.name] });
         }),
-        ...ADDED.map((bridge) => bridgeTool(bridge, policies[bridge.op.name])),
         ...(options.extras ?? []),
       ];
     },
