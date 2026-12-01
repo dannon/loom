@@ -6,7 +6,8 @@
 //   node e2e/orbit-preflight-drive.cjs            both tiers
 //   TIERS=built node e2e/orbit-preflight-drive.cjs
 //
-// Not in run-all.sh yet; the CI matrix leg wires it (slice 3, commit 20).
+// Run by hand: neither run-all.sh nor CI runs it (CI's `npm run preflight:orbit` is the Node-realm
+// check in scripts/preflight-orbit.mjs, not this drive).
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");

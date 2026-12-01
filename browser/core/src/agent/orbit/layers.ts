@@ -11,8 +11,7 @@
  *   a catalog search for it) is sent back to that tool. Orbit has no rule for this: Galaxy just
  *   answers "not found", and the model goes looking for a Galaxy tool that was never there.
  *
- * Every other browser guard either has an Orbit equivalent or was dropped; the slice 3 notes list
- * each one's disposition.
+ * Every other guard the browser's earlier agent had either has an Orbit equivalent or was dropped.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 

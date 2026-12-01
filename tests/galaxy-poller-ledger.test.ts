@@ -1,5 +1,5 @@
 /**
- * The poller's terminal events (slice 3, decision 10): reserved before a block moves, confirmed
+ * The poller's terminal events: reserved before a block moves, confirmed
  * only once it has, so a transition is never announced for a write that didn't land and never
  * lost to a tick that died between the write and the follow-up.
  */

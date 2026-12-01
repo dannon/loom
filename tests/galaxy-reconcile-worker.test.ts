@@ -1,5 +1,5 @@
 /**
- * Reconcile under the browser worker (slice 3, commit 5): no pass at session_start, one inside
+ * Reconcile under the browser worker: no pass at session_start, one inside
  * the tick that asks for it, and a terminal run seen by /reconcile wakes the watch instead of
  * polling outside it.
  */

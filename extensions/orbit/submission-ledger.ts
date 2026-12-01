@@ -12,7 +12,7 @@
  * so an event is never announced for a transition nothing wrote.
  *
  * The default ledger is in memory: the desktop, CLI and web keep today's behaviour and gain only
- * the in-process fixes. The browser worker installs a durable one (slice 3, commit 13). No Node
+ * the in-process fixes. The browser worker installs a durable one. No Node
  * imports: the Galaxy tools' execute writes it, and that path runs in the browser worker.
  */
 

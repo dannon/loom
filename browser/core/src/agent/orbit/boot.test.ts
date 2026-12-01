@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The Orbit worker's boot (slice 3, commit 13): the grant decides what the brain registers, and a
+ * The Orbit worker's boot: the grant decides what the brain registers, and a
  * grant Orbit can't map stops the worker before it opens anything. Each case loads the modules
  * fresh: the seams bootOrbit installs are process-wide, as they are in a worker.
  */

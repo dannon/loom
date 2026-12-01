@@ -1,5 +1,5 @@
 /**
- * The poller under the browser worker (slice 3, commit 5): no clock of its own, every tick driven
+ * The poller under the browser worker: no clock of its own, every tick driven
  * through pollGalaxyNow, which reports what the tick left behind; and a tick that spans a session
  * switch writes by the record it started on without touching the next session's state.
  */

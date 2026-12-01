@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The browser's tools as Orbit tools (slice 3, commit 14): what each declares, that its context
+ * The browser's tools as Orbit tools: what each declares, that its context
  * is the conversation the call runs in at that moment, and that the Galaxy extras go through
  * Orbit's wrap and, for upload_file, the submission ledger.
  */

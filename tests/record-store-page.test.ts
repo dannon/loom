@@ -1,5 +1,5 @@
 /**
- * The page record store under the browser worker (slice 3, commit 7): typed blocks go up as
+ * The page record store under the browser worker: typed blocks go up as
  * carriers Galaxy accepts, a conversation has no page until something is written to it, and a
  * write pinned to one record lands in that record's page whichever store is bound by then.
  */

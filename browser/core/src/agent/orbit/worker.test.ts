@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The Orbit worker through the page protocol (slice 3, commits 13 and 15): the messages the page
+ * The Orbit worker through the page protocol: the messages the page
  * sends, answered by Orbit's brain on pi-host over a fake model and a fake Galaxy. No browser: the
  * worker's `self` is stubbed and the user lookup fails, so storage and the ledger are in memory.
  */

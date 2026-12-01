@@ -1,5 +1,5 @@
 /**
- * The `galaxy: "read"` grant (slice 3, decision 8): the brain registers no tool that writes Galaxy
+ * The `galaxy: "read"` grant: the brain registers no tool that writes Galaxy
  * or the record. Driven through the whole extension's registration rather than the filter alone,
  * so a writer registered somewhere new shows up here.
  */

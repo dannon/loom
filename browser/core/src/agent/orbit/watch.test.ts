@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The Orbit brain's durable watch (slice 3, commit 17) on a real harness, with Orbit's poll
+ * The Orbit brain's durable watch on a real harness, with Orbit's poll
  * scripted: what it posts, what follow-up it hands the conversation, when it ends, and that it
  * polls nothing for a conversation the page isn't showing.
  */

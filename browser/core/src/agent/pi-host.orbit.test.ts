@@ -557,8 +557,8 @@ function noteKey(n: HostNote): string {
 
 /**
  * What the model is offered under a profile: each declared tool's name, description, parameter
- * names and annotations, and the system prompt's section headings. The recorded tool list slice 4
- * compares the old brain against; a model-visible change shows up as a diff of it.
+ * names and annotations, and the system prompt's section headings. A model-visible change shows
+ * up as a diff of it.
  */
 function surface(api: ExtensionAPI, systemPrompt?: string) {
   const tools = api

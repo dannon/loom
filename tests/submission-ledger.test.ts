@@ -1,5 +1,5 @@
 /**
- * The submission ledger (slice 3, decision 10): written around every Galaxy submission from inside
+ * The submission ledger: written around every Galaxy submission from inside
  * the tool's execute, read by capture's recovery and by reconcile. The poller's terminal events
  * are in galaxy-poller-ledger.test.ts.
  */

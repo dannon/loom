@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * Orbit's vendored skills in the worker, with a flavor's own skill offered beside them (slice 3,
- * commit 16): skills_fetch reads it from the shipped galaxy-skills repo, and the router lists it.
+ * Orbit's vendored skills in the worker, with a flavor's own skill offered beside them:
+ * skills_fetch reads it from the shipped galaxy-skills repo, and the router lists it.
  */
 import { afterEach, describe, expect, it } from "vitest";
 

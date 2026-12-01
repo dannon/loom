@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The browser shell's tool_call layers over Orbit's brain (slice 3, commit 14): misroutes sent
+ * The browser shell's tool_call layers over Orbit's brain: misroutes sent
  * back to the shell's tool with the words the browser has always used, {{artifact}} placement, and
  * invented embeds.
  */

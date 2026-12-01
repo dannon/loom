@@ -1,6 +1,6 @@
 /**
  * The durable watch under Orbit's brain: one pi-durable task per conversation, the worker's only
- * clock. Orbit's poller has no timer in the worker (slice 3, commit 5); this task drives it.
+ * clock. Orbit's poller has no timer in the worker; this task drives it.
  *
  * Each tick polls through Orbit (`pollGalaxyNow`), which advances the record's blocks by the
  * record's own key and reports the ledger's undelivered transitions. The tick posts each one to
