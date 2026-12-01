@@ -246,12 +246,28 @@ export function createMemoryLedger(
     async reserve(event) {
       const keyed = eventsOf(event.recordKey);
       if (keyed.has(event.key)) return;
-      keyed.set(event.key, { ...event, state: "reserved" });
-      await persisted();
+      const reserved: TerminalEvent = { ...event, state: "reserved" };
+      keyed.set(event.key, reserved);
+      try {
+        await persisted();
+      } catch (error) {
+        // Kept, the next tick's reserve would reuse it without writing it, and the block would
+        // move with no reservation on disk.
+        if (keyed.get(event.key) === reserved) keyed.delete(event.key);
+        throw error;
+      }
     },
     async confirm(recordKey, key) {
+      const event = eventsOf(recordKey).get(key);
+      const was = event?.state;
       settle(recordKey, key, "confirmed");
-      await persisted();
+      try {
+        await persisted();
+      } catch (error) {
+        // Not delivered off memory alone: left reserved, the next tick settles it again.
+        if (event && was === "reserved" && event.state === "confirmed") event.state = "reserved";
+        throw error;
+      }
     },
     async void(recordKey, key) {
       settle(recordKey, key, "voided");

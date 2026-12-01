@@ -199,6 +199,35 @@ describe("the memory ledger", () => {
     expect((await ledger.open("/a/notebook.md")).map((e) => e.callId)).toEqual(["c1"]);
   });
 
+  it("as a durable ledger, holds a reservation or confirmation only once it is written down", async () => {
+    let disk: LedgerState | undefined;
+    let fail = true;
+    const persist = async (state: LedgerState) => {
+      if (fail) throw new Error("quota exceeded");
+      disk = JSON.parse(JSON.stringify(state));
+    };
+    const ledger = createMemoryLedger({ persist });
+    await expect(ledger.reserve(event("j1"))).rejects.toThrow("quota exceeded");
+    // The next tick reserves again, and this time it has to reach the disk before the block moves.
+    expect(await ledger.reserved("/a/notebook.md")).toEqual([]);
+    fail = false;
+    await ledger.reserve(event("j1"));
+    expect(disk?.events["/a/notebook.md"]?.map((e) => [e.id, e.state])).toEqual([
+      ["j1", "reserved"],
+    ]);
+
+    fail = true;
+    await expect(ledger.confirm("/a/notebook.md", event("j1").key)).rejects.toThrow();
+    // Left reserved, as the poller expects: the next tick settles it against the block.
+    expect(await ledger.undelivered("/a/notebook.md")).toEqual([]);
+    expect((await ledger.reserved("/a/notebook.md")).map((e) => e.id)).toEqual(["j1"]);
+    fail = false;
+    await ledger.confirm("/a/notebook.md", event("j1").key);
+    expect(disk?.events["/a/notebook.md"]?.map((e) => [e.id, e.state])).toEqual([
+      ["j1", "confirmed"],
+    ]);
+  });
+
   it("remembers a delivered mid-flight failure, so the next tick can't announce it again", async () => {
     const ledger = createMemoryLedger();
     const failing = event("inv-1", "failing");
