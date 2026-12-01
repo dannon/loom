@@ -20,7 +20,9 @@ export {
   type RuntimeConfig,
   type RuntimeOptions,
 } from "./agent/runtime";
+export { translate, watchChat, type ChatEvent } from "./agent/events";
 export { usageTotals } from "./agent/saved";
 export { flavoredSkills } from "./agent/skills";
 export { claim, GUARDS, Outcome, rendered } from "./agent/tool";
 export { agentTools } from "./agent/tools";
+export { ChatView } from "./transcript";
