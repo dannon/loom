@@ -18,6 +18,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { Binding, Sessions } from "./documents";
 import { hanging, json, text, toolCall } from "./fake-model";
 import saved5 from "./fixtures/saved-v5.json";
+import selfHead from "./fixtures/saved-v5-self-head.json";
 import { context, Runtime, type RuntimeConfig } from "./runtime";
 import { isSessionDocument, SCHEMA, type SessionDocument } from "./saved";
 import type { Python } from "./tool";
@@ -324,4 +325,32 @@ describe("a save another build wrote", () => {
       expect(said((await contextOf(reopened)).messages).at(-1)).toBe("go on");
     },
   );
+});
+
+describe("a compacted save whose head names its own entry", () => {
+  // Builds before the head-on-system-entry fix exported a compaction whose head sat on a system
+  // entry as the compaction's own position rather than "self"; Olit 0.0.13 saved such documents.
+  const document = selfHead as unknown as SessionDocument;
+  const compaction = document.entries.findIndex((e) => e.kind === "pi.compaction");
+
+  it("is one this build opens", () => {
+    expect(document.entries[compaction].head).toEqual({ entry: compaction });
+    expect(isSessionDocument(document)).toBe(true);
+  });
+
+  it("opens with the context starting at the compaction, and saves back as self", async () => {
+    const two = await machine();
+    const reopened = await two.open(structuredClone(document), "self-head");
+    const after = await contextOf(reopened);
+    expect(after.kinds).toEqual(["pi.compaction", "pi.user", "pi.assistant"]);
+    expect(said(after.messages)).toEqual(["third"]);
+    const again = JSON.parse(JSON.stringify(await two.export(reopened)));
+    expect(again.entries[compaction].head).toBe("self");
+  });
+
+  it("still refuses a head naming a later entry", () => {
+    const later = structuredClone(document);
+    later.entries[compaction].head = { entry: compaction + 1 };
+    expect(isSessionDocument(later)).toBe(false);
+  });
 });

@@ -408,10 +408,16 @@ export class Runtime {
         init: async (tx, id) => {
           const ids: EntryId[] = [];
           for (const { head, ...entry } of document.entries) {
+            // An entry naming its own position is "self", as older builds wrote it.
             const placed =
               head === undefined
                 ? {}
-                : { head: head === "self" ? ("self" as const) : ids[head.entry] };
+                : {
+                    head:
+                      head === "self" || head.entry === ids.length
+                        ? ("self" as const)
+                        : ids[head.entry],
+                  };
             ids.push((await tx.appendEntry(id, { ...entry, ...placed })).id);
           }
           Object.assign(await tx.doc(Binding, id), {
