@@ -646,6 +646,22 @@ describe("update_page on a conversation's notebook page that doesn't exist yet",
     expect(g.seen.filter((s) => s.method === "PUT")).toEqual([]);
   });
 
+  it("sends the model back to read a page that turned out to exist already, holding a record", async () => {
+    // The page was there all along (found again by its slug), or another writer made it first.
+    const g = notebookGalaxy();
+    g.create.mockImplementation(async () => {
+      g.pages.set(MADE, "# Notebook\n\n## Plan\nkept\n");
+      return MADE;
+    });
+    const result = await runOp("update_page", prepared({ content: "# Mine\n" }));
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("get_page");
+    expect(g.pages.get(MADE)).toBe("# Notebook\n\n## Plan\nkept\n");
+    expect(g.seen.filter((s) => s.method === "PUT")).toEqual([]);
+    // Now named by its id, a write goes through as any other.
+    expect(prepared({ content: "# Mine\n" }).page_id).toBe(MADE);
+  });
+
   it("leaves page_id out as sent with no notebook page to stand for", () => {
     // The desktop: no page record installed.
     expect(prepared({ content: "# A\n" }).page_id).toBeUndefined();

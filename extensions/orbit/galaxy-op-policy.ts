@@ -346,7 +346,7 @@ async function madeNotebookPage(args: GalaxyOpArgs): Promise<string | undefined>
   if (store?.kind === "page" && store.open && !readOnlyLaunch()) {
     try {
       await store.open();
-      if (store.pageId !== undefined) return undefined;
+      if (store.pageId !== undefined) return await unseenRecord(store);
     } catch (err) {
       problem = err instanceof Error ? err.message : String(err);
     }
@@ -354,6 +354,24 @@ async function madeNotebookPage(args: GalaxyOpArgs): Promise<string | undefined>
   return (
     `Refused: the notebook page could not be made, so nothing was written. ${problem.replace(/\.?$/, ".")} ` +
     `Keep the findings in your reply until it can be.`
+  );
+}
+
+/**
+ * A refusal when the page this write stood in for was there already -- found again by its slug, or
+ * made by another writer first -- and holds a record: the model was shown none of it, so a whole
+ * page from it would replace that record, and the evidence gate judged it against an empty one.
+ */
+async function unseenRecord(store: { pageId?: string; read(): Promise<{ content: string }> }) {
+  const held = await store.read().then(
+    ({ content }) => content.trim() !== "",
+    () => true,
+  );
+  if (!held) return undefined;
+  return (
+    `Refused: this conversation's notebook page already exists (\`${store.pageId}\`) and holds a ` +
+    `record you haven't been shown, so nothing was written. Read it with get_page and write again ` +
+    `with page_id "${store.pageId}".`
   );
 }
 
