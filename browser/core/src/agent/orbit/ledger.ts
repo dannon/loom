@@ -63,16 +63,20 @@ export async function openLedger(
 
 /** A file in the origin's private file system. */
 export function opfsFile(name: string): LedgerFile {
-  const handle = navigator.storage
-    .getDirectory()
-    .then((root) => root.getFileHandle(name, { create: true }));
+  // Opened on first use, inside read(): without navigator.storage (a page that isn't a secure
+  // context) that throws where openLedger falls back to memory, rather than failing the boot.
+  let handle: Promise<FileSystemFileHandle> | undefined;
+  const opened = () =>
+    (handle ??= navigator.storage
+      .getDirectory()
+      .then((root) => root.getFileHandle(name, { create: true })));
   return {
     async read() {
-      const text = await (await (await handle).getFile()).text();
+      const text = await (await (await opened()).getFile()).text();
       return text || undefined;
     },
     async write(text) {
-      const file = await handle;
+      const file = await opened();
       const bytes = new TextEncoder().encode(text);
       // A worker's synchronous handle is what every browser with OPFS has; createWritable came
       // later to some.

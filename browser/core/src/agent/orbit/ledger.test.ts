@@ -90,4 +90,14 @@ describe("the OPFS file", () => {
     await opfsFile("ledger.json").write("abc");
     expect(calls).toEqual(["write 3 at 0", "flush", "truncate 3", "flush", "close"]);
   });
+
+  it("falls back to memory where the browser has no private file system (a page served over http)", async () => {
+    // navigator.storage is only there in a secure context; the conversation storage and its lock
+    // already start without it.
+    vi.stubGlobal("navigator", {});
+    const opened = await openLedger(opfsFile("ledger.json"));
+    expect(opened.unkept).toBeTruthy();
+    await opened.ledger.dispatched(dispatched("c1"));
+    expect(await opened.ledger.open(KEY)).toHaveLength(1);
+  });
 });
