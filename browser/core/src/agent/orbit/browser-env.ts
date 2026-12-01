@@ -8,7 +8,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable";
 
 import { createMemoryLedger } from "../../../../../extensions/orbit/submission-ledger";
 import { browserPython } from "../python";
-import { holdStorage, openStorage } from "../storage";
+import { holdStorage, openStorage, poolHolds } from "../storage";
 import { openLedger, opfsFile } from "./ledger";
 import type { SkillReader } from "./skills";
 import type { OrbitWorkerEnv } from "./worker";
@@ -48,7 +48,16 @@ export const browserEnv: OrbitWorkerEnv = {
     const { storage, unkept } = await openStorage(`${brand.id}-${user}-orbit`, brand.id);
     // Its own files, like the storage, and the same fallback to memory when they can't be opened.
     const opened = await openLedger(opfsFile(`${brand.id}-${user}-orbit-ledger.json`));
-    return { storage, ledger: opened.ledger, unkept: unkept ?? opened.unkept };
+    // The browser brain's database, which this one leaves alone: only looked for, so the page can
+    // say the conversations in it are kept.
+    const previous = `${brand.id}-${user}`;
+    const earlier = !unkept && (await poolHolds(previous, brand.id)) ? previous : undefined;
+    return {
+      storage,
+      ledger: opened.ledger,
+      unkept: unkept ?? opened.unkept,
+      ...(earlier ? { earlier } : {}),
+    };
   },
   root: "/orbit",
   readSkill: fetchBody,

@@ -44,6 +44,12 @@ export type WorkerMessage =
     }
   /** No session kept here, but the launch history has records of this brand to choose from. */
   | { type: "recoverable"; records: RecordSummary[] }
+  /**
+   * What the flavor's previous version left, before `ready` or `recoverable` (the page says it
+   * once ready): the database it kept conversations in, when the browser still has it, and its
+   * records on the launch history.
+   */
+  | { type: "earlier"; store?: string; records: RecordSummary[] }
   | { type: "events"; events: readonly ChatEvent[] }
   /** Galaxy work the conversation watched has settled. */
   | { type: "settled"; settled: Settled }

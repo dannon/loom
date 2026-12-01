@@ -12,6 +12,11 @@ export interface Brand {
   id: string;
   /** What the agent calls itself and the page calls it. */
   name: string;
+  /**
+   * The slugs of record pages the flavor's earlier versions wrote, before Orbit's brain. They are
+   * listed apart, as the previous version's, to read in Galaxy: never continued, written or polled.
+   */
+  previousRecords?: readonly RegExp[];
 }
 
 export const DEFAULT_BRAND: Brand = { id: "orbit", name: "Orbit" };

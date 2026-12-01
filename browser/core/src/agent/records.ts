@@ -21,9 +21,17 @@ export interface RecordSummary {
   title: string;
   created: string;
   updated: string;
+  /**
+   * The flavor's previous version wrote it (Brand.previousRecords), in a form Orbit doesn't read:
+   * to read in Galaxy, never to continue. Its session is its slug.
+   */
+  previous?: true;
 }
 
-/** The brand's records Galaxy keeps attached to `historyId`, most recently updated first. */
+/**
+ * The brand's records Galaxy keeps attached to `historyId`, and its previous version's, most
+ * recently updated first.
+ */
 export async function recordsOn(
   galaxy: Galaxy,
   historyId: string,
@@ -34,7 +42,9 @@ export async function recordsOn(
   return (Array.isArray(pages) ? (pages as Page[]) : [])
     .flatMap((page) => {
       const slug = typeof page.slug === "string" ? page.slug : "";
-      const session = slug.startsWith(prefix) ? slug.slice(prefix.length) || undefined : undefined;
+      const own = slug.startsWith(prefix) ? slug.slice(prefix.length) || undefined : undefined;
+      const previous = !own && !!brand.previousRecords?.some((pattern) => pattern.test(slug));
+      const session = own ?? (previous ? slug : undefined);
       return session && !page.deleted
         ? [
             {
@@ -43,6 +53,7 @@ export async function recordsOn(
               title: String(page.title ?? page.slug),
               created: String(page.create_time ?? ""),
               updated: String(page.update_time ?? ""),
+              ...(previous ? { previous: true as const } : {}),
             },
           ]
         : [];

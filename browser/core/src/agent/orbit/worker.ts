@@ -67,12 +67,15 @@ export interface OrbitWorkerEnv {
   /** The address a relative Galaxy root resolves against. */
   base(): string;
   python(request: OpenRequest): Python;
-  /** Storage and the submission ledger for this Galaxy user; memory when the user is unknown. */
+  /**
+   * Storage and the submission ledger for this Galaxy user; memory when the user is unknown.
+   * `earlier` names the database the browser's previous brain kept for the user, when it is there.
+   */
   keep(
     brand: Brand,
     user: string | undefined,
     request: OpenRequest,
-  ): Promise<{ storage: Storage; ledger: SubmissionLedger; unkept?: string }>;
+  ): Promise<{ storage: Storage; ledger: SubmissionLedger; unkept?: string; earlier?: string }>;
   /** The directory each conversation's record key and side files go under. */
   root: string;
   /** How a shipped skill body is read, where fetching it beside the bundle won't do (Node). */
@@ -507,21 +510,34 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     throw err;
   }
   runtime = opened;
+  // What the previous version left: its conversations stay in their own database, unopened, and
+  // its records are only listed, never bound, so nothing here writes to or polls either.
+  const earlier = (records: RecordSummary[] = []) => {
+    if (keeping.earlier || records.length) {
+      post({ type: "earlier", ...(keeping.earlier ? { store: keeping.earlier } : {}), records });
+    }
+  };
   if (request.saved) {
+    earlier();
     return begin(await runtime.open(request.saved.document, request.saved.id), "resume", unkept);
   }
   const kept = await runtime.kept(request.placement);
-  if (kept) return begin(kept, "resume", unkept);
+  if (kept) {
+    earlier();
+    return begin(kept, "resume", unkept);
+  }
   // As in the browser brain: the history's records say which sessions it had, and the user says
   // which one this is, if any.
-  let records: RecordSummary[] = [];
+  let found: RecordSummary[] = [];
   let recordsProblem: string | undefined;
   try {
     const historyId = request.placement.historyId;
-    records = historyId ? await recordsOn(runtime.galaxy, historyId, orbitBrand(brand)) : [];
+    found = historyId ? await recordsOn(runtime.galaxy, historyId, orbitBrand(brand)) : [];
   } catch (e) {
     recordsProblem = String((e as Error)?.message ?? e);
   }
+  const records = found.filter((r) => !r.previous);
+  earlier(found.filter((r) => r.previous));
   if (records.length) {
     choosing = { placement: request.placement, records, unkept };
     post({ type: "recoverable", records });

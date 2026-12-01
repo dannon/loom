@@ -136,11 +136,8 @@ export class WasmSqliteDatabase implements SqliteDatabase {
   }
 }
 
-/**
- * Durable storage in the origin private file system, in a dedicated worker. `brand` names the
- * file pool, one per brand, so two flavors on one origin never share files.
- */
-async function opfsStorage(name: string, brand: string): Promise<Storage> {
+/** The brand's OPFS file pool, installed once per worker. */
+async function opfsPool(brand: string) {
   const s = await sqlite3();
   // Its types omit the option that lets a failed install be tried again.
   const options = {
@@ -148,7 +145,27 @@ async function opfsStorage(name: string, brand: string): Promise<Storage> {
     name: `${brand}-opfs`,
     forceReinitIfPreviouslyFailed: true,
   };
-  const pool = await s.installOpfsSAHPoolVfs(options);
+  return s.installOpfsSAHPoolVfs(options);
+}
+
+/**
+ * Whether `pool` holds the database `name`, from the pool's own list of names: the database is
+ * neither opened nor touched. False where the browser keeps no files.
+ */
+export async function poolHolds(name: string, pool = DEFAULT_BRAND.id): Promise<boolean> {
+  try {
+    return (await opfsPool(pool)).getFileNames().includes(`/${name}.sqlite3`);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Durable storage in the origin private file system, in a dedicated worker. `brand` names the
+ * file pool, one per brand, so two flavors on one origin never share files.
+ */
+async function opfsStorage(name: string, brand: string): Promise<Storage> {
+  const pool = await opfsPool(brand);
   await pool.reserveMinimumCapacity(pool.getFileCount() + 2);
   const database = new WasmSqliteDatabase(new pool.OpfsSAHPoolDb(`/${name}.sqlite3`));
   await database.exec("PRAGMA journal_mode = TRUNCATE");
