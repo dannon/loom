@@ -48,6 +48,7 @@ import { watchChat } from "../events";
 import { artifactsIn, context, Runtime, type Placement } from "../runtime";
 import type { AgentFlavor } from "../tools";
 import type { Python } from "../tool";
+import type { SessionDocument } from "../saved";
 import { galaxyExtras, granted, shellTool, type ShellToolHost } from "./adapter";
 import type { OpenRequest, PageMessage, Waiting, WorkerMessage } from "../worker";
 import { bootOrbit, closeOrbit, type OrbitBoot } from "./boot";
@@ -518,8 +519,9 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     }
   };
   if (request.saved) {
-    earlier();
-    return begin(await runtime.open(request.saved.document, request.saved.id), "resume", unkept);
+    const { document, previous } = await ownRecordOnly(request.saved.document, brand);
+    earlier(previous);
+    return begin(await runtime.open(document, request.saved.id), "resume", unkept);
   }
   const kept = await runtime.kept(request.placement);
   if (kept) {
@@ -544,6 +546,29 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     return;
   }
   return begin(await runtime.create(request.placement), "startup", unkept, recordsProblem);
+}
+
+/**
+ * A saved session keeps its record page only when that page is Orbit's record on the save's
+ * history. A save from the previous version names that version's notebook, which Orbit can't read
+ * or poll: the conversation starts a record of its own, made on its first write, and the old
+ * notebook is listed to read in Galaxy with the rest of that version's.
+ */
+async function ownRecordOnly(document: SessionDocument, brand: Brand) {
+  const pageId = document.session.recordPageId;
+  if (!pageId) return { document, previous: [] };
+  let found: RecordSummary[] = [];
+  try {
+    if (document.history_id) {
+      found = await recordsOn(runtime!.galaxy, document.history_id, orbitBrand(brand));
+    }
+  } catch {
+    // Left unbound, the record's first write finds Orbit's own page again by its slug.
+  }
+  const previous = found.filter((r) => r.previous);
+  if (found.some((r) => !r.previous && r.pageId === pageId)) return { document, previous };
+  const { recordPageId: _old, ...session } = document.session;
+  return { document: { ...document, session }, previous };
 }
 
 async function begin(
