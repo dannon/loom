@@ -228,6 +228,19 @@ describe("computeAfterContent for update_page", () => {
     expect(computeAfterContent(BODY, "update_page", { content: orbitToGalaxyMarkdown(BODY) })).toBe(
       BODY,
     );
+    // So is a section edit's: the steps section holds the run's block.
+    expect(FLIPPED_SECTION).toContain("```orbit-invocation");
+    expect(
+      computeAfterContent(BODY, "update_page", {
+        section_heading: PLAN_SECTION,
+        section_content: orbitToGalaxyMarkdown(FLIPPED_SECTION),
+      }),
+    ).toBe(
+      computeAfterContent(BODY, "update_page", {
+        section_heading: PLAN_SECTION,
+        section_content: FLIPPED_SECTION,
+      }),
+    );
     // Combinations the bridge refuses write nothing.
     expect(
       computeAfterContent(BODY, "update_page", { content: "# New\n", section_heading: "## X" }),
