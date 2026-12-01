@@ -267,6 +267,8 @@ export function toolFromOperation(
             const kind = env.success === false ? permanentHttpKind(thrown) : undefined;
             return kind ? { ...env, errorKind: kind } : env;
           };
+          // The same params object check saw: a policy may key what check found on it (the
+          // record page update_page's first write made).
           const env = policy?.around
             ? await policy.around(run, params, { signal: joined })
             : await run();
