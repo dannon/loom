@@ -189,17 +189,10 @@ describe("the bare-path destructive confirm", () => {
 
   it("never treats a hint on an args-classified op as the whole call being destructive", async () => {
     expect(GALAXY_ARGS_CLASSIFIED_OPS).toEqual(["update_history"]);
-    // The fork already marks update_history destructive; a galaxy-ops that follows must not
-    // make a rename ask.
-    setGalaxyToolSource({
-      tools: () => [
-        {
-          ...registeredGalaxyTools().find((t) => t.name === "update_history")!,
-          annotations: { destructiveHint: true },
-        },
-      ],
-    });
-    family = registerGalaxyTools({ registerTool: () => {} } as unknown as ExtensionAPI);
+    // galaxy-ops 0.5.0 marks update_history destructive; that must not make a rename ask.
+    const tool = registeredGalaxyTools().find((t) => t.name === "update_history")!;
+    expect(tool.annotations?.destructiveHint).toBe(true);
+    expect(family.toolName("update_history")).toBe("update_history");
     const { call, confirm } = gate(true);
     await call("update_history", { history_id: "h1", name: "renamed" });
     expect(confirm).not.toHaveBeenCalled();
