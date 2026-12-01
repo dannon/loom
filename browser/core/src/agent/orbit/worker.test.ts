@@ -379,11 +379,8 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         expect.objectContaining({ pageId: "page-new", sessionId: "sess-a" }),
       ]);
       expect(seen("earlier")).toHaveLength(1);
-      const earlier = seen("earlier")[0].records as Array<{ pageId: string; previous?: boolean }>;
-      expect(earlier.map((r) => [r.pageId, r.previous]).sort()).toEqual([
-        ["page-nb", true],
-        ["page-prose", true],
-      ]);
+      const earlier = seen("earlier")[0].records as Array<{ pageId: string }>;
+      expect(earlier.map((r) => r.pageId).sort()).toEqual(["page-nb", "page-prose"]);
     });
 
     it("starts a new session when only its records are on the history, listing them", async () => {

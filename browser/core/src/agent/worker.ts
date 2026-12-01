@@ -8,7 +8,7 @@ import type { ChatEvent } from "./events";
 import type { GalaxyStatus } from "./galaxy-status";
 import type { Placement, RuntimeConfig } from "./runtime";
 import type { SessionDocument } from "./saved";
-import type { RecordSummary } from "./records";
+import type { PreviousRecord, RecordSummary } from "./records";
 import type { AgentFlavor } from "./tools";
 import type { Settled } from "./orbit/watch";
 import { browserEnv } from "./orbit/browser-env";
@@ -49,7 +49,7 @@ export type WorkerMessage =
    * once ready): the database it kept conversations in, when the browser still has it, and its
    * records on the launch history.
    */
-  | { type: "earlier"; store?: string; records: RecordSummary[] }
+  | { type: "earlier"; store?: string; records: PreviousRecord[] }
   | { type: "events"; events: readonly ChatEvent[] }
   /** Galaxy work the conversation watched has settled. */
   | { type: "settled"; settled: Settled }

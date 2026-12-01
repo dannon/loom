@@ -6,11 +6,8 @@ const BRAND = { id: "olit", name: "Olit" };
 const ROOT = "https://galaxy.test/";
 const OLD = {
   pageId: "f2a9c1b07d3e4a21",
-  sessionId: "olit-0d4c0a3e-5f1b-4c2d-9e8f-112233445566",
   title: "Olit Notebook (RNA-seq)",
-  created: "2026-10-01T10:00:00",
   updated: "2026-10-02T10:00:00",
-  previous: true as const,
 };
 
 function memory(seed: Record<string, string> = {}) {

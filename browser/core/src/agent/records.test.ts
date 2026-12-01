@@ -37,7 +37,7 @@ describe("the records attached to a history", () => {
           ]
         : [],
     );
-    const records = await recordsOn(g, "h1");
+    const { records } = await recordsOn(g, "h1");
     expect(records.map((r) => [r.pageId, r.sessionId])).toEqual([
       ["p2", "b"],
       ["p1", "a"],
@@ -60,26 +60,27 @@ describe("the previous version's records on a history", () => {
   ];
   const g = galaxy(() => pages);
 
-  it("lists them marked as the previous version's, beside the brand's own", async () => {
+  it("lists them apart from the brand's own", async () => {
     const brand = { id: "olit-orbit", name: "Olit", previousRecords: PREVIOUS };
-    const records = await recordsOn(g, "h1", brand);
-    expect(records.map((r) => [r.pageId, r.previous ?? false])).toEqual([
-      ["p1", false],
-      ["p3", true],
-      ["p2", true],
+    const { records, previous } = await recordsOn(g, "h1", brand);
+    expect(records.map((r) => r.pageId)).toEqual(["p1"]);
+    expect(previous).toEqual([
+      { pageId: "p3", title: "Notebook", updated: "2026-10-20" },
+      { pageId: "p2", title: "Olit Notebook", updated: "2026-10-01" },
     ]);
   });
 
   it("lists none for a brand that names no previous records", async () => {
-    const records = await recordsOn(g, "h1", { id: "olit-orbit", name: "Olit" });
+    const { records, previous } = await recordsOn(g, "h1", { id: "olit-orbit", name: "Olit" });
     expect(records.map((r) => r.pageId)).toEqual(["p1"]);
+    expect(previous).toEqual([]);
   });
 
   it("never takes the brand's own records for previous ones", async () => {
     const own = galaxy(() => [{ id: "p6", slug: `olit-orbit-${UUID}`, title: "Mine" }]);
     const brand = { id: "olit-orbit", name: "Olit", previousRecords: [/^olit-/] };
-    const records = await recordsOn(own, "h1", brand);
+    const { records, previous } = await recordsOn(own, "h1", brand);
     expect(records).toEqual([expect.objectContaining({ pageId: "p6", sessionId: UUID })]);
-    expect(records[0].previous).toBeUndefined();
+    expect(previous).toEqual([]);
   });
 });

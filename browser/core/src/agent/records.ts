@@ -21,42 +21,47 @@ export interface RecordSummary {
   title: string;
   created: string;
   updated: string;
-  /**
-   * The flavor's previous version wrote it (Brand.previousRecords), in a form Orbit doesn't read:
-   * to read in Galaxy, never to continue. Its session is its slug.
-   */
-  previous?: true;
 }
 
 /**
- * The brand's records Galaxy keeps attached to `historyId`, and its previous version's, most
- * recently updated first.
+ * A record the flavor's previous version wrote (Brand.previousRecords), in a form Orbit doesn't
+ * read: to read in Galaxy, never to continue, so it has no session to continue.
+ */
+export interface PreviousRecord {
+  pageId: string;
+  title: string;
+  updated: string;
+}
+
+/**
+ * The brand's records Galaxy keeps attached to `historyId`, and apart from them its previous
+ * version's, each most recently updated first.
  */
 export async function recordsOn(
   galaxy: Galaxy,
   historyId: string,
   brand: Brand = DEFAULT_BRAND,
-): Promise<RecordSummary[]> {
+): Promise<{ records: RecordSummary[]; previous: PreviousRecord[] }> {
   const prefix = slugForSession("", brand);
   const pages: unknown = await galaxy.get(`api/pages${query({ history_id: historyId })}`);
-  return (Array.isArray(pages) ? (pages as Page[]) : [])
-    .flatMap((page) => {
-      const slug = typeof page.slug === "string" ? page.slug : "";
-      const own = slug.startsWith(prefix) ? slug.slice(prefix.length) || undefined : undefined;
-      const previous = !own && !!brand.previousRecords?.some((pattern) => pattern.test(slug));
-      const session = own ?? (previous ? slug : undefined);
-      return session && !page.deleted
-        ? [
-            {
-              pageId: String(page.id),
-              sessionId: session,
-              title: String(page.title ?? page.slug),
-              created: String(page.create_time ?? ""),
-              updated: String(page.update_time ?? ""),
-              ...(previous ? { previous: true as const } : {}),
-            },
-          ]
-        : [];
-    })
-    .sort((a, b) => b.updated.localeCompare(a.updated));
+  const records: RecordSummary[] = [];
+  const previous: PreviousRecord[] = [];
+  for (const page of Array.isArray(pages) ? (pages as Page[]) : []) {
+    if (page.deleted) continue;
+    const slug = typeof page.slug === "string" ? page.slug : "";
+    const own = slug.startsWith(prefix) ? slug.slice(prefix.length) : "";
+    const kept = {
+      pageId: String(page.id),
+      title: String(page.title ?? page.slug),
+      updated: String(page.update_time ?? ""),
+    };
+    if (own) {
+      records.push({ ...kept, sessionId: own, created: String(page.create_time ?? "") });
+    } else if (brand.previousRecords?.some((pattern) => pattern.test(slug))) {
+      previous.push(kept);
+    }
+  }
+  const newest = (a: { updated: string }, b: { updated: string }) =>
+    b.updated.localeCompare(a.updated);
+  return { records: records.sort(newest), previous: previous.sort(newest) };
 }

@@ -39,7 +39,7 @@ import { DEFAULT_BRAND, type Brand } from "../brand";
 import { Binding, FollowUps, heldBy } from "../documents";
 import { connectGalaxy, connectWeb, galaxyFetch, type Galaxy } from "../galaxy";
 import { galaxyTools } from "../galaxy-extras";
-import { recordsOn, slugForSession, type RecordSummary } from "../records";
+import { recordsOn, slugForSession, type PreviousRecord, type RecordSummary } from "../records";
 import type { SessionReason } from "../pi-host";
 import type { Submission } from "@earendil-works/pi-durable";
 import { processTools } from "../processes";
@@ -513,7 +513,7 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
   runtime = opened;
   // What the previous version left: its conversations stay in their own database, unopened, and
   // its records are only listed, never bound, so nothing here writes to or polls either.
-  const earlier = (records: RecordSummary[] = []) => {
+  const earlier = (records: PreviousRecord[] = []) => {
     if (keeping.earlier || records.length) {
       post({ type: "earlier", ...(keeping.earlier ? { store: keeping.earlier } : {}), records });
     }
@@ -534,16 +534,16 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
   }
   // As in the browser brain: the history's records say which sessions it had, and the user says
   // which one this is, if any.
-  let found: RecordSummary[] = [];
+  let found: Awaited<ReturnType<typeof recordsOn>> = { records: [], previous: [] };
   let recordsProblem: string | undefined;
   try {
     const historyId = request.placement.historyId;
-    found = historyId ? await recordsOn(runtime.galaxy, historyId, orbitBrand(brand)) : [];
+    if (historyId) found = await recordsOn(runtime.galaxy, historyId, orbitBrand(brand));
   } catch (e) {
     recordsProblem = String((e as Error)?.message ?? e);
   }
-  const records = found.filter((r) => !r.previous);
-  earlier(found.filter((r) => r.previous));
+  const { records } = found;
+  earlier(found.previous);
   if (records.length) {
     choosing = { placement: request.placement, records, unkept };
     post({ type: "recoverable", records });
@@ -560,17 +560,17 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
  */
 async function ownRecordOnly(galaxy: Galaxy, document: SessionDocument, brand: Brand) {
   const pageId = document.session.recordPageId;
-  let found: RecordSummary[] = [];
+  let records: RecordSummary[] = [];
+  let previous: PreviousRecord[] = [];
   try {
     if (document.history_id) {
-      found = await recordsOn(galaxy, document.history_id, orbitBrand(brand));
+      ({ records, previous } = await recordsOn(galaxy, document.history_id, orbitBrand(brand)));
     }
   } catch {
     // Not said, unlike on a new launch, where it means a new notebook: the save opens as it is,
     // and left unbound, the record's first write finds Orbit's own page again by its slug.
   }
-  const previous = found.filter((r) => r.previous);
-  if (!pageId || found.some((r) => !r.previous && r.pageId === pageId)) {
+  if (!pageId || records.some((r) => r.pageId === pageId)) {
     return { document, previous };
   }
   const { recordPageId: _old, ...session } = document.session;
