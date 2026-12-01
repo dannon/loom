@@ -37,7 +37,7 @@ import { createPageRecordStore } from "../../../../../extensions/orbit/record-st
 import { registerArtifactKinds } from "../../artifacts/kinds";
 import { DEFAULT_BRAND, type Brand } from "../brand";
 import { Binding, FollowUps, heldBy } from "../documents";
-import { connectGalaxy, connectWeb, galaxyFetch } from "../galaxy";
+import { connectGalaxy, connectWeb, galaxyFetch, type Galaxy } from "../galaxy";
 import { galaxyTools } from "../galaxy-extras";
 import { recordsOn, slugForSession, type RecordSummary } from "../records";
 import type { SessionReason } from "../pi-host";
@@ -519,7 +519,11 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     }
   };
   if (request.saved) {
-    const { document, previous } = await ownRecordOnly(request.saved.document, brand);
+    const { document, previous } = await ownRecordOnly(
+      runtime.galaxy,
+      request.saved.document,
+      brand,
+    );
     earlier(previous);
     return begin(await runtime.open(document, request.saved.id), "resume", unkept);
   }
@@ -554,15 +558,16 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
  * or poll: the conversation starts a record of its own, made on its first write, and the old
  * notebook is listed to read in Galaxy with the rest of that version's, as on a new launch.
  */
-async function ownRecordOnly(document: SessionDocument, brand: Brand) {
+async function ownRecordOnly(galaxy: Galaxy, document: SessionDocument, brand: Brand) {
   const pageId = document.session.recordPageId;
   let found: RecordSummary[] = [];
   try {
     if (document.history_id) {
-      found = await recordsOn(runtime!.galaxy, document.history_id, orbitBrand(brand));
+      found = await recordsOn(galaxy, document.history_id, orbitBrand(brand));
     }
   } catch {
-    // Left unbound, the record's first write finds Orbit's own page again by its slug.
+    // Not said, unlike on a new launch, where it means a new notebook: the save opens as it is,
+    // and left unbound, the record's first write finds Orbit's own page again by its slug.
   }
   const previous = found.filter((r) => r.previous);
   if (!pageId || found.some((r) => !r.previous && r.pageId === pageId)) {
