@@ -84,7 +84,7 @@ describe("galaxy-ops requests keep the redirect guard", () => {
         ? invocation()
         : new Response(null, {
             status: 307,
-            headers: { location: "https://galaxy.example/moved/api/invocations/a1b2c3d4e5f60718" },
+            headers: { location: url.replace("/api/", "/moved/api/") },
           }),
     );
 
@@ -95,7 +95,7 @@ describe("galaxy-ops requests keep the redirect guard", () => {
       "/api/invocations/a1b2c3d4e5f60718",
       "/moved/api/invocations/a1b2c3d4e5f60718",
       "/api/invocations/a1b2c3d4e5f60718/jobs_summary",
-      "/moved/api/invocations/a1b2c3d4e5f60718",
+      "/moved/api/invocations/a1b2c3d4e5f60718/jobs_summary",
     ]);
     expect(seen.every((s) => s.key === "secret-key")).toBe(true);
   });
