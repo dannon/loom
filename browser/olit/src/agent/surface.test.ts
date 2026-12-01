@@ -61,7 +61,8 @@ function server(replies: Reply[]) {
       return sse(replies.shift() ?? { text: "done" });
     }
     const path = url.pathname.replace(/^\//, "");
-    // A launch on a history gets its notebook page as its first turn starts.
+    // The notebook page is made by the model's first write to it, never when a turn starts;
+    // the stub answers the pages calls in case a scripted reply writes it.
     if (path === "api/pages") return json(request.method === "POST" ? NOTEBOOK_PAGE : []);
     if (path === `api/pages/${NOTEBOOK_PAGE.id}`) return json(NOTEBOOK_PAGE);
     return json(path === "api/version" ? { version_major: "26.1" } : {});
