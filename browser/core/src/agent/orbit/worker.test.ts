@@ -513,12 +513,14 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         const { createMemoryLedger } =
           await import("../../../../../extensions/orbit/submission-ledger");
         const opened: string[] = [];
+        // The browser's files outlive a worker, so a later boot finds what an earlier one kept.
+        const storage = Object.assign(new MemoryStorage(), { close: async () => {} });
         vi.doMock("../storage", async (original) => ({
           ...(await original<typeof import("../storage")>()),
           holdStorage: async () => {},
           openStorage: async (name: string) => {
             opened.push(name);
-            return { storage: new MemoryStorage() };
+            return { storage };
           },
           poolHolds: async (name: string, pool: string) =>
             pool === "olit" && files.includes(`/${name}.sqlite3`),
@@ -544,6 +546,22 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
           expect.objectContaining({ store: "olit-u1", records: [] }),
         ]);
         expect(opened).toEqual(["olit-u1-orbit"]);
+      });
+
+      it("says so again on a conversation the browser kept", async () => {
+        await withPool(["/olit-u1.sqlite3", "/olit-u1-orbit.sqlite3"]);
+        const first = await worker([], undefined, undefined, [], olit, { user: "u1" });
+        expect(first.seen("ready")).toHaveLength(1);
+        const before = await import("./worker");
+        const kept = before.orbitSession().conversation!.id;
+        await before.stopOrbitWorker();
+        const { seen } = await worker([], undefined, undefined, [], olit, { user: "u1" });
+        expect(seen("ready")).toHaveLength(1);
+        // Resumed, not a new conversation.
+        expect((await import("./worker")).orbitSession().conversation?.id).toBe(kept);
+        expect(seen("earlier")).toEqual([
+          expect.objectContaining({ store: "olit-u1", records: [] }),
+        ]);
       });
 
       it("says nothing when the pool holds only this version's database", async () => {
