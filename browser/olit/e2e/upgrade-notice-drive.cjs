@@ -91,7 +91,14 @@ async function pagesNow() {
             now && now.content === was.content && now.update_time === was.update_time);
     }
 
-    // Dismissed, the conversations line stays gone; the notebooks on this history are still listed.
+    // A reload resumes the kept conversation, which says it again: so the check after dismissing
+    // tells a dismissed line from one that was never said.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    check("the kept conversation resumes", await booted(page));
+    check("and still says the earlier conversations are kept",
+        /conversations from the previous version of Olit are still kept/.test(await text(page)));
+
+    // Dismissed, the conversations line stays gone.
     await page.click("text=Don't show this again");
     await page.reload({ waitUntil: "domcontentloaded" });
     check("the page boots again", await booted(page));
