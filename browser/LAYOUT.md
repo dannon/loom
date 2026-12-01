@@ -143,7 +143,7 @@ What still ties the two packages to this workspace, and why each waits:
   its internals a public API. That means Vite library mode with one entry per export plus a
   `style.css`, and export conditions so this workspace keeps resolving TypeScript source while
   npm consumers get `dist/`. The handle `mountOrbitBrowser` returns is just `dispose()`, so no
-  renderer type reaches the published declarations. Two things the bundle has to account for:
+  renderer type reaches the published declarations. Three things the bundle has to account for:
   - `--describe` reads the core's `src/agent/**` (exported symbols) from the installed package and
     Orbit's vendored skills and manifest from the repo, so the bundle either keeps shipping those
     (a `files` entry) or describe's data gets generated at the core's build time. A flavor still
@@ -154,19 +154,26 @@ What still ties the two packages to this workspace, and why each waits:
     saved session and freeze the dev settings, and leaving them in throws on `process`. So they
     become `mountOrbitBrowser` options (a build stamp, the credentials mode, the dev model
     overrides), with the build stamp handed to the worker in its open request.
+  - The worker boots Orbit's brain, which the core imports by relative path from the repo's
+    `extensions/`, `shared/` and `lessons/`, and which resolves `@galaxyproject/galaxy-ops`,
+    `@sinclair/typebox` and `openapi-fetch` from the repo root's `node_modules`; the core's
+    `package.json` declares none of the three. A bundle has to inline the brain and those
+    dependencies too.
 - **Durable format names that still say olit.** A flavor names itself with a `Brand` (`{ id,
   name }`, on `AgentFlavor` and `mountOrbitBrowser`; `DEFAULT_BRAND` is Orbit), and everything
   that tells flavors apart follows it: the identity line, the follow-up mark, the tag on result
   notes, the misroute refusal, run_python's description, the extension name, describe's `agent`
   and `runner`, the target a flavor's own skills are offered under (`skills/own/<skill>` becomes
-  `skills/<id>-<skill>`), the record page's title and slug (`<id>-orbit-<session>`), the OPFS pool, the per-user database
-  and its tab lock, the browser storage keys, and the page's messages. Olit's brand reproduces
-  its old names exactly. What doesn't follow it is the durable format inside each brand's own
-  database and saved documents: the document kinds `olit.binding`, `olit.follow-ups` and
-  `olit.sessions`, the watch task `olit.galaxy-watch`, and the `olit_session` marker on a saved
-  session. They can't collide across flavors, which never share a database or a session store,
-  and renaming them would orphan every conversation Olit has kept, so they change only with a
-  migration.
+  `skills/<id>-<skill>`), the record page's title and slug, the OPFS pool, the per-user database
+  and its tab lock, the browser storage keys, and the page's messages. The per-user database
+  (`<id>-<user>-orbit`), the submission ledger (`<id>-<user>-orbit-ledger.json`) and the record
+  slug (`<id>-orbit-<session>`) also carry `-orbit`, so Orbit's brain never opens the database or
+  claims the record pages the browser's earlier agent kept; an upgrading user's older
+  conversations are left in place rather than migrated. What doesn't follow the brand is the
+  durable format inside each brand's own database and saved documents: the document kinds
+  `olit.binding`, `olit.follow-ups` and `olit.sessions`, the watch task `olit.galaxy-watch`, and
+  the `olit_session` marker on a saved session. They can't collide across flavors, which never
+  share a database or a session store, so they keep their names.
 - **One mount per document.** The shell puts its theme on the root element and the pane's state
   on body, sizes the pane from the window, injects fixed ids and configures the shared `marked`.
   Scoping all of that to the container is a follow-up; until then a host that needs the shell
