@@ -662,6 +662,25 @@ describe("update_page on a conversation's notebook page that doesn't exist yet",
     expect(prepared({ content: "# Mine\n" }).page_id).toBe(MADE);
   });
 
+  it("writes to the page it made, even if the conversation switched before the write", async () => {
+    const g = notebookGalaxy();
+    const args = prepared({ content: "# Notebook\n" });
+    const { check, around } = GALAXY_OP_POLICY.update_page;
+    expect(await check!(args, { signal: signal() })).toBeUndefined();
+    // Another conversation's record is installed while this call waits its turn.
+    setRecordStore(
+      createPageRecordStore({ key: "/conversations/c2/notebook.md", pageId: OTHER_PAGE }),
+    );
+    const sent: unknown[] = [];
+    await around!(
+      async (to?: Record<string, unknown>) => void sent.push((to ?? args).page_id),
+      args,
+      { signal: signal() },
+    );
+    expect(g.store.pageId).toBe(MADE);
+    expect(sent).toEqual([MADE]);
+  });
+
   it("leaves page_id out as sent with no notebook page to stand for", () => {
     // The desktop: no page record installed.
     expect(prepared({ content: "# A\n" }).page_id).toBeUndefined();

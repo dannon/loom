@@ -18,6 +18,7 @@ import { installedCapabilityProfile } from "../../shared/capability-profile-inst
 import { ELISION_MARKER } from "../../shared/record-excerpt.js";
 import { galaxyGet, getGalaxyConfig } from "./galaxy-api";
 import { malformedIdsRefusal, pageBody } from "./galaxy-page-ops";
+import type { RecordStore } from "./record-store";
 import {
   installedRecordStore,
   NEW_NOTEBOOK_PAGE,
@@ -346,7 +347,11 @@ async function madeNotebookPage(args: GalaxyOpArgs): Promise<string | undefined>
   if (store?.kind === "page" && store.open && !readOnlyLaunch()) {
     try {
       await store.open();
-      if (store.pageId !== undefined) return await unseenRecord(store);
+      if (store.pageId !== undefined) {
+        const refused = await unseenRecord(store);
+        if (refused === undefined) madeFor.set(args, store);
+        return refused;
+      }
     } catch (err) {
       problem = err instanceof Error ? err.message : String(err);
     }
@@ -375,10 +380,16 @@ async function unseenRecord(store: { pageId?: string; read(): Promise<{ content:
   );
 }
 
+/**
+ * The record a stand-in write made its page on, by the call's arguments: a conversation switch
+ * while the write waits installs another record, and the write still belongs to this one.
+ */
+const madeFor = new WeakMap<GalaxyOpArgs, RecordStore>();
+
 /** The arguments with the stand-in replaced by the notebook page made for them. */
 function onNotebookPage(args: GalaxyOpArgs): GalaxyOpArgs {
   if (args.page_id !== NEW_NOTEBOOK_PAGE) return args;
-  const pageId = installedRecordStore()?.pageId;
+  const pageId = madeFor.get(args)?.pageId;
   return pageId === undefined ? args : { ...args, page_id: pageId };
 }
 
@@ -440,7 +451,7 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
       // The bridge reads the page and then writes it. On the record page the poller writes
       // under this lock, so holding it closes that window; a file record has no page id. The
       // lock ends with the deadline, not with a request that may never come back.
-      const store = recordPageStore(args.page_id);
+      const store = madeFor.get(args) ?? recordPageStore(args.page_id);
       return store ? withRecordLock(store.key, () => untilAborted(signal, run)) : run();
     },
   },
