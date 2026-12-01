@@ -12,6 +12,7 @@ export { CORE_PACKAGE, flavorTrespasses, specifiers, trespass } from "./flavor-b
 export { noteTag } from "./agent/brand";
 export { pageContentProblem } from "../../../shared/galaxy-page-cells.js";
 export { PROVIDERS } from "./agent/providers";
+export { unofferedTools } from "./agent/prompt-tools";
 export {
   artifactsIn,
   context,

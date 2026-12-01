@@ -7,7 +7,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import type { Python } from "@galaxyproject/orbit-browser/agent";
 import { Headless, type HeadlessConfig } from "@galaxyproject/orbit-browser/node";
-import { json, text } from "@galaxyproject/orbit-browser/testing";
+import { json, text, unofferedTools } from "@galaxyproject/orbit-browser/testing";
+
+import plain from "./__surface__/request-plain.json";
 
 const ROOT = "http://galaxy.test/";
 const LLM = "http://llm.test/v1";
@@ -59,6 +61,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+type Request = {
+  messages: Array<{ content: string }>;
+  tools: Array<{ function: { name: string } }>;
+};
+const names = (tools: Request["tools"]) => tools.map((t) => t.function.name);
+
 describe("the first request from the core alone", () => {
   const LAUNCHES: Record<string, Partial<HeadlessConfig>> = {
     plain: {},
@@ -71,6 +79,11 @@ describe("the first request from the core alone", () => {
       await expect(pretty({ messages, tools })).toMatchFileSnapshot(
         `${SNAPSHOTS}/request-${name}.json`,
       );
+      // The prompt sends the model to no tool this launch withholds.
+      const request = { messages, tools } as unknown as Request;
+      expect(
+        unofferedTools(request.messages[0].content, names(request.tools), names(plain.tools)),
+      ).toEqual([]);
     });
   }
 });

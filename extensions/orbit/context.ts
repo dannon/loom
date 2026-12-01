@@ -349,6 +349,15 @@ flip the toggle to Cloud if they want Galaxy back.
 // Without a file surface the tool is not registered, so the prompt must not
 // send the model to it; the URL upload is the whole story there.
 function uploadingLocalDataBlock(): string {
+  if (pageNotebook()) {
+    // The browser has no user machine to read from, but upload_file sends what its own tools
+    // wrote (run_python, download_dataset) from its in-memory files.
+    return `### Uploading local data
+
+There is no user machine to read a file from in this shell: data on the web goes in by URL
+upload. A file this shell's own tools wrote goes up with \`${galaxyToolFamily().tool("upload_file")}\`.
+`;
+  }
   if (isLocalExecDisabled()) {
     return `### Uploading local data
 
@@ -467,6 +476,15 @@ once — don't badger.
   }
 
   const family = galaxyToolFamily();
+
+  // A read-only launch has none of the tools the rest of this block sends the model to.
+  if (galaxyReadOnly()) {
+    return `
+## Galaxy connection: ${galaxyUrl}
+
+Galaxy is connected.
+`;
+  }
 
   return `
 ## Galaxy connection: ${galaxyUrl}
@@ -658,8 +676,8 @@ export function buildNoLocalShellBlock(): string {
   return `\n${noLocalShellBlock({
     instead: galaxyReadOnly()
       ? READ_ONLY_NOTEBOOK
-      : `There are no local files to read or write either: the notebook is a Galaxy
-page, written with \`${galaxyToolFamily().tool("update_page")}\`.`,
+      : `The notebook isn't a local file either: it is a Galaxy page, written with
+\`${galaxyToolFamily().tool("update_page")}\`.`,
   })}\n`;
 }
 
@@ -673,8 +691,8 @@ function pageNotebook(): boolean {
 }
 
 /** A read-only launch isn't given update_page and keeps no record, so nothing names the tool. */
-const READ_ONLY_NOTEBOOK = `There are no local files either, and this read-only conversation keeps no
-notebook: findings go in your replies.`;
+const READ_ONLY_NOTEBOOK = `This read-only conversation keeps no notebook: findings go in your
+replies.`;
 
 /**
  * Plan-section convention block. Plans live as markdown sections, not
@@ -703,7 +721,12 @@ returns success.`,
  */
 export function buildVerificationDisciplineBlock(): string {
   if (!pageNotebook()) return `${verificationBlock()}\n`;
-  return `${verificationBlock({ recordFile: notebookName() })}\n`;
+  // A read-only launch has no invocation record tools to confirm a run with.
+  const runCheck = galaxyReadOnly()
+    ? `confirm the run reached a terminal state with the relevant Galaxy
+  inspection call,`
+    : undefined;
+  return `${verificationBlock({ recordFile: notebookName(), ...(runCheck ? { runCheck } : {}) })}\n`;
 }
 
 function buildPlanConventionBlock(opts: { omitAnchors?: boolean } = {}): string {
