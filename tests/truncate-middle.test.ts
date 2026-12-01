@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  limitMcpContent,
+  MCP_OUTPUT_MAX_BYTES,
+} from "../node_modules/@earendil-works/pi-mcp/dist/index.js";
 import { truncateMiddle, utf8ByteLength } from "../shared/truncate-middle.js";
 
 // The port has to cut exactly where pi did. pi 1.7 moved its truncateMiddle into pi-mcp as a private
@@ -107,5 +111,25 @@ describe("truncateMiddle", () => {
     expect(createHash("sha256").update(content).digest("hex")).toBe(contentSha256);
     expect(result.truncated).toBe(true);
     expect(utf8ByteLength(result.content)).toBeLessThanOrEqual(cap + 64);
+  });
+
+  // The fixture can't see pi change its cut later; the one place pi still makes it, MCP results at
+  // a fixed cap, can.
+  it("still cuts where installed pi cuts MCP output", async () => {
+    const text = JSON.stringify(
+      Array.from({ length: 2000 }, (_, i) => ({
+        id: i,
+        name: `🧬 ${i} 銀河`,
+        note: "é".repeat(7),
+      })),
+    );
+    const { content, totalBytes, totalLines } = truncateMiddle(text, MCP_OUTPUT_MAX_BYTES);
+    const limited = await limitMcpContent([{ type: "text", text }]);
+    expect(limited.content).toEqual([
+      {
+        type: "text",
+        text: `Warning: truncated output (original token count: ${Math.ceil(totalBytes / 4)})\nTotal output lines: ${totalLines}\n\n${content}`,
+      },
+    ]);
   });
 });
