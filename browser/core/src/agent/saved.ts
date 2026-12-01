@@ -87,6 +87,13 @@ const startsAtOrBefore = (head: unknown, at: number) =>
   head.entry >= 0 &&
   head.entry <= at;
 
+/**
+ * Where the context of the saved entry at position `at` starts: at itself, or at an earlier entry
+ * by its position. An entry naming its own position is "self", as older builds wrote it.
+ */
+export const startOf = (head: "self" | { entry: number }, at: number): "self" | number =>
+  head === "self" || head.entry === at ? "self" : head.entry;
+
 /** Is this a document we understand? Another schema is not ours to interpret. */
 export function isSessionDocument(value: unknown): value is SessionDocument {
   if (!isObject(value) || value.olit_session !== SCHEMA || !isObject(value.session)) {
