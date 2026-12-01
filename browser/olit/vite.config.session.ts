@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { defineConfig } from "vite";
 
+import { PI_DEDUPE } from "@galaxyproject/orbit-browser/vite";
+
 function buildCommit(): string {
   try {
     return execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
@@ -29,6 +31,7 @@ export default defineConfig({
     "process.env.build_commit": JSON.stringify(buildCommit()),
     "process.env.build_built": JSON.stringify(new Date().toISOString()),
   },
+  resolve: { dedupe: PI_DEDUPE },
   // vega's Node build calls require(), which an ES module bundle cannot; Node loads it itself.
   ssr: { noExternal: true, external: ["pyodide", "vega", "vega-lite"] },
 });

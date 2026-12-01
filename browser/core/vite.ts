@@ -165,6 +165,9 @@ export const ORBIT_FORBIDDEN = [
 ];
 
 /** Orbit's own sources, which reach Node only through the aliases above. */
+/** The pi packages both the root and browser/ install, which the worker must bundle once. */
+export const PI_DEDUPE = ["@earendil-works/pi-ai", "@earendil-works/pi-schema"];
+
 const ORBIT_SOURCE = /\/(extensions|shared|lessons)\/|\/agent\/orbit\//;
 const NODE_BUILTIN = /^(node:|(fs|path|url|crypto|os|child_process|zlib)(\/|$))/;
 
@@ -291,8 +294,9 @@ export function orbitBrowserVite({
       ...(forWorker ? { alias: orbitAliases() } : {}),
       // Orbit's chat UI is imported from ../app/src/renderer, where a bare import would look for
       // app/'s or the repo root's node_modules. Those aren't installed when only browser/ is, and
-      // chat-markdown.ts has to configure the same `marked` the chat UI renders with.
-      dedupe: ["dompurify", "marked"],
+      // chat-markdown.ts has to configure the same `marked` the chat UI renders with. Orbit's
+      // brain resolves pi from the repo root, the core from browser/: one copy, the core's.
+      dedupe: ["dompurify", "marked", ...PI_DEDUPE],
     },
     server: {
       // The workspace, whose node_modules is hoisted above the packages, and the chat UI and the

@@ -19,7 +19,7 @@
     "test:watch": "vitest --watch --configLoader runner",
     "test:ui": "vitest --ui --configLoader runner",
     "typecheck": "tsc --noEmit",
-    "build:session": "orbit-browser-assets && vite build --config vite.config.session.ts"
+    "build:session": "orbit-browser-assets && vite build --configLoader runner --config vite.config.session.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.7.0",
