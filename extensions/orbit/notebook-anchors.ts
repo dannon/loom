@@ -31,6 +31,21 @@
  * call for that anchor validate against a record we wrote ourselves.
  */
 
+import { capabilityProfile } from "../../shared/capability-profile.js";
+
+/**
+ * What the record is called where the model is told to write to it or find an anchor in it:
+ * `notebook.md` on the desktop, the conversation's Galaxy page under a page record.
+ */
+export function notebookName(): string {
+  return capabilityProfile().notebook === "page" ? "the notebook page" : "notebook.md";
+}
+
+/** How the model writes a step into the record, for a refusal that asks it to. */
+function writeTheStep(): string {
+  return capabilityProfile().notebook === "page" ? " with update_page" : "";
+}
+
 /** `{#some-id}` -- same shape `evidence-gate.ts` reads off a step line. */
 const ANCHOR = /\{#([^}]+)\}/g;
 /** Non-global twin, for the one place that only asks whether there is one. */
@@ -307,16 +322,16 @@ export function unknownAnchorMessage(input: string, anchors: string[]): string {
   const wanted = normalizeAnchorInput(input) || input.trim();
   if (anchors.length === 0) {
     return (
-      `Unknown notebook anchor "${wanted}": notebook.md has no headings, plan steps or ` +
+      `Unknown notebook anchor "${wanted}": ${notebookName()} has no headings, plan steps or ` +
       `{#anchor} markers to bind to, so this block would point at nothing. Write the step ` +
-      `first -- \`- [ ] 1. **Step name** {#${wanted}} -- description\` -- then record against it.`
+      `first${writeTheStep()} -- \`- [ ] 1. **Step name** {#${wanted}} -- description\` -- then record against it.`
     );
   }
   const shown = anchors.slice(0, MAX_LISTED_ANCHORS);
   const extra = anchors.length - shown.length;
   const tail = extra > 0 ? `, and ${extra} more` : "";
   return (
-    `Unknown notebook anchor "${wanted}": nothing in notebook.md resolves to it, so this ` +
+    `Unknown notebook anchor "${wanted}": nothing in ${notebookName()} resolves to it, so this ` +
     `block would point at nothing. Anchors that do exist: ${shown.join(", ")}${tail}. ` +
     `Record against one of those, or add {#${wanted}} to the step you mean first.`
   );
@@ -326,7 +341,7 @@ export function unknownAnchorMessage(input: string, anchors: string[]): string {
 export function ambiguousAnchorMessage(input: string, candidates: string[]): string {
   const wanted = normalizeAnchorInput(input) || input.trim();
   return (
-    `Ambiguous notebook anchor "${wanted}": notebook.md carries ${candidates.join(" and ")}, ` +
+    `Ambiguous notebook anchor "${wanted}": ${notebookName()} carries ${candidates.join(" and ")}, ` +
     `which differ only in case, and binding to the wrong one would attach this run to the ` +
     `wrong step. Record against one of them exactly as it is written, or give the two steps ` +
     `distinct anchors.`

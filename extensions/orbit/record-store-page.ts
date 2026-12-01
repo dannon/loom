@@ -139,6 +139,13 @@ export function createPageRecordStore(opts: {
       return false;
     },
 
+    // The model's notebook writes are update_page calls, which need a page id, so a conversation
+    // that is talking to the model gets its page before it has anything to put in it.
+    async open() {
+      if (pageId !== undefined) return false;
+      return (await boundPage()).made;
+    },
+
     onChange(cb) {
       subscribers.add(cb);
       return () => {

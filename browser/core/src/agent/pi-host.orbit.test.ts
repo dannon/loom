@@ -750,6 +750,10 @@ describe("Orbit on pi-host", () => {
     expect(request.messages[0].content).not.toContain("mcp_read_output");
     expect(request.messages[0].content).toContain("`recommend_iwc_workflows`");
     expect(request.messages[0].content).toContain("### Slow Galaxy requests");
+    // The notebook is the conversation's page: no notebook.md to edit, no Edit or Write to do it.
+    expect(request.messages[0].content).not.toContain("notebook.md");
+    expect(request.messages[0].content).not.toContain("Edit/Write");
+    expect(request.messages[0].content).toContain("`update_page`");
     const roles = request.messages.map((m: { role: string; content: unknown }) => ({
       role: m.role,
       text: textOf(m.content),
@@ -760,6 +764,7 @@ describe("Orbit on pi-host", () => {
     expect(lastUser).toBeGreaterThan(0);
     expect(roles[lastUser - 1].role).toBe("user");
     expect(roles[lastUser - 1].text).toContain("## Notebook (project log)");
+    expect(roles[lastUser - 1].text).toContain('`page_id: "p1"`');
     expect(seen.filter((e) => e.toolCallId === "call_1").map((e) => e.event)).toEqual([
       "tool_execution_start",
       "tool_call",

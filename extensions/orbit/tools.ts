@@ -37,6 +37,7 @@ import {
 import {
   ambiguousAnchorMessage,
   listNotebookAnchors,
+  notebookName,
   resolveNotebookAnchor,
   unknownAnchorMessage,
   UnknownAnchorError,
@@ -525,7 +526,7 @@ block the moment ${family.tool("invoke_workflow")} returned, so this normally ju
 \`notebook_anchor\` on the block already carrying that id -- the run is pollable either way.
 If no block carries the id (a submission Orbit could not see, such as one made from inside
 code mode), this creates one. Both arguments are checked before anything is written: the
-anchor must resolve in notebook.md, and the invocation id must exist on the Galaxy server.`,
+anchor must resolve in ${notebookName()}, and the invocation id must exist on the Galaxy server.`,
     parameters: Type.Object({
       invocationId: Type.String({
         description: `Galaxy invocation ID returned from ${family.tool("invoke_workflow")}`,
@@ -533,7 +534,7 @@ anchor must resolve in notebook.md, and the invocation id must exist on the Gala
       notebookAnchor: Type.String({
         description:
           "Anchor of the plan step this run belongs to, e.g. 'plan-a-step-3'. It must " +
-          "already exist in notebook.md, either as a {#anchor} on the step or as a " +
+          `already exist in ${notebookName()}, either as a {#anchor} on the step or as a ` +
           "heading; an anchor nothing resolves to is rejected.",
       }),
       label: Type.String({
@@ -705,14 +706,14 @@ galaxy_invocation_record does for a workflow. The harness records the run; you n
 it belongs to. Orbit already wrote a \`loom-job\` block the moment ${family.tool("run_tool")} returned, so
 this normally just sets \`label\` and \`notebook_anchor\` on the block already carrying that
 job id -- the poller is watching it either way. If no block carries the id, this creates one.
-Both arguments are checked before anything is written: the anchor must resolve in notebook.md,
+Both arguments are checked before anything is written: the anchor must resolve in ${notebookName()},
 and the job id must exist on the Galaxy server. \`toolId\` is used only when creating.`,
     parameters: Type.Object({
       jobId: Type.String({ description: `Galaxy job ID returned from ${family.tool("run_tool")}` }),
       notebookAnchor: Type.String({
         description:
           "Anchor of the plan step this run belongs to, e.g. 'plan-a-step-3'. It must " +
-          "already exist in notebook.md, either as a {#anchor} on the step or as a " +
+          `already exist in ${notebookName()}, either as a {#anchor} on the step or as a ` +
           "heading; an anchor nothing resolves to is rejected.",
       }),
       label: Type.String({

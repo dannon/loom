@@ -28,6 +28,7 @@ function galaxy(
   const puts: string[] = [];
   let created = 0;
   let hold: { page: string; gate: Promise<void> } | undefined;
+  let waiting = 0;
   let jobHold: Promise<void> | undefined;
   let jobAsked = 0;
   const job = { state: "running" };
@@ -49,7 +50,10 @@ function galaxy(
     const page = path.match(/^\/api\/pages\/([^/]+)$/)?.[1];
     if (page && pages.has(page)) {
       if (request.method === "PUT") {
-        if (hold?.page === page) await hold.gate;
+        if (hold?.page === page) {
+          waiting += 1;
+          await hold.gate;
+        }
         const body = (await request.json()) as { content: string };
         puts.push(page);
         pages.get(page)!.content = body.content;
@@ -74,6 +78,10 @@ function galaxy(
     handle,
     get jobAsked() {
       return jobAsked;
+    },
+    /** Writes that reached a held page and are waiting on its release. */
+    get waiting() {
+      return waiting;
     },
     /** Hold every job status request until the returned release. */
     holdJobs() {
@@ -155,6 +163,10 @@ async function worker(
 }
 
 afterEach(async () => {
+  // A worker left running would make its later calls through the next case's fetch stub, taking
+  // that case's scripted answers and posting into its page.
+  const { stopOrbitWorker } = await import("./worker");
+  await stopOrbitWorker().catch(() => {});
   const { setCapabilityProfile } = await import("../../../../../shared/capability-profile.js");
   setCapabilityProfile(null);
   vi.unstubAllGlobals();
@@ -264,6 +276,16 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         expect(seen("events").some((m) => JSON.stringify(m.events).includes("first answer"))).toBe(
           true,
         ),
+      { timeout: 10_000 },
+    );
+    // The run has ended, not just streamed its answer: a reset holds a run that is still going.
+    await vi.waitFor(
+      () =>
+        expect(
+          seen("events").some((m) =>
+            (m.events as Array<{ type: string }>).some((e) => e.type === "run_end"),
+          ),
+        ).toBe(true),
       { timeout: 10_000 },
     );
     failNext = true;
@@ -408,13 +430,15 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }),
       () => text("submitted"),
     ]);
-    // The first write to the conversation's page is capture's job block: hold it.
+    // The conversation's page is made, empty, as its turn starts; the first write to it is
+    // capture's job block: hold it.
     let release: (() => void) | undefined;
     const watching = setInterval(() => {
       if (!release && fake.pages.size === 1) release = fake.holdWrites([...fake.pages.keys()][0]);
     }, 1);
     send({ type: "submit", text: "run cat on it" });
     await vi.waitFor(() => expect(release).toBeDefined(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(fake.waiting).toBe(1), { timeout: 10_000 });
     clearInterval(watching);
     const [first] = [...fake.pages.keys()];
     const snapshots = () =>
@@ -464,7 +488,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
   });
 
   it("answers create_page with the page's browser URL beside its id", async () => {
-    const { send, prompts } = await worker([
+    const { fake, send, prompts } = await worker([
       () => toolCall("create_page", { title: "Report", slug: "report", content: "# Report\n" }),
       () => text("made"),
     ]);
@@ -474,7 +498,10 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       .filter((m) => m.role === "tool")
       .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
       .at(-1);
-    expect(result).toContain(`${GALAXY}/published/page?id=fa9e000000000001`);
+    // The conversation's own notebook page was made first, as its turn started.
+    const report = [...fake.pages.values()].find((p) => p.slug === "report")!;
+    expect(report.id).toBe("fa9e000000000002");
+    expect(result).toContain(`${GALAXY}/published/page?id=${report.id}`);
   });
 
   it.each([

@@ -71,6 +71,11 @@ export interface RecordStore {
   /** Create an empty record if absent; true when it created one. */
   ensure(): Promise<boolean>;
   /**
+   * Page only: make the record's page now, empty, if there is none yet; true when this call made
+   * it. `ensure` never does, since a page is made only for a conversation that is in use.
+   */
+  open?(): Promise<boolean>;
+  /**
    * Backend change feed (file: chokidar, own writes included; page: own writes
    * only). Returns unsubscribe; the last unsubscribe releases the watcher.
    */

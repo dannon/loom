@@ -92,7 +92,7 @@
     },
     {
       "name": "galaxy_invocation_record",
-      "description": "Name the plan step a Galaxy workflow invocation belongs to. The harness\nrecords the run; you name the step it belongs to. Orbit already wrote a `loom-invocation`\nblock the moment invoke_workflow returned, so this normally just sets `label` and\n`notebook_anchor` on the block already carrying that id -- the run is pollable either way.\nIf no block carries the id (a submission Orbit could not see, such as one made from inside\ncode mode), this creates one. Both arguments are checked before anything is written: the\nanchor must resolve in notebook.md, and the invocation id must exist on the Galaxy server.",
+      "description": "Name the plan step a Galaxy workflow invocation belongs to. The harness\nrecords the run; you name the step it belongs to. Orbit already wrote a `loom-invocation`\nblock the moment invoke_workflow returned, so this normally just sets `label` and\n`notebook_anchor` on the block already carrying that id -- the run is pollable either way.\nIf no block carries the id (a submission Orbit could not see, such as one made from inside\ncode mode), this creates one. Both arguments are checked before anything is written: the\nanchor must resolve in the notebook page, and the invocation id must exist on the Galaxy server.",
       "parameters": [
         "invocationId",
         "label",
@@ -103,7 +103,7 @@
     },
     {
       "name": "galaxy_job_record",
-      "description": "Name the plan step a Galaxy TOOL run belongs to, the same way\ngalaxy_invocation_record does for a workflow. The harness records the run; you name the step\nit belongs to. Orbit already wrote a `loom-job` block the moment run_tool returned, so\nthis normally just sets `label` and `notebook_anchor` on the block already carrying that\njob id -- the poller is watching it either way. If no block carries the id, this creates one.\nBoth arguments are checked before anything is written: the anchor must resolve in notebook.md,\nand the job id must exist on the Galaxy server. `toolId` is used only when creating.",
+      "description": "Name the plan step a Galaxy TOOL run belongs to, the same way\ngalaxy_invocation_record does for a workflow. The harness records the run; you name the step\nit belongs to. Orbit already wrote a `loom-job` block the moment run_tool returned, so\nthis normally just sets `label` and `notebook_anchor` on the block already carrying that\njob id -- the poller is watching it either way. If no block carries the id, this creates one.\nBoth arguments are checked before anything is written: the anchor must resolve in the notebook page,\nand the job id must exist on the Galaxy server. `toolId` is used only when creating.",
       "parameters": [
         "jobId",
         "label",
@@ -752,7 +752,6 @@
     "Clickable Galaxy artifacts",
     "Notebook writes",
     "Galaxy connection: http://galaxy.test",
-    "Resuming existing Galaxy work (\"pick up where I left off\")",
     "Finding a community workflow (IWC)",
     "Drafting a new plan",
     "Galaxy terminology",

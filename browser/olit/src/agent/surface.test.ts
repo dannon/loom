@@ -49,6 +49,8 @@ function sse(reply: Reply): Response {
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 
+const NOTEBOOK_PAGE = { id: "fa9e000000000001", content: "", content_editor: "" };
+
 function server(replies: Reply[]) {
   const requests: Array<Record<string, any>> = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -59,6 +61,9 @@ function server(replies: Reply[]) {
       return sse(replies.shift() ?? { text: "done" });
     }
     const path = url.pathname.replace(/^\//, "");
+    // A launch on a history gets its notebook page as its first turn starts.
+    if (path === "api/pages") return json(request.method === "POST" ? NOTEBOOK_PAGE : []);
+    if (path === `api/pages/${NOTEBOOK_PAGE.id}`) return json(NOTEBOOK_PAGE);
     return json(path === "api/version" ? { version_major: "26.1" } : {});
   });
   return requests;
