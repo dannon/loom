@@ -21,6 +21,7 @@ type Message = { type: string; [key: string]: unknown };
 function galaxy(
   seed: Array<{ id: string; slug: string; content: string; deleted?: boolean }> = [],
   user?: string,
+  listingsDown = 0,
 ) {
   const pages = new Map<
     string,
@@ -28,6 +29,7 @@ function galaxy(
   >(seed.map((page) => [page.id, { history_id: "h1", ...page }]));
   const puts: string[] = [];
   let created = 0;
+  let down = listingsDown;
   let hold: { page: string; gate: Promise<void> } | undefined;
   let waiting = 0;
   let jobHold: Promise<void> | undefined;
@@ -40,6 +42,10 @@ function galaxy(
       return user ? json({ id: user }) : json({ err_msg: "no session" }, 500);
     }
     if (path === "/api/pages" && request.method === "GET") {
+      if (down > 0) {
+        down -= 1;
+        return json({ err_msg: "History is not accessible by user" }, 403);
+      }
       const history = url.searchParams.get("history_id");
       return json([...pages.values()].filter((p) => p.history_id === history));
     }
@@ -130,15 +136,18 @@ async function worker(
   {
     user,
     request = {},
+    listingsDown = 0,
   }: {
     /** Who Galaxy says is signed in; nobody by default, so storage is in memory. */
     user?: string;
     /** More of the open request, such as a saved session. */
     request?: Record<string, unknown>;
+    /** How many of the first history page listings Galaxy refuses. */
+    listingsDown?: number;
   } = {},
 ) {
   vi.resetModules();
-  const fake = galaxy(seed, user);
+  const fake = galaxy(seed, user, listingsDown);
   let asked = 0;
   const prompts: string[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -407,12 +416,12 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       const OLD_PAGE = "0dd0000000000001";
       const ORBIT_PAGE = "0dd0000000000002";
       /** A save naming `recordPageId` as its record, as both versions write one. */
-      const saved = (sessionId: string, recordPageId: string) => ({
+      const saved = (sessionId: string, recordPageId: string, historyId: string | null = "h1") => ({
         saved: {
           id: "saved-1",
           document: {
             olit_session: 5,
-            history_id: "h1",
+            ...(historyId ? { history_id: historyId } : {}),
             session: {
               id: sessionId,
               title: "earlier",
@@ -446,6 +455,38 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         expect(made.slug).toBe(`olit-orbit-${OLD_SESSION}`);
         expect(fake.puts).not.toContain(OLD_PAGE);
         expect(await boundPage()).toBe(made.id);
+      });
+
+      it("whose history can't be listed leaves its page unbound, and lists nothing", async () => {
+        const seed = [
+          { id: OLD_PAGE, slug: `olit-${OLD_SESSION}`, content: "- Status: submitted" },
+        ];
+        const { fake, send, seen } = await worker(submit, undefined, undefined, seed, olit, {
+          request: saved(OLD_SESSION, OLD_PAGE),
+          listingsDown: 1,
+        });
+        expect(seen("ready")).toHaveLength(1);
+        expect(await boundPage()).toBeUndefined();
+        expect(seen("earlier")).toEqual([]);
+        // Galaxy is back by the first write, which makes Orbit's own record.
+        send({ type: "submit", text: "run cat on it" });
+        await vi.waitFor(() => expect(fake.pages.size).toBe(2), { timeout: 10_000 });
+        const made = [...fake.pages.values()].at(-1)!;
+        expect(made.slug).toBe(`olit-orbit-${OLD_SESSION}`);
+        expect(fake.puts).not.toContain(OLD_PAGE);
+        expect(await boundPage()).toBe(made.id);
+      });
+
+      it("that names no history leaves its page unbound", async () => {
+        const seed = [
+          { id: OLD_PAGE, slug: `olit-${OLD_SESSION}`, content: "- Status: submitted" },
+        ];
+        const { seen } = await worker([], undefined, undefined, seed, olit, {
+          request: saved(OLD_SESSION, OLD_PAGE, null),
+        });
+        expect(seen("ready")).toHaveLength(1);
+        expect(await boundPage()).toBeUndefined();
+        expect(seen("earlier")).toEqual([]);
       });
 
       it("Orbit wrote keeps its record page", async () => {
