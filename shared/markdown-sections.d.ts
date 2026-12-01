@@ -1,3 +1,6 @@
+export function headingSpans(
+  lines: string[],
+): { heading: string; level: number; start: number; end: number }[];
 export function repeatedHeadingRefusal(
   content: string | null | undefined,
   heading: string,

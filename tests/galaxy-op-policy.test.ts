@@ -11,6 +11,8 @@ import { GALAXY_DEADLINE_MS } from "../extensions/orbit/galaxy-tool-wrap";
 import { malformedIdsRefusal } from "../extensions/orbit/galaxy-page-ops";
 import { setRecordStore, withRecordLock } from "../extensions/orbit/record-store";
 import { createPageRecordStore } from "../extensions/orbit/record-store-page";
+import { renderJobYaml } from "../extensions/orbit/galaxy-job-block";
+import { orbitToGalaxyMarkdown } from "../extensions/orbit/galaxy-markdown-adapter";
 import { applySectionEdit } from "../shared/markdown-sections.js";
 import { pageContentHash } from "../shared/page-content-hash.js";
 import { ELISION_MARKER } from "../shared/record-excerpt.js";
@@ -571,6 +573,178 @@ describe("update_page on the record page waits behind the record's writers", () 
     expect(result.isError).toBe(false);
     release();
     await held;
+  });
+});
+
+describe("update_page keeps the record page's run blocks", () => {
+  const KEY = "/session/notebook.md";
+  const RUN = renderJobYaml({
+    jobId: "abc0000000000001",
+    galaxyServerUrl: "https://galaxy.test",
+    notebookAnchor: "plan-step-1",
+    label: "fastqc",
+    submittedAt: "2026-12-01T00:00:00Z",
+    status: "in_progress",
+  }).trimEnd();
+  const RECORD = `# Notebook\n\n## Plan\nold plan\n\n## Runs\nfastqc on the reads\n\n${RUN}\n`;
+
+  /** The record page holding RECORD the way the page store writes it. */
+  async function recordPage() {
+    const g = galaxy();
+    const store = createPageRecordStore({ key: KEY, pageId: PAGE_ID });
+    setRecordStore(store);
+    await store.write(RECORD);
+    return { ...g, store, record: async () => (await store.read()).content };
+  }
+
+  it("puts back a run block a whole-page rewrite leaves out, in the section it was in", async () => {
+    const r = await recordPage();
+    const rewrite =
+      "# Notebook\n\n## Plan\nnew plan\n\n## Runs\nfastqc, then trimming\n\n## Notes\nn\n";
+    const result = await runOp("update_page", { page_id: PAGE_ID, content: rewrite });
+    expect(result.isError).toBe(false);
+    expect(await r.record()).toBe(
+      `# Notebook\n\n## Plan\nnew plan\n\n## Runs\nfastqc, then trimming\n\n${RUN}\n\n## Notes\nn\n`,
+    );
+    // It went up as Galaxy holds it: a carrier, not a fence Galaxy would refuse.
+    expect(r.body(PAGE_ID)).not.toContain("```orbit-job");
+  });
+
+  it("puts a block whose section the rewrite dropped at the end of the page", async () => {
+    const r = await recordPage();
+    const result = await runOp("update_page", {
+      page_id: PAGE_ID,
+      content: "# Notebook\n\nall new\n",
+    });
+    expect(result.isError).toBe(false);
+    expect(await r.record()).toBe(`# Notebook\n\nall new\n\n${RUN}\n`);
+  });
+
+  it("keeps the blocks in a section a section edit rewrites", async () => {
+    const r = await recordPage();
+    const result = await runOp("update_page", {
+      page_id: PAGE_ID,
+      section_heading: "## Runs",
+      section_content: "## Runs\nfastqc is still running\n",
+    });
+    expect(result.isError).toBe(false);
+    const after = await r.record();
+    expect(after).toContain(`## Runs\nfastqc is still running\n\n${RUN}`);
+    expect(after.split("```orbit-job")).toHaveLength(2);
+  });
+
+  it("leaves a block the write carries as the page holds it where it is, once", async () => {
+    const r = await recordPage();
+    const carried = r.body(PAGE_ID).replace("old plan", "new plan");
+    const result = await runOp("update_page", { page_id: PAGE_ID, content: carried });
+    expect(result.isError).toBe(false);
+    expect(await r.record()).toBe(RECORD.replace("old plan", "new plan"));
+  });
+
+  it("refuses a write whose copy of a block differs from the record's, and writes nothing", async () => {
+    const r = await recordPage();
+    const before = r.body(PAGE_ID);
+    const altered = orbitToGalaxyMarkdown(RECORD.replace("in_progress", "completed"));
+    const result = await runOp("update_page", { page_id: PAGE_ID, content: altered });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.message).toMatch(/typed/);
+    expect(result.structuredContent.message).toMatch(/leave them out/);
+    expect(r.body(PAGE_ID)).toBe(before);
+  });
+
+  it("refuses a block the write adds, even one shaped like the record's", async () => {
+    const r = await recordPage();
+    const before = r.body(PAGE_ID);
+    const extra = orbitToGalaxyMarkdown(
+      `${RECORD}\n${RUN.replace("abc0000000000001", "abc0000000000002")}\n`,
+    );
+    const result = await runOp("update_page", { page_id: PAGE_ID, content: extra });
+    expect(result.isError).toBe(true);
+    expect(r.body(PAGE_ID)).toBe(before);
+    // A second copy of the record's own block is one it adds too.
+    const twice = orbitToGalaxyMarkdown(`${RECORD}\n${RUN}\n`);
+    expect((await runOp("update_page", { page_id: PAGE_ID, content: twice })).isError).toBe(true);
+    expect(r.body(PAGE_ID)).toBe(before);
+  });
+
+  it("puts a block back with its run summary, and without it when Galaxy refuses the summary", async () => {
+    const pages = new Map<string, string>([[PAGE_ID, ""]]);
+    let refuseSummaries = false;
+    const g = recordGalaxy(({ method, path, body }) => {
+      if (path === "/api/jobs/abc0000000000001") return json({ id: "abc0000000000001" });
+      const id = path.match(/^\/api\/pages\/([^/]+)$/)?.[1];
+      if (!id || !pages.has(id)) return json({ err_msg: "not found" }, 404);
+      if (method === "PUT" && typeof body?.content === "string") {
+        if (refuseSummaries && body.content.includes("```galaxy")) {
+          return json({ err_msg: "bad directive" }, 400);
+        }
+        pages.set(id, body.content);
+      }
+      return json({ id, content_format: "markdown", content_editor: pages.get(id) });
+    });
+    const store = createPageRecordStore({ key: KEY, pageId: PAGE_ID });
+    setRecordStore(store);
+    await store.write(RECORD);
+    const rewrite = "# Notebook\n\n## Runs\nrunning\n";
+    expect((await runOp("update_page", { page_id: PAGE_ID, content: rewrite })).isError).toBe(
+      false,
+    );
+    expect(pages.get(PAGE_ID)).toContain("job_parameters(job_id=abc0000000000001)");
+    expect((await store.read()).content).toBe(`${rewrite.trimEnd()}\n\n${RUN}\n`);
+
+    refuseSummaries = true;
+    const again = "# Notebook\n\n## Runs\nstill running\n";
+    expect((await runOp("update_page", { page_id: PAGE_ID, content: again })).isError).toBe(false);
+    expect(pages.get(PAGE_ID)).not.toContain("```galaxy");
+    expect((await store.read()).content).toBe(`${again.trimEnd()}\n\n${RUN}\n`);
+    expect(g.filter((s) => s.method === "PUT")).toHaveLength(4);
+  });
+
+  it("puts a block back under its run summary when the write keeps the summary but not the block", async () => {
+    const pages = new Map<string, string>([[PAGE_ID, ""]]);
+    recordGalaxy(({ method, path, body }) => {
+      if (path === "/api/jobs/abc0000000000001") return json({ id: "abc0000000000001" });
+      const id = path.match(/^\/api\/pages\/([^/]+)$/)?.[1];
+      if (!id || !pages.has(id)) return json({ err_msg: "not found" }, 404);
+      if (method === "PUT" && typeof body?.content === "string") pages.set(id, body.content);
+      return json({ id, content_format: "markdown", content_editor: pages.get(id) });
+    });
+    const store = createPageRecordStore({ key: KEY, pageId: PAGE_ID });
+    setRecordStore(store);
+    await store.write(RECORD);
+    // The page as get_page shows it, with the hidden block's line taken out and its summary kept.
+    const shown = pages.get(PAGE_ID)!;
+    const content = shown
+      .split("\n")
+      .filter((line) => !line.startsWith("[orbit-job:"))
+      .join("\n")
+      .replace("old plan", "new plan");
+    expect((await runOp("update_page", { page_id: PAGE_ID, content })).isError).toBe(false);
+    expect(pages.get(PAGE_ID)!.split("job_parameters(")).toHaveLength(2);
+    expect(pages.get(PAGE_ID)).toBe(shown.replace("old plan", "new plan"));
+    expect((await store.read()).content).toBe(RECORD.replace("old plan", "new plan"));
+  });
+
+  it("writes nothing when the record can't be read to keep its blocks", async () => {
+    const r = await recordPage();
+    const before = r.body(PAGE_ID);
+    setRecordStore({
+      ...r.store,
+      keepBlocks: async () => {
+        throw new Error("Galaxy answered 503");
+      },
+    });
+    const result = await runOp("update_page", { page_id: PAGE_ID, content: "# Notebook\n" });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.message).toMatch(/couldn't be read.*nothing was written/);
+    expect(r.body(PAGE_ID)).toBe(before);
+  });
+
+  it("leaves another page's write as sent", async () => {
+    const r = await recordPage();
+    const result = await runOp("update_page", { page_id: OTHER_PAGE, content: "# Other\n" });
+    expect(result.isError).toBe(false);
+    expect(r.body(OTHER_PAGE)).toBe("# Other\n");
   });
 });
 

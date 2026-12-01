@@ -84,6 +84,17 @@ export interface RecordStore {
    */
   readonly unavailable?: string;
   /**
+   * Page only: an update_page write to the record page with the typed blocks it would drop put
+   * back, read from the page as it is now and in the form the page holds them, or why the write
+   * is refused (see keepRecordBlocks). `plain` is the same write without the blocks' visible run
+   * summaries, for a Galaxy that refuses the page with them.
+   */
+  keepBlocks?(
+    args: Record<string, unknown>,
+  ): Promise<
+    { args: Record<string, unknown>; plain: Record<string, unknown> } | { refusal: string }
+  >;
+  /**
    * Backend change feed (file: chokidar, own writes included; page: own writes
    * only). Returns unsubscribe; the last unsubscribe releases the watcher.
    */

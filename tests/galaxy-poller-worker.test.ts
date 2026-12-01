@@ -31,6 +31,10 @@ import {
   terminalEventKey,
 } from "../extensions/orbit/submission-ledger";
 import { profileFromEnv, setCapabilityProfile } from "../shared/capability-profile.js";
+import { setGalaxyTransport } from "../extensions/orbit/galaxy-api.js";
+import { setRecordStore } from "../extensions/orbit/record-store";
+import { createPageRecordStore } from "../extensions/orbit/record-store-page";
+import { json, recordGalaxy, runOp } from "./galaxy-test-helpers";
 
 const mockJob = vi.mocked(galaxyGetJobDetails);
 const common = {
@@ -68,6 +72,8 @@ describe("the poller under the browser worker", () => {
     setCaptureTickHook(null);
     setCapabilityProfile(null);
     setSubmissionLedger(null);
+    setRecordStore(null);
+    setGalaxyTransport(null);
     resetState();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -222,6 +228,35 @@ describe("the poller under the browser worker", () => {
     setNotebookPath(nb);
     startGalaxyPoller(notify, resume);
     expect((await pollGalaxyNow()).transitions.map((t) => t.key)).toEqual([KEY]);
+  });
+
+  it("still watches a live run after the model rewrites the record page without its block", async () => {
+    // The browser's record is a Galaxy page, and the model rewrites it with update_page.
+    const PAGE = "5a1cde2f3b4c5d6e";
+    const pages = new Map<string, string>([[PAGE, ""]]);
+    recordGalaxy(({ method, path, body }) => {
+      const id = path.match(/^\/api\/pages\/([^/]+)$/)?.[1];
+      if (!id || !pages.has(id)) return json({ err_msg: "not found" }, 404);
+      if (method === "PUT" && typeof body?.content === "string") pages.set(id, body.content);
+      return json({ id, content_format: "markdown", content_editor: pages.get(id) });
+    });
+    const store = createPageRecordStore({ key: nb, pageId: PAGE });
+    setRecordStore(store);
+    await store.write(`# Notebook\n\n## Runs\n\n${renderJobYaml({ ...common, jobId: "job-1" })}`);
+    mockJob.mockImplementation(async (id) => jobDetails(id, "running"));
+    startGalaxyPoller(notify, resume);
+    expect(await pollGalaxyNow()).toMatchObject({ inProgress: 1 });
+
+    const rewrite = await runOp("update_page", {
+      page_id: PAGE,
+      content: "# Notebook\n\n## Runs\nfastqc is running on the reads\n",
+    });
+    expect(rewrite.isError).toBe(false);
+    expect(await pollGalaxyNow()).toMatchObject({ inProgress: 1 });
+    expect(findJobBlocks((await store.read()).content).map((j) => j.status)).toEqual([
+      "in_progress",
+    ]);
+    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining("is gone"), "warning");
   });
 });
 

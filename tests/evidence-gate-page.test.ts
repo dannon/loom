@@ -129,6 +129,18 @@ describe("update_page under a page record", () => {
     ]);
   });
 
+  it("judges a rewrite that leaves the run's block out against the block the record holds", async () => {
+    // The page write puts the record's run blocks back, so leaving one out can't hide a run that
+    // contradicts the tick: the gate reads the blocks from the record as it stands.
+    setRecordStore(pageStore());
+    const verdict = await gate()("update_page", {
+      page_id: PAGE_ID,
+      content: PLAN.replace(`- [ ] ${STEP2}`, `- [x] ${STEP2}`),
+    });
+    expect(verdict?.block).toBe(true);
+    expect(verdict?.reason).toMatch(/in_progress/);
+  });
+
   it("adjudicates a section edit against the section it rewrites", async () => {
     setRecordStore(pageStore());
     const verdict = await gate()("update_page", {

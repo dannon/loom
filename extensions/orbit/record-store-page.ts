@@ -22,6 +22,7 @@ import { getPage, updatePage, type GalaxyPage } from "./galaxy-pages-api";
 import {
   galaxyDirectiveValidators,
   galaxyMarkdownToOrbit,
+  keepRecordBlocks,
   orbitToGalaxyMarkdown,
   orbitToGalaxyMarkdownRich,
   type DirectiveValidators,
@@ -193,6 +194,19 @@ export function createPageRecordStore(opts: {
     async open() {
       if (pageId !== undefined) return false;
       return (await boundPage()).made;
+    },
+
+    async keepBlocks(args) {
+      const stored = pageId === undefined ? "" : galaxyMarkdownToOrbit(body(await getPage(pageId)));
+      const plain = keepRecordBlocks(stored, args, orbitToGalaxyMarkdown);
+      if ("refusal" in plain) return plain;
+      if (plain.restored.length === 0) return { args, plain: args };
+      const summarized = new Map<string, string>();
+      for (const block of plain.restored) {
+        summarized.set(block, await orbitToGalaxyMarkdownRich(block, validators));
+      }
+      const rich = keepRecordBlocks(stored, args, (block) => summarized.get(block) ?? block);
+      return "refusal" in rich ? rich : { args: rich.args, plain: plain.args };
     },
 
     onChange(cb) {

@@ -297,8 +297,8 @@ function unrenderable(field: string, text: unknown, pageId?: unknown): string | 
   if (pageId !== undefined && recordPageStore(pageId) && TYPED_FENCE.test(String(text))) {
     return (
       `Refused: ${field} holds one of the record's typed blocks (a \`\`\`orbit-... fence). ` +
-      `Orbit writes those itself; leave them out of update_page, and record a run with ` +
-      `galaxy_job_record or galaxy_invocation_record instead.`
+      `Orbit writes those itself and puts back any a write leaves out, so leave them out of ` +
+      `update_page, and record a run with galaxy_job_record or galaxy_invocation_record instead.`
     );
   }
   return `Refused: ${field} holds a block Galaxy won't accept. ${problem}`;
@@ -393,6 +393,50 @@ function onNotebookPage(args: GalaxyOpArgs): GalaxyOpArgs {
   return pageId === undefined ? args : { ...args, page_id: pageId };
 }
 
+/** A write the policy refuses after the checks have run, in the envelope a check's refusal gets. */
+const refusedWrite = (message: string) => ({
+  data: undefined,
+  success: false as const,
+  message,
+  errorKind: "validation" as const,
+});
+
+/**
+ * Sends a write to the record page with the run blocks it would drop put back, read from the
+ * record under the lock the poller writes it under. Without its blocks' run summaries when Galaxy
+ * refuses the page with them, as the page store's own writes fall back.
+ */
+async function withRunBlocks<T>(
+  store: RecordStore,
+  args: GalaxyOpArgs,
+  send: (args: GalaxyOpArgs) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (!store.keepBlocks) return send(args);
+  if (typeof args.content !== "string" && typeof args.section_content !== "string") {
+    return send(args);
+  }
+  let kept: Awaited<ReturnType<NonNullable<RecordStore["keepBlocks"]>>>;
+  try {
+    kept = await store.keepBlocks(args);
+  } catch (err) {
+    rethrowIfAborted(signal);
+    const why = err instanceof Error ? err.message : String(err);
+    return refusedWrite(
+      `Refused: the notebook page couldn't be read to keep its run blocks, so nothing was ` +
+        `written (${why.replace(/\.$/, "")}). Try the write again.`,
+    ) as T;
+  }
+  if ("refusal" in kept) return refusedWrite(kept.refusal) as T;
+  if (kept.args === args) return send(args);
+  const env = await send(kept.args);
+  const { success, errorKind } = (env ?? {}) as { success?: unknown; errorKind?: unknown };
+  const summarized =
+    kept.args.content !== kept.plain.content ||
+    kept.args.section_content !== kept.plain.section_content;
+  return success === false && errorKind === "validation" && summarized ? send(kept.plain) : env;
+}
+
 /**
  * Keyed by operation name. These are the brain's own checks; Galaxy's server validation stays
  * the backstop for anything they do not cover.
@@ -443,15 +487,19 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
       );
     },
     around: async (call, args, { signal }) => {
+      const store = madeFor.get(args) ?? recordPageStore(args.page_id);
       const run = async () => {
         const target = onNotebookPage(args);
         const sent = await againstCurrent(target, signal);
-        return shownPage(await call(sent === args ? undefined : sent), target);
+        const send = (to: GalaxyOpArgs) => call(to === args ? undefined : to);
+        return shownPage(
+          await (store ? withRunBlocks(store, sent, send, signal) : send(sent)),
+          target,
+        );
       };
       // The bridge reads the page and then writes it. On the record page the poller writes
       // under this lock, so holding it closes that window; a file record has no page id. The
       // lock ends with the deadline, not with a request that may never come back.
-      const store = madeFor.get(args) ?? recordPageStore(args.page_id);
       return store ? withRecordLock(store.key, () => untilAborted(signal, run)) : run();
     },
   },

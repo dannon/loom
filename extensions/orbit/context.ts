@@ -845,8 +845,9 @@ notebook file, and no Edit or Write tool.`,
       `- **\`content\` replaces the whole page.** Reach for it only to restructure the notebook,
   and then send the existing content with your addition merged in, never the new part alone --
   passing only the new text discards everything already recorded.`,
-      `- **Leave the typed \`\`\`orbit-... blocks to Orbit.** It writes the run blocks itself; a page
-  write that carries one is refused.`,
+      `- **Leave the typed \`\`\`orbit-... blocks to Orbit.** It writes the run blocks itself and
+  keeps them: a write that leaves one out gets it put back where it was, so never copy them, and
+  a write that adds or changes one is refused.`,
     ],
     visibility: `The notebook's current contents are surfaced to you at the start of every
 turn as a separate project-data message (head + tail for a long notebook),

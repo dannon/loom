@@ -18,7 +18,7 @@ const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
  * @param {string[]} lines
  * @returns {{ heading: string, level: number, start: number, end: number }[]}
  */
-function headingSpans(lines) {
+export function headingSpans(lines) {
   /** @type {{ heading: string, level: number, start: number, end: number }[]} */
   const spans = [];
   /** @type {string | null} */
