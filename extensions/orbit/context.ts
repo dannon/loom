@@ -142,7 +142,7 @@ function pageNotebookExcerpt(
   if (store.pageId === undefined) {
     // A read-only launch isn't given update_page and keeps no record.
     if (galaxyReadOnly()) {
-      return "\n## Notebook (project log)\n\nThis conversation has no notebook page yet.\n";
+      return "\n## Notebook (project log)\n\nThis read-only conversation keeps no notebook page.\n";
     }
     if (store.unavailable) {
       return `

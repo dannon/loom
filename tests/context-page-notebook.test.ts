@@ -118,6 +118,9 @@ describe("the prompt under a page record", () => {
     expect(systemPrompt).not.toContain("Edit/Write");
     expect(systemPrompt).toContain("keeps no notebook");
     expect(notebook).not.toContain("update_page");
+    // Never "yet": a read-only conversation never gets one.
+    expect(notebook).not.toContain("yet");
+    expect(notebook).toContain("keeps no notebook page");
   });
 
   it("keeps the desktop's words under a file record", async () => {
