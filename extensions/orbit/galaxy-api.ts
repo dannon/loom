@@ -9,6 +9,7 @@ import {
   createGalaxyContext,
   GalaxyConnectionError,
   GalaxyError,
+  GalaxyNotFoundError,
   getDatasetDetails,
   getInvocations,
   type GalaxyContext,
@@ -518,7 +519,8 @@ export function galaxyOpsContext(signal?: AbortSignal): GalaxyContext | null {
  * failure becomes the GalaxyApiError galaxyGet throws -- same status, same
  * message, built from the same raw body -- and a request that never got a
  * reply (a refused redirect, an abort, a dead network) rethrows what fetch
- * threw, which galaxy-ops had wrapped.
+ * threw, which galaxy-ops had wrapped. An id galaxy-ops refused unsent reads
+ * as the 404 Galaxy would have answered, so callers still treat it as gone.
  */
 function asOrbitFailure(err: unknown): unknown {
   if (!(err instanceof GalaxyError)) return err;
@@ -526,6 +528,7 @@ function asOrbitFailure(err: unknown): unknown {
   if (http && http.status !== null) {
     return new GalaxyApiError(http.status, http.bodyText, http.reason ?? "");
   }
+  if (err instanceof GalaxyNotFoundError && !http) return new GalaxyApiError(404, err.message, "");
   if (err instanceof GalaxyConnectionError && err.cause !== undefined) return err.cause;
   return err;
 }

@@ -4,7 +4,9 @@ import {
   galaxyOpsContext,
   resetGalaxyOpsVersion,
   galaxyCredentials,
+  GalaxyApiError,
   galaxyGet,
+  galaxyGetInvocation,
   galaxyGetJobDetails,
   galaxyListHistoryJobs,
   getGalaxyConfig,
@@ -235,6 +237,15 @@ describe("job details and listing requests", () => {
       offset: "100",
       order_by: "create_time",
     });
+  });
+
+  // galaxy-ops refuses a malformed id before sending it; callers that treat a 400 or 404 as
+  // "gone" must still see one, as they did when Galaxy itself answered.
+  it("reads an invocation id galaxy-ops refuses unsent as Galaxy's not-found", async () => {
+    const err = await galaxyGetInvocation("inv-1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GalaxyApiError);
+    expect((err as GalaxyApiError).status).toBe(404);
+    expect(seen.filter((u) => u.includes("/invocations"))).toEqual([]);
   });
 
   it("knows a Galaxy id from a path segment", () => {
