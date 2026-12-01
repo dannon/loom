@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { truncateMiddle, utf8ByteLength } from "../shared/truncate-middle.js";
 
-// The port has to cut exactly where pi did. pi 1.7 dropped its truncateMiddle, so the reference is
-// pi 1.4.0's output for these exact inputs, recorded once in the fixture.
+// The port has to cut exactly where pi did. pi 1.7 moved its truncateMiddle into pi-mcp as a private
+// helper, reachable only through limitMcpContent at its fixed 20 KiB cap, so the reference is pi
+// 1.4.0's output for these exact inputs, recorded once in the fixture.
 type Result = ReturnType<typeof truncateMiddle>;
 type Row = [content: string, truncated: boolean, removedChars: number];
 const PI = JSON.parse(

@@ -1,6 +1,7 @@
-// Byte-bounded head + tail cut of tool output, the same cut pi 1.1.0 makes for its own tool results
-// (`dist/core/tools/truncate.js` truncateMiddle). Ported over TextEncoder rather than imported: that
-// file is a deep dist import, and it uses Node's byte buffers, which the browser worker lacks.
+// Byte-bounded head + tail cut of tool output, the same cut pi makes: pi 1.1-1.4 in
+// `dist/core/tools/truncate.js` truncateMiddle, and pi 1.7 for MCP results only, privately in
+// `@earendil-works/pi-mcp` behind limitMcpContent. Ported over TextEncoder rather than imported: pi's
+// copy isn't exported, and it uses Node's byte buffers, which the browser worker lacks.
 
 const encoder = new TextEncoder();
 // ignoreBOM keeps a leading U+FEFF in the head or tail, as pi's Node decode does.
