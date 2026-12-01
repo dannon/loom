@@ -42,11 +42,7 @@ const opsVersion = (
 /** Galaxy tools Loom adds beside the operations, and the operations it replaces with its own. */
 const LOOM_BRIDGING = {
   tools: ["galaxy_read_output"],
-  wraps: [
-    "update_page(level-aware section edit)",
-    "list_jobs(one history, paged)",
-    "get_job_logs(state, exit_code, uncut)",
-  ],
+  wraps: ["update_page(level-aware section edit)", "list_jobs(one history, paged)"],
 };
 
 /** Parameters and tools Orbit lacks until galaxy-ops ships them: none since galaxy-ops 0.5.0. */

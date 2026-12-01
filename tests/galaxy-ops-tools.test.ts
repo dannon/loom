@@ -455,16 +455,16 @@ describe("the default source", () => {
   });
 
   // Every tool is described in galaxy-ops' own words for its operation, update_page included
-  // (its bridge words only its section fields); the two job ops Orbit keeps its own tool for are
+  // (its bridge words only its section fields); list_jobs, which Orbit keeps its own tool for, is
   // described in Orbit's words.
-  it("describes each tool in galaxy-ops' words, and Orbit's job tools in Orbit's", () => {
+  it("describes each tool in galaxy-ops' words, and Orbit's list_jobs in Orbit's", () => {
     const tools = new Map(
       createGalaxyOpsToolSource()
         .tools()
         .map((t) => [t.name, t]),
     );
     const ownFields = ["update_page"];
-    const replaced = ["list_jobs", "get_job_logs"];
+    const replaced = ["list_jobs"];
     for (const o of OPS) {
       const said = spellParamNames(describeOperation(o), o.input, snake);
       const description = tools.get(o.name)!.description;

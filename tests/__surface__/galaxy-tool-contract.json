@@ -81,11 +81,7 @@
   "orbitOnly": ["get_job_logs", "get_user_tool", "list_jobs"],
   "orbitBridging": {
     "tools": ["galaxy_read_output"],
-    "wraps": [
-      "update_page(level-aware section edit)",
-      "list_jobs(one history, paged)",
-      "get_job_logs(state, exit_code, uncut)"
-    ]
+    "wraps": ["update_page(level-aware section edit)", "list_jobs(one history, paged)"]
   },
   "upstreamPending": [],
   "browserPending": ["get_job_logs", "get_user_tool", "list_jobs"],

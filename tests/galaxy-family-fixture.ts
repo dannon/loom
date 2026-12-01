@@ -1,8 +1,8 @@
 import { bareFamily } from "../shared/galaxy-tool-family.js";
 
 /**
- * The Galaxy tool names Orbit registers by default: galaxy-ops' Node entry, whose list_jobs,
- * get_job_logs and update_page Orbit replaces under the same names. Listed rather than built from
+ * The Galaxy tool names Orbit registers by default: galaxy-ops' Node entry, whose list_jobs and
+ * update_page Orbit replaces under the same names. Listed rather than built from
  * createGalaxyOpsToolSource so a test that mocks a module the source imports can still name the
  * family; galaxy-tool-source.test.ts holds the two equal.
  */

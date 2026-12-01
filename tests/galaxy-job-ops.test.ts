@@ -3,10 +3,12 @@ import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import {
   describeOperation,
   getJobDetailsOp,
+  getJobLogsOp,
   runWithEnvelope,
   spellParamNames,
 } from "@galaxyproject/galaxy-ops";
 import { galaxyOpsContext, setGalaxyTransport } from "../extensions/orbit/galaxy-api";
+import { galaxyOutputStore } from "../extensions/orbit/galaxy-output-store";
 import { renderOperation, snake } from "../extensions/orbit/galaxy-ops-tools";
 import { json, opsTool, recordGalaxy, runOp, type SeenRequest } from "./galaxy-test-helpers";
 
@@ -214,21 +216,23 @@ describe("list_jobs", () => {
   });
 });
 
+// galaxy-ops 0.5.0 reads a job's logs itself, so Orbit's bridge is gone and these pin its op as
+// Orbit's tool offers it: the six log fields only (state and exit code are get_job_details'), each
+// cut to log_bytes head and tail, with Orbit's spill still under it.
 describe("get_job_logs", () => {
-  it("reads the job in full and returns only the logs the server sent", async () => {
+  it("reads the job in full and returns only the log fields the server sent", async () => {
     const seen = recordGalaxy(() => json({ ...JOB_RECORD, params: { input: "x" } }));
     const result = await runOp("get_job_logs", { job_id: JOB });
     expect(seen.map((s) => s.path)).toEqual([`/api/jobs/${JOB}`]);
     expect(seen[0].query.get("full")).toBe("true");
+    expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({
       success: true,
-      message: `Retrieved logs for job '${JOB}'`,
+      message: `Retrieved job logs for job '${JOB}'`,
     });
-    // job_stderr is absent from the reply, so it is absent here rather than empty.
+    // No state, exit code or job id: get_job_details answers those. job_stderr is absent from
+    // the reply, so it is absent here rather than empty.
     expect(result.structuredContent.data).toEqual({
-      job_id: JOB,
-      state: "error",
-      exit_code: 1,
       stdout: "",
       stderr: "wc: input: No such file",
       tool_stdout: "",
@@ -237,10 +241,62 @@ describe("get_job_logs", () => {
     });
   });
 
-  it("refuses a job id that is not one before asking Galaxy", async () => {
-    const seen = recordGalaxy(() => json(JOB_RECORD));
-    const result = await runOp("get_job_logs", { job_id: "." });
-    expect(seen).toEqual([]);
-    expect(result.structuredContent.errorKind).toBe("validation");
+  it("drops a log the job has not written yet", async () => {
+    recordGalaxy(() => json({ ...JOB_RECORD, tool_stderr: null, job_stdout: null }));
+    const result = await runOp("get_job_logs", { job_id: JOB });
+    expect(Object.keys(result.structuredContent.data as object).sort()).toEqual([
+      "stderr",
+      "stdout",
+      "tool_stdout",
+    ]);
+  });
+
+  it("keeps a long log's head and tail within log_bytes, and all of it at 0", async () => {
+    const lines = Array.from({ length: 2000 }, (_, i) => `line ${i}`).join("\n");
+    recordGalaxy(() => json({ ...JOB_RECORD, tool_stderr: lines }));
+    const cut = (await runOp("get_job_logs", { job_id: JOB, log_bytes: 1024 })).structuredContent
+      .data as Record<string, string>;
+    expect(cut.tool_stderr.startsWith("line 0\n")).toBe(true);
+    expect(cut.tool_stderr.endsWith("line 1999")).toBe(true);
+    expect(cut.tool_stderr).toMatch(/\[\.\.\. \d+ of \d+ bytes omitted \.\.\.\]/);
+    expect(new TextEncoder().encode(cut.tool_stderr).length).toBeLessThan(1024 + 64);
+    const whole = (await runOp("get_job_logs", { job_id: JOB, log_bytes: 0 })).structuredContent
+      .data as Record<string, string>;
+    expect(whole.tool_stderr).toBe(lines);
+  });
+
+  it("spills an uncut answer too large to show whole", async () => {
+    const big = "x".repeat(30 * 1024);
+    recordGalaxy(() => json({ ...JOB_RECORD, tool_stderr: big }));
+    const result = await runOp("get_job_logs", { job_id: JOB, log_bytes: 0 });
+    const outputId = result.details.galaxy.outputId;
+    expect(typeof outputId).toBe("string");
+    expect(galaxyOutputStore().get(outputId!)).toContain(big);
+    expect(result.content[0].text).toContain("galaxy_read_output");
+  });
+
+  it.each([".", "../histories", "not-hex!"])(
+    "refuses job_id %j before asking Galaxy",
+    async (jobId) => {
+      const seen = recordGalaxy(() => json(JOB_RECORD));
+      const result = await runOp("get_job_logs", { job_id: jobId });
+      expect(seen).toEqual([]);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ success: false, errorKind: "not_found" });
+      expect(result.structuredContent.message).toContain("Nothing was sent to Galaxy");
+    },
+  );
+
+  it("is galaxy-ops' read-only tool, described and shaped as galaxy-ops renders it", () => {
+    const t = opsTool("get_job_logs");
+    expect(t.annotations).toEqual({ readOnlyHint: true, destructiveHint: false });
+    expect(t.description).toBe(
+      spellParamNames(describeOperation(getJobLogsOp), getJobLogsOp.input, snake),
+    );
+    expect(t.parameters).toEqual(renderOperation(getJobLogsOp).parameters);
+    expect(Object.keys((t.parameters as { properties: object }).properties)).toEqual([
+      "job_id",
+      "log_bytes",
+    ]);
   });
 });

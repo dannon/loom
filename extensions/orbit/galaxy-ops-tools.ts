@@ -28,7 +28,7 @@ import {
   spellParamNames,
   type AnyOperation,
 } from "@galaxyproject/galaxy-ops";
-import { getJobLogsBridge, listJobsBridge } from "./galaxy-job-ops";
+import { listJobsBridge } from "./galaxy-job-ops";
 import { permanentHttpKind } from "./galaxy-failure";
 import { GALAXY_OP_POLICY, type GalaxyOpArgs, type GalaxyOpPolicy } from "./galaxy-op-policy";
 import { inspectOutput, type OutputQuery } from "./galaxy-output";
@@ -310,7 +310,7 @@ export interface GalaxyBridge {
 }
 
 /** Bridges that replace an operation the entry has, under the same name. */
-const WIDENED: readonly GalaxyBridge[] = [updatePageBridge, listJobsBridge, getJobLogsBridge];
+const WIDENED: readonly GalaxyBridge[] = [updatePageBridge, listJobsBridge];
 /**
  * Bridges with a name galaxy-ops lacks, registered after the operations. When galaxy-ops ships
  * one, registration refuses the duplicate name, which is the cue to delete or widen the bridge.
