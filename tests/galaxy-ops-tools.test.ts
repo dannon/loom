@@ -363,6 +363,16 @@ describe("running an operation", () => {
       "a 300, which the guard does not follow",
       () => new Response(null, { status: 300, headers: { location: "/elsewhere" } }),
     ],
+    [
+      // The browser's keyed request: fetch hands back status 0 and no headers. galaxy-ops refuses
+      // it with no http facts, so Orbit can only know it by galaxy-ops' wording.
+      "an opaque redirect",
+      () =>
+        Object.defineProperties(new Response(null), {
+          type: { value: "opaqueredirect" },
+          status: { value: 0 },
+        }),
+    ],
   ])("keeps %s a connection failure, in galaxy-ops' words", async (_name, reply) => {
     recordGalaxy(reply);
     const result = await toolFromOperation(op("get_collection_details")).execute(
