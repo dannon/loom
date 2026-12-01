@@ -269,13 +269,13 @@ describe("invocation reads end to end", () => {
     async function trackThenDelete(id: string, reply: Reply) {
       const notify = vi.fn();
       notebookWith(block(id));
-      fakeGalaxy({ [id]: reply });
+      const seen = fakeGalaxy({ [id]: reply });
       startGalaxyPoller(notify);
       stopGalaxyPoller();
       await pollGalaxyNow();
       writeFileSync(nbPath, "", "utf-8");
       await pollGalaxyNow();
-      return notify;
+      return { notify, seen };
     }
 
     function missingRows() {
@@ -289,7 +289,7 @@ describe("invocation reads end to end", () => {
     }
 
     it("warns when a block for a run still scheduling is deleted", async () => {
-      const notify = await trackThenDelete("0a01", {
+      const { notify } = await trackThenDelete("0a01", {
         kind: "invocation",
         state: "ready",
         steps: [[job("new")]],
@@ -299,11 +299,13 @@ describe("invocation reads end to end", () => {
     });
 
     it("says nothing when the deleted block's run had finished", async () => {
-      const notify = await trackThenDelete("0b01", {
+      const { notify, seen } = await trackThenDelete("0b01", {
         kind: "invocation",
         state: "scheduled",
         steps: [[job("ok")]],
       });
+      // Silence only means something if the run was actually read.
+      expect(seen.some((s) => new URL(s.url).pathname === "/api/invocations/0b01")).toBe(true);
       expect(notify).not.toHaveBeenCalledWith(expect.anything(), "warning");
       expect(missingRows()).toHaveLength(0);
     });
@@ -311,7 +313,7 @@ describe("invocation reads end to end", () => {
     it("warns when a scheduled run still has a job going (deliberate change)", async () => {
       // The old check never sent step_details, so it saw no jobs at all and read
       // this run as finished. With step details it sees the running job.
-      const notify = await trackThenDelete("0c01", {
+      const { notify } = await trackThenDelete("0c01", {
         kind: "invocation",
         state: "scheduled",
         steps: [[job("ok"), job("running")]],
