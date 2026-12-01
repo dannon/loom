@@ -681,6 +681,47 @@ describe("update_page on a conversation's notebook page that doesn't exist yet",
     expect(sent).toEqual([MADE]);
   });
 
+  it("holds the record lock for the first write, so a capture writing the new page goes first", async () => {
+    const g = notebookGalaxy();
+    let release!: () => void;
+    const held = withRecordLock(KEY, () => new Promise<void>((r) => (release = r)));
+    const update = runOp(
+      "update_page",
+      prepared({ section_heading: "## Plan", section_content: "## Plan\nA\n" }),
+    );
+    await vi.waitFor(() => expect(g.create).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(g.seen.filter((s) => s.method === "PUT")).toEqual([]);
+    release();
+    await held;
+    expect((await update).isError).toBe(false);
+    expect(g.pages.get(MADE)).toContain("## Plan\nA");
+  });
+
+  it("holds the lock of the record it made the page on, even after a switch", async () => {
+    notebookGalaxy();
+    const args = prepared({ content: "# Notebook\n" });
+    const { check, around } = GALAXY_OP_POLICY.update_page;
+    expect(await check!(args, { signal: signal() })).toBeUndefined();
+    setRecordStore(
+      createPageRecordStore({ key: "/conversations/c2/notebook.md", pageId: OTHER_PAGE }),
+    );
+    let release!: () => void;
+    const held = withRecordLock(KEY, () => new Promise<void>((r) => (release = r)));
+    const sent: unknown[] = [];
+    const write = around!(
+      async (to?: Record<string, unknown>) => void sent.push((to ?? args).page_id),
+      args,
+      { signal: signal() },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent).toEqual([]);
+    release();
+    await held;
+    await write;
+    expect(sent).toEqual([MADE]);
+  });
+
   it("leaves page_id out as sent with no notebook page to stand for", () => {
     // The desktop: no page record installed.
     expect(prepared({ content: "# A\n" }).page_id).toBeUndefined();
