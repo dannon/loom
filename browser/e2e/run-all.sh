@@ -54,7 +54,7 @@ GALAXY_ROOT=http://127.0.0.1:8099 LLM_PROVIDER=ollama LLM_ROOT=http://127.0.0.1:
 await http://localhost:5173/ 40 /tmp/olit-e2e-dev.log
 
 ran=""
-for d in confirm session reload tabs unsaved-changes approval-gate ratelimit visualization-artifact artifact-survives-switch artifact-restore-newest run-python; do
+for d in confirm session reload tabs unsaved-changes approval-gate ratelimit visualization-artifact artifact-survives-switch artifact-restore-newest run-python upgrade-notice; do
     ran="$ran $d"
     curl -sf -o /dev/null http://127.0.0.1:8099/__reset
     if LLM_CONTEXT_WINDOW=64000 node "olit/e2e/$d-drive.cjs" > "/tmp/olit-e2e-$d.log" 2>&1; then

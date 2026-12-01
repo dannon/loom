@@ -353,6 +353,24 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { jobState });
     }
     if (url.startsWith("/__pages")) return json(res, 200, { pages: [...pages.values()] });
+    // A page some earlier build left on a history, under its own id and slug.
+    if (url.startsWith("/__page?")) {
+        const params = new URL(url, "http://x").searchParams;
+        const now = new Date().toISOString().replace("Z", "");
+        const id = params.get("id");
+        pages.set(id, {
+            id,
+            slug: params.get("slug"),
+            title: params.get("title") || params.get("slug"),
+            history_id: params.get("history_id") || "h1",
+            content: params.get("content") || "",
+            content_editor: params.get("content") || "",
+            create_time: now,
+            update_time: now,
+            deleted: false,
+        });
+        return json(res, 200, pages.get(id));
+    }
     if (url.startsWith("/__visualizations")) return json(res, 200, { visualizations: [...visualizations.values()], writes: visualizationWrites });
     // Hand a saved visualization to another owner, or to none, as sharing it with this user leaves it.
     if (url.startsWith("/__owner")) {

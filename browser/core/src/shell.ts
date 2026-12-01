@@ -39,6 +39,7 @@ import { mountArtifactPane } from "./artifact-pane";
 import { mountUsageBar } from "./usage-bar";
 import { mountBuildStamp } from "./build-stamp";
 import { localTime } from "./galaxy-time";
+import { renderEarlier, type Earlier } from "./earlier-notice";
 import { createRetryNotice } from "./retry-notice";
 
 export type { ArtifactRenderer, ArtifactRenderers } from "./artifacts";
@@ -361,6 +362,8 @@ export async function mountOrbitBrowser(
 
   /** Said once ready, when the user chose to continue a record whose conversation is gone. */
   let continuing: string | undefined;
+  /** What the flavor's previous version left, said once ready. */
+  let earlier: Earlier | undefined;
 
   const agent = new AgentClient(
     (message) => {
@@ -419,6 +422,20 @@ export async function mountOrbitBrowser(
         if (continuing) {
           info(continuing);
         }
+        if (earlier) {
+          // What the previous version left: its conversations kept, its notebooks read-only.
+          const line = chat.addInfoMessage("");
+          const shown = renderEarlier(line, earlier, {
+            brand,
+            galaxyRoot: absolute(config.galaxy_root),
+            preferences: {
+              getItem: (key) => localStorage.getItem(key),
+              setItem: (key, value) => localStorage.setItem(key, value),
+            },
+          });
+          if (!shown) line.remove();
+          earlier = undefined;
+        }
         info(
           launch.saved
             ? "Ready."
@@ -436,6 +453,9 @@ export async function mountOrbitBrowser(
         // What the brain said outside a turn: a slash command's answer, a progress or Galaxy note.
         if (message.level === "error") chat.addErrorMessage(message.text);
         else info(message.text);
+      } else if (message.type === "earlier") {
+        // Shown once ready: the conversation's snapshot clears the chat before then.
+        earlier = message;
       } else if (message.type === "recoverable") {
         // The browser kept nothing of a session here; the user says which, if any, this is.
         const line = info(

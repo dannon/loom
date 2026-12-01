@@ -53,6 +53,8 @@ request off 127.0.0.1.
 - `/__reset` restores a fresh Galaxy; `run-all.sh` calls it before every drive.
 - `/__script?name=…` selects the scripted model responses.
 - `/__galaxy?up=0|1`, `/__job?state=…`, `/__slow?ms=…` (a slow boot) set what Galaxy answers.
+- `/__page?id=…&slug=…&title=…&history_id=…&content=…` puts a page on a history under its own
+  id and slug, as an earlier build left it.
 - `/__seen`, `/__pages`, `/__visualizations` report what the agent sent, so "declining sends
   nothing to Galaxy" is an assertion about the network rather than the UI. `/__seen` lists the
   tools each model request declared, by name.
