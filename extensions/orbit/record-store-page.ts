@@ -18,7 +18,13 @@
  */
 
 import { getPage, updatePage, type GalaxyPage } from "./galaxy-pages-api";
-import { galaxyMarkdownToOrbit, orbitToGalaxyMarkdown } from "./galaxy-markdown-adapter";
+import {
+  galaxyDirectiveValidators,
+  galaxyMarkdownToOrbit,
+  orbitToGalaxyMarkdownRich,
+  type DirectiveValidators,
+  type IdValidator,
+} from "./galaxy-markdown-adapter";
 import { pageContentHash } from "../../shared/page-content-hash.js";
 import {
   EMPTY_RECORD_VERSION,
@@ -26,6 +32,23 @@ import {
   type RecordStore,
   type RecordVersion,
 } from "./record-store";
+
+/**
+ * A validator that remembers the ids Galaxy confirmed, so a record written on every poll asks
+ * once per run rather than once per write. An id it refused is asked again: the answer may have
+ * been a dropped connection.
+ */
+function remembering(validator: IdValidator): IdValidator {
+  const known = new Set<string>();
+  return {
+    async isValid(id) {
+      if (known.has(id)) return true;
+      const valid = await validator.isValid(id);
+      if (valid) known.add(id);
+      return valid;
+    },
+  };
+}
 
 /** `content` is the embed-expanded render; `content_editor` is the source the agent edits. */
 const body = (page: GalaxyPage): string => page.content_editor || page.content || "";
@@ -52,6 +75,12 @@ export function createPageRecordStore(opts: {
   // making another.
   let unbound: string | undefined;
   const subscribers = new Set<(content: string) => void>();
+  // The typed blocks go up as hidden carriers; a run's block also gets the visible directive the
+  // desktop's page push writes, so someone reading the page in Galaxy sees the run's outputs.
+  const validators: DirectiveValidators = {
+    invocation: remembering(galaxyDirectiveValidators.invocation),
+    job: remembering(galaxyDirectiveValidators.job),
+  };
 
   async function stat(): Promise<RecordVersion | null> {
     if (pageId === undefined) return EMPTY_RECORD_VERSION;
@@ -101,6 +130,8 @@ export function createPageRecordStore(opts: {
     },
 
     async write(content, expect) {
+      // Before the version check, so the Galaxy lookups don't widen its window.
+      const stored = await orbitToGalaxyMarkdownRich(content, validators);
       if (pageId === undefined) {
         if (expect !== undefined && expect !== EMPTY_RECORD_VERSION) {
           throw new NotebookChangedError(key);
@@ -117,7 +148,7 @@ export function createPageRecordStore(opts: {
       // record no longer describes it.
       if (!made && expect === EMPTY_RECORD_VERSION) throw new NotebookChangedError(key);
       await updatePage(target, {
-        content: orbitToGalaxyMarkdown(content),
+        content: stored,
         content_format: "markdown",
         edit_source: "agent",
       });

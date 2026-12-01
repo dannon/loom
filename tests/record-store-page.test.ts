@@ -347,3 +347,43 @@ describe("stores by key under a page record", () => {
 });
 
 const readBack = async (key: string) => (await recordStore(key).read()).content;
+
+describe("what a person reading the page in Galaxy sees", () => {
+  const INVOCATION = "f2db41e1fa331b3e";
+  const RUN = [
+    "# Analysis",
+    "",
+    "```loom-invocation",
+    `invocation_id: ${INVOCATION}`,
+    "status: in_progress",
+    "```",
+    "",
+  ].join("\n");
+
+  it("shows a recorded run's outputs above its carrier, and reads back exactly what was written", async () => {
+    const galaxy = galaxyPages((req) =>
+      req.path === `/api/invocations/${INVOCATION}` ? json({ id: INVOCATION }) : json({}),
+    );
+    galaxy.pages.set("p1", "");
+    const store = createPageRecordStore({ key: "/pages/a/notebook.md", pageId: "p1" });
+    await store.write(RUN);
+    const stored = galaxy.pages.get("p1")!;
+    expect(stored).toContain(
+      `\`\`\`galaxy\ninvocation_outputs(invocation_id=${INVOCATION})\n\`\`\`\n[orbit-invocation:v1]`,
+    );
+    expect(pageContentProblem(stored)).toBeUndefined();
+    expect((await store.read()).content).toBe(RUN);
+    // Checked once: the next write doesn't ask Galaxy again.
+    await store.write(RUN.replace("in_progress", "completed"));
+    expect(galaxy.seen.filter((r) => r.path === `/api/invocations/${INVOCATION}`)).toHaveLength(1);
+  });
+
+  it("leaves the directive out for an id Galaxy doesn't know, which would fail the whole page", async () => {
+    const galaxy = galaxyPages(() => json({ err_msg: "nope" }, 400));
+    galaxy.pages.set("p1", "");
+    const store = createPageRecordStore({ key: "/pages/a/notebook.md", pageId: "p1" });
+    await store.write(RUN);
+    expect(galaxy.pages.get("p1")).not.toContain("```galaxy");
+    expect((await store.read()).content).toBe(RUN);
+  });
+});
