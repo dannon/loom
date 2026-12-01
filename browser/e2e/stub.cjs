@@ -43,7 +43,7 @@ const TYPES = {
     ".md": "text/markdown",
 };
 
-let script = "confirm";     // confirm | slow | slow-once | compact | ratelimit | plan | plan-after-graph
+let script = "confirm";     // confirm | slow | slow-once | compact | ratelimit | plan | plan-after-graph | notebook
 // Saved visualizations as Galaxy keeps them: each a type, a title and its latest revision's config.
 const visualizations = new Map();
 const visualizationWrites = [];
@@ -510,6 +510,13 @@ const server = http.createServer(async (req, res) => {
                 return answer(message("", [{ id: "call_0", type: "function", function: { name: "run_tool", arguments: JSON.stringify(args) } }]));
             }
             return answer(message("Submitted."));
+        }
+        if (script === "notebook") {
+            // The conversation's first notebook write leaves page_id out; the call makes the page.
+            const call = { name: "update_page", arguments: JSON.stringify({ content: "# Notebook\n\n## Plan\nthe stub's plan\n" }) };
+            return answer(last.role === "tool"
+                ? message(`Notebook written: ${String(last.content).slice(0, 200)}`)
+                : message("", [{ id: "call_1", type: "function", function: call }]));
         }
         if (script === "record") {
             // The record is made on the first thing written there: a run's block.

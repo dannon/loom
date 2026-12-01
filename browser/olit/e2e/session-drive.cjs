@@ -76,6 +76,22 @@ function check(name, ok, detail) {
     const other = await page.evaluate(() => document.body.innerText);
     check("histories are kept apart", !other.includes(ASK));
 
+    // The conversation's first notebook write leaves page_id out, and that call makes its page.
+    await fetch(`${STUB}/__script?name=notebook`);
+    await page.goto(`${APP}?dataset_id=notebookdataset`, { waitUntil: "domcontentloaded" });
+    check("booted for the notebook write", await booted());
+    const pagesBefore = (await (await fetch(`${STUB}/__pages`)).json()).pages;
+    check("no notebook page before the first write", !pagesBefore.some((p) => p.history_id === "h-notebookdataset"));
+    await page.fill("#input", "write the plan in the notebook");
+    await page.click("#send-btn");
+    check("the notebook turn completed", await idle());
+    const made = (await (await fetch(`${STUB}/__pages`)).json()).pages.filter((p) => p.history_id === "h-notebookdataset");
+    check("the first write made one page on the history", made.length === 1, `${made.length} page(s)`);
+    check("it is this conversation's record page", /^olit-orbit-/.test(made[0]?.slug || ""), made[0]?.slug);
+    check("the write landed there", String(made[0]?.content_editor || "").includes("the stub's plan"));
+    const said = await page.evaluate(() => document.body.innerText);
+    check("the write was not refused", !/Refused/.test(said));
+
     console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
     await browser.close();
     process.exit(failed ? 1 : 0);
