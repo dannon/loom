@@ -1338,7 +1338,9 @@ export function createPiHost(options: PiHostOptions): PiHost {
     call: FinishedCall,
     result: ToolExecutionResult,
     chord: Chord,
+    admitted: boolean,
   ): Promise<ToolExecutionResult | undefined> {
+    const b = bound;
     const code = codeOf(result);
     const startedAt = run.startedAt.get(call.id);
     const durationMs = startedAt === undefined ? undefined : Date.now() - startedAt;
@@ -1384,6 +1386,13 @@ export function createPiHost(options: PiHostOptions): PiHost {
             : { usage: merged.usage as ToolExecutionResult["usage"] }),
         }
       : result;
+    if (bound !== b) {
+      // Switched away while tool_result ran (a settle that timed out): the end events would act
+      // on the conversation bound now, so the call goes to the shell as late, like one whose
+      // execute outlived the switch.
+      if (admitted && b) await lateCompletion(b.conversation.id, call, out);
+      return out === result ? undefined : out;
+    }
     const replaced = await executionEnd(
       call,
       { content: out.output ?? [], details: out.details, isError: out.isError === true },
@@ -1512,6 +1521,7 @@ export function createPiHost(options: PiHostOptions): PiHost {
                 },
                 result,
                 chord,
+                admitted,
               );
             } finally {
               untrack(id, call.id);

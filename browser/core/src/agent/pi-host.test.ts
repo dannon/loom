@@ -808,6 +808,86 @@ describe("pi-host across conversations", () => {
     expect(seq.slice(marker)).toEqual([]);
     expect(notes.filter((n) => n.kind === "handler-error")).toEqual([]);
   });
+
+  // The worker's leave(), in its order: the run is aborted (hold), the conversation quiesced and
+  // settled, its session shut down; only then is the next one attached.
+  async function switchAway(
+    host: Awaited<ReturnType<typeof boot>>["host"],
+    harness: Harness,
+    left: Conversation,
+    next: Conversation,
+  ) {
+    // As hold() does it: the abort mark enqueued, not waited on.
+    void left.abort(ctx).catch(() => {});
+    host.quiesce(left.id);
+    const outcome = await host.settle(left.id, 30);
+    await host.shutdown("new");
+    await host.attach(harness, next, ctx);
+    await host.start("new");
+    return outcome;
+  }
+
+  it("never runs a call whose tool_call handler was still waiting when its conversation was switched away", async () => {
+    model(
+      () => toolCall("echo", { n: 1 }),
+      () => text("done"),
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let waiting = false;
+    const ran: string[] = [];
+    const { host, harness, conversation, another } = await boot({
+      extras: (api) => {
+        api.on("tool_call", async () => {
+          waiting = true;
+          await gate;
+        });
+        api.on("tool_execution_end", () => void ran.push("end"));
+      },
+      host: { afterExecute: () => void ran.push("afterExecute") },
+    });
+    const next = await another();
+    void host.submit("hi");
+    await until(() => waiting);
+    await switchAway(host, harness, conversation, next);
+    release();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await results(conversation)).not.toContain("echo 1");
+    expect(ran).toEqual([]);
+  });
+
+  it("runs none of a switched-away call's end events under the next conversation", async () => {
+    model(
+      () => toolCall("echo", { n: 1 }),
+      () => text("done"),
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let waiting = false;
+    const ended: string[] = [];
+    const late: string[] = [];
+    const { host, harness, conversation, another } = await boot({
+      extras: (api) => {
+        api.on("tool_result", async () => {
+          waiting = true;
+          await gate;
+        });
+        api.on("tool_execution_end", () => void ended.push("end"));
+      },
+      host: { onLateCompletion: (_id, call) => void late.push(call.name) },
+    });
+    const next = await another();
+    void host.submit("hi");
+    await until(() => waiting);
+    const outcome = await switchAway(host, harness, conversation, next);
+    release();
+    await new Promise((r) => setTimeout(r, 200));
+    // The switch went on without it, so the shell gets it as late, to capture into its own
+    // record; Orbit's end events would act on the conversation bound now.
+    expect(outcome.settled).toBe(false);
+    expect(ended).toEqual([]);
+    expect(late).toEqual(["echo"]);
+  });
 });
 
 describe("pi-host's UI surface", () => {
