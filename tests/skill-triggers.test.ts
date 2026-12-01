@@ -276,6 +276,13 @@ describe("harmony control tokens", () => {
     expect(withoutControlTokens("no tokens")).toBe("no tokens");
   });
 
+  it("leaves code and logs that use <| and |> as operators alone", () => {
+    const fsharp = "let y = f <| x\nlet z = y |> g\nprint z";
+    expect(withoutControlTokens(fsharp)).toBe(fsharp);
+    expect(withoutControlTokens("a <|> b")).toBe("a <|> b");
+    expect(withoutControlTokens("x<|channel|>analysis<|message|>y")).toBe("xanalysisy");
+  });
+
   it("points a not-found name with a token in it at the tool meant", () => {
     const out = applySkillTriggers(
       {

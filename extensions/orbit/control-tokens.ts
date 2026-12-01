@@ -9,14 +9,11 @@ const MARKER = "<|";
 /** `name` up to the first control token. */
 export const plainToolName = (name: string) => name.split(MARKER)[0].trim();
 
+/** One whole token: `<|` and `|>` are also operators (F#, Elm, OCaml), and code between them stays. */
+const TOKEN = /<\|[a-z_]{1,32}\|>/g;
+
 /** `text` without control tokens. */
 export function withoutControlTokens(text: string): string {
   if (!text.includes(MARKER)) return text;
-  return text
-    .split(MARKER)
-    .map((part, i) => {
-      const end = part.indexOf("|>");
-      return i && end >= 0 ? part.slice(end + 2) : part;
-    })
-    .join("");
+  return text.replace(TOKEN, "");
 }
