@@ -377,7 +377,10 @@ beforeAll(async () => {
       if (path === "/api/datasets/d1") {
         return json({ id: "d1", name: "d1.txt", history_id: "elsewhere", state: "ok" });
       }
-      if (path === "/api/histories/hbig/contents") return json(BIG_HISTORY);
+      // galaxy-ops reads a history's contents as v=dev with stats: { contents, stats }.
+      if (path === "/api/histories/hbig/contents") {
+        return json({ contents: BIG_HISTORY, stats: { total_matches: BIG_HISTORY.length } });
+      }
       // Everything else, /api/version included: an unknown version refuses nothing and costs no wait.
       return json({});
     },
@@ -520,10 +523,10 @@ describe("Orbit on pi-host", () => {
       // (session_start, session_tree, session_shutdown, turn_start, tool_result). The Galaxy
       // status line keeps its own tool_execution_end beside the one index.ts still has.
       on: 71 + 7 + 1 + 2 + 3 + 1 + 5 + 1,
-      // Orbit's own tools; the Galaxy family (the browser entry's 42 operations, the shell's three
-      // extras, and Orbit's list_jobs and get_job_logs bridges); galaxy_read_output beside it; and
-      // the probe. mcp_read_output is MCP-only.
-      tools: 15 + 47 + 1 + 1,
+      // Orbit's own tools; the Galaxy family (the browser entry's 45 operations, list_jobs and
+      // get_job_logs among them as Orbit's own, and the shell's three extras); galaxy_read_output
+      // beside it; and the probe. mcp_read_output is MCP-only.
+      tools: 15 + 48 + 1 + 1,
       // The real /reconcile, in the stub's place.
       commands: 21,
     });
@@ -537,16 +540,16 @@ describe("Orbit on pi-host", () => {
 
   it("loads galaxy-ops' browser entry, which reaches nothing Node-only", async () => {
     const { galaxyOpsEntry } = await import("../../../../extensions/orbit/galaxy-ops-tools");
-    // 45 here would mean the Node entry loaded: it pushes its three operations into the array both
+    // 48 here would mean the Node entry loaded: it pushes its three operations into the array both
     // entries share, so the count is the tripwire for the mock above.
     const entry = galaxyOpsEntry();
-    expect(entry.operations).toHaveLength(42);
+    expect(entry.operations).toHaveLength(45);
     expect(entry.hasUploadFile).toBe(false);
     const { registeredGalaxyTools } =
       await import("../../../../extensions/orbit/galaxy-tool-source");
     const names = registeredGalaxyTools().map((t) => t.name);
-    // The 47-name family, and galaxy_read_output registered beside it.
-    expect(names).toHaveLength(47 + 1);
+    // The 48-name family, and galaxy_read_output registered beside it.
+    expect(names).toHaveLength(48 + 1);
     for (const name of [
       ...entry.operations,
       ...EXTRAS,
