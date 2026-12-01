@@ -581,7 +581,8 @@ const server = http.createServer(async (req, res) => {
         if (problem) return json(res, 400, { err_msg: problem });
         const now = new Date().toISOString().replace("Z", ""); // Galaxy writes UTC without a zone
         if (req.method === "POST") {
-            const created = `p${pages.size + 1}`;
+            // An encoded-id shape, as Galaxy's are: a saved session refuses a record page id that isn't one.
+            const created = `fa9e${String(pages.size + 1).padStart(12, "0")}`;
             pages.set(created, {
                 id: created,
                 slug: body.slug,
