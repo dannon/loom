@@ -348,6 +348,13 @@ export function createGalaxyOpsToolSource(
       // A snapshot: allOperations is one array both entries share, and grows when the other loads.
       const ops = [...allOperations];
       const widened = new Map(WIDENED.map((bridge) => [bridge.op.name, bridge]));
+      // Without its operation a bridge would never register, and the model would lose the tool.
+      const orphaned = WIDENED.filter((bridge) => !ops.some((op) => op.name === bridge.op.name));
+      if (orphaned.length > 0) {
+        throw new Error(
+          `galaxy-ops lacks ${orphaned.map((b) => b.op.name).join(", ")}, which Orbit replaces`,
+        );
+      }
       return [
         ...ops.map((op) => {
           const bridge = widened.get(op.name);

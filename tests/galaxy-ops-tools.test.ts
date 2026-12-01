@@ -464,6 +464,17 @@ describe("the default source", () => {
     expect(tools).toHaveLength(49);
   });
 
+  it("refuses an entry that lacks an operation Orbit replaces, rather than dropping the tool", () => {
+    const ops = allOperations as AnyOperation[];
+    const at = ops.findIndex((o) => o.name === "list_jobs");
+    const [listJobs] = ops.splice(at, 1);
+    try {
+      expect(() => createGalaxyOpsToolSource().tools()).toThrow(/list_jobs/);
+    } finally {
+      ops.splice(at, 0, listJobs!);
+    }
+  });
+
   // Every tool is described in galaxy-ops' own words for its operation, update_page included
   // (its bridge words only its section fields); list_jobs, which Orbit keeps its own tool for, is
   // described in Orbit's words.
