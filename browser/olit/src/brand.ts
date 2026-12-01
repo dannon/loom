@@ -11,5 +11,6 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export const OLIT_BRAND: Brand = {
   id: "olit",
   name: "Olit",
+  previousDatabase: true,
   previousRecords: [new RegExp(`^olit-${UUID}$`, "i"), new RegExp(`^notebook-${UUID}$`, "i")],
 };

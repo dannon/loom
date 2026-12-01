@@ -49,9 +49,10 @@ export const browserEnv: OrbitWorkerEnv = {
     // Its own files, like the storage, and the same fallback to memory when they can't be opened.
     const opened = await openLedger(opfsFile(`${brand.id}-${user}-orbit-ledger.json`));
     // The browser brain's database, which this one leaves alone: only looked for, so the page can
-    // say the conversations in it are kept.
-    const previous = `${brand.id}-${user}`;
-    const earlier = !unkept && (await poolHolds(previous, brand.id)) ? previous : undefined;
+    // say the conversations in it are kept. Only a flavor that shipped that version has one.
+    const previous = brand.previousDatabase ? `${brand.id}-${user}` : undefined;
+    const earlier =
+      previous && !unkept && (await poolHolds(previous, brand.id)) ? previous : undefined;
     return {
       storage,
       ledger: opened.ledger,

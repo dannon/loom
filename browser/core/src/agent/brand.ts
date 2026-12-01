@@ -17,6 +17,12 @@ export interface Brand {
    * listed apart, as the previous version's, to read in Galaxy: never continued, written or polled.
    */
   previousRecords?: readonly RegExp[];
+  /**
+   * Whether the flavor's earlier versions kept conversations in the browser database
+   * `<id>-<user>`, before Orbit's brain. The page then says they are still kept there; the
+   * database is only looked for, never opened.
+   */
+  previousDatabase?: boolean;
 }
 
 export const DEFAULT_BRAND: Brand = { id: "orbit", name: "Orbit" };

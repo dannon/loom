@@ -352,6 +352,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       brand: {
         id: "olit",
         name: "Olit",
+        previousDatabase: true,
         previousRecords: [
           /^olit-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
           /^notebook-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
@@ -513,6 +514,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         const { createMemoryLedger } =
           await import("../../../../../extensions/orbit/submission-ledger");
         const opened: string[] = [];
+        const probed: string[] = [];
         // The browser's files outlive a worker, so a later boot finds what an earlier one kept.
         const storage = Object.assign(new MemoryStorage(), { close: async () => {} });
         vi.doMock("../storage", async (original) => ({
@@ -522,15 +524,17 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
             opened.push(name);
             return { storage };
           },
-          poolHolds: async (name: string, pool: string) =>
-            pool === "olit" && files.includes(`/${name}.sqlite3`),
+          poolHolds: async (name: string, pool: string) => {
+            probed.push(`${pool}/${name}`);
+            return files.includes(`/${pool}/${name}.sqlite3`);
+          },
         }));
         vi.doMock("./ledger", async (original) => ({
           ...(await original<typeof import("./ledger")>()),
           opfsFile: () => ({ read: async () => undefined, write: async () => {} }),
           openLedger: async () => ({ ledger: createMemoryLedger() }),
         }));
-        return opened;
+        return { opened, probed };
       }
 
       afterEach(() => {
@@ -539,7 +543,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       });
 
       it("says when the previous version's database is in the pool, without opening it", async () => {
-        const opened = await withPool(["/olit-u1.sqlite3", "/olit-u1-orbit.sqlite3"]);
+        const { opened } = await withPool(["/olit/olit-u1.sqlite3", "/olit/olit-u1-orbit.sqlite3"]);
         const { seen } = await worker([], undefined, undefined, [], olit, { user: "u1" });
         expect(seen("ready")).toHaveLength(1);
         expect(seen("earlier")).toEqual([
@@ -549,7 +553,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       });
 
       it("says so again on a conversation the browser kept", async () => {
-        await withPool(["/olit-u1.sqlite3", "/olit-u1-orbit.sqlite3"]);
+        await withPool(["/olit/olit-u1.sqlite3", "/olit/olit-u1-orbit.sqlite3"]);
         const first = await worker([], undefined, undefined, [], olit, { user: "u1" });
         expect(first.seen("ready")).toHaveLength(1);
         const before = await import("./worker");
@@ -564,8 +568,17 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
         ]);
       });
 
+      it("isn't looked for by a flavor with no previous version", async () => {
+        // A build before Orbit's brain kept the bare flavor's conversations under the same name.
+        const { probed } = await withPool(["/orbit/orbit-u1.sqlite3"]);
+        const { seen } = await worker([], undefined, undefined, [], {}, { user: "u1" });
+        expect(seen("ready")).toHaveLength(1);
+        expect(seen("earlier")).toEqual([]);
+        expect(probed).toEqual([]);
+      });
+
       it("says nothing when the pool holds only this version's database", async () => {
-        await withPool(["/olit-u1-orbit.sqlite3", "/olit-u2.sqlite3"]);
+        await withPool(["/olit/olit-u1-orbit.sqlite3", "/olit/olit-u2.sqlite3"]);
         const { seen } = await worker([], undefined, undefined, [], olit, { user: "u1" });
         expect(seen("ready")).toHaveLength(1);
         expect(seen("earlier")).toEqual([]);
