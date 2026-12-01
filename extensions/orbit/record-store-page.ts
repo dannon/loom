@@ -27,6 +27,7 @@ import {
   type DirectiveValidators,
   type IdValidator,
 } from "./galaxy-markdown-adapter";
+import { installedCapabilityProfile } from "../../shared/capability-profile-installed.js";
 import { pageContentHash } from "../../shared/page-content-hash.js";
 import {
   EMPTY_RECORD_VERSION,
@@ -137,6 +138,11 @@ export function createPageRecordStore(opts: {
     },
 
     async write(content, expect) {
+      // The page is in Galaxy, so a launch that may not change Galaxy may not change it either,
+      // whatever page an earlier, writable launch bound.
+      if (installedCapabilityProfile()?.galaxy === "read") {
+        throw new Error(`A read-only launch can't change the record (${key}).`);
+      }
       // Before the version check, so the Galaxy lookups don't widen its window.
       const stored = await orbitToGalaxyMarkdownRich(content, validators);
       if (pageId === undefined) {

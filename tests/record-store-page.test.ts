@@ -150,6 +150,19 @@ describe("typed blocks on a page", () => {
   });
 });
 
+describe("a read-only launch", () => {
+  it("never writes the record, even one an earlier launch bound", async () => {
+    const galaxy = galaxyPages();
+    galaxy.pages.set("p1", "Earlier notes.");
+    setCapabilityProfile({ ...profileFromEnv(), galaxy: "read" });
+    const store = createPageRecordStore({ key: "/pages/a/notebook.md", pageId: "p1" });
+    expect((await store.read()).content).toBe("Earlier notes.");
+    await expect(store.write("Earlier notes.\nmore\n")).rejects.toThrow(/read-only/);
+    expect(galaxy.puts).toEqual([]);
+    expect(galaxy.pages.get("p1")).toBe("Earlier notes.");
+  });
+});
+
 describe("a conversation with no page yet", () => {
   const key = "/pages/a/notebook.md";
 

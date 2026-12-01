@@ -217,7 +217,8 @@ async function recordFor(id: ConversationId) {
       : "This conversation has no Galaxy history to keep its record in.";
   return createPageRecordStore({
     key: pageKey(id),
-    pageId: bound?.pageId,
+    // One an earlier, writable launch bound isn't this launch's to keep either.
+    pageId: readOnly ? undefined : bound?.pageId,
     unavailable,
     create: async () => {
       if (!historyId) throw new Error(unavailable);

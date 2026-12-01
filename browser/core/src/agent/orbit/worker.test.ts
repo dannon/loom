@@ -219,6 +219,37 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       expect(fake.pages.size).toBe(3);
     });
 
+    it("never writes the picked record from a read-only launch, nor tells the model to", async () => {
+      const { fake, send, seen, prompts, posted } = await worker(
+        [() => text("hello")],
+        ["llm", "read"],
+        undefined,
+        seed,
+      );
+      send({ type: "recover", pageId: "page-old" });
+      await vi.waitFor(() => expect(seen("ready")).toHaveLength(1), { timeout: 10_000 });
+      send({ type: "submit", text: "hi" });
+      await vi.waitFor(
+        () =>
+          expect(
+            posted.some(
+              (m) =>
+                m.type === "events" &&
+                (m.events as Array<{ type: string }>).some((e) => e.type === "run_end"),
+            ),
+          ).toBe(true),
+        { timeout: 10_000 },
+      );
+      expect(prompts[0]).not.toContain("Write to it with `update_page`");
+      // Leaving the conversation ends its session, which writes a summary to a writable record.
+      send({ type: "reset" });
+      const snapshots = () =>
+        seen("events").filter((m) => (m.events as Message[])[0]?.type === "snapshot");
+      await vi.waitFor(() => expect(snapshots()).toHaveLength(2), { timeout: 10_000 });
+      expect(fake.puts).toEqual([]);
+      expect(fake.pages.get("page-old")!.content).toBe("Earlier analysis notes.");
+    });
+
     it("starts a new record when the user picks none", async () => {
       const { fake, send, seen } = await worker(submit, undefined, undefined, seed);
       send({ type: "recover" });

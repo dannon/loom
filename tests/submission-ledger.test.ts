@@ -30,6 +30,7 @@ import {
   type LedgerState,
   type SubmissionLedger,
 } from "../extensions/orbit/submission-ledger";
+import { profileFromEnv, setCapabilityProfile } from "../shared/capability-profile.js";
 import { GALAXY } from "./galaxy-family-fixture";
 import { CREDENTIALS, guardHooks, json, recordGalaxy, runOp } from "./galaxy-test-helpers";
 
@@ -398,6 +399,21 @@ describe("capture's side of the ledger", () => {
     const [record] = await listAttemptRecords(path.dirname(a));
     expect(record.attempt_id).toBe(block.attemptId);
     expect(record.origin).toBe("submission");
+  });
+
+  it("leaves what a read-only launch finds for a launch that may write it down", async () => {
+    const a = analysis();
+    await respond(a);
+    setCapabilityProfile({ ...profileFromEnv({}), galaxy: "read" });
+    try {
+      expect(await recoverSubmissions(a)).toBe(0);
+    } finally {
+      setCapabilityProfile(null);
+    }
+    expect(findJobBlocks(fs.readFileSync(a, "utf-8"))).toEqual([]);
+    expect((await submissionLedger().open(a)).map((e) => e.state)).toEqual(["responded"]);
+    // Writable again, it is captured as usual.
+    expect(await recoverSubmissions(a)).toBe(1);
   });
 });
 

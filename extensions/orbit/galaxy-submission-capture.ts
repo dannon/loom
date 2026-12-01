@@ -70,6 +70,7 @@ import { getCurrentStepAnchor, getNotebookPath, setCurrentStepAnchor } from "./s
 import { setDispatchPins, submissionLedger, type PinnedDispatch } from "./submission-ledger";
 import { ulid } from "./ulid";
 import type { GalaxyToolFamily } from "../../shared/galaxy-tool-family.js";
+import { installedCapabilityProfile } from "../../shared/capability-profile-installed.js";
 
 export { UNATTRIBUTED };
 
@@ -607,6 +608,9 @@ export function captureLateSubmission(
  * Returns how many it captured.
  */
 export async function recoverSubmissions(recordKey: string): Promise<number> {
+  // A read-only launch writes no record, and capturing would close the entries as abandoned: they
+  // wait for a launch that can write them down.
+  if (installedCapabilityProfile()?.galaxy === "read") return 0;
   const ledger = submissionLedger();
   let recovered = 0;
   for (const entry of await ledger.open(recordKey)) {
