@@ -208,20 +208,26 @@ async function recordFor(id: ConversationId) {
   const bound = await harness.snapshot(Binding, id, context);
   const brand = flavor.brand ?? DEFAULT_BRAND;
   const slug = slugForSession(bound?.sessionId ?? String(id), orbitBrand(brand));
+  const historyId = readOnly ? undefined : bound?.historyId;
+  // Known before anything tries, so the model is told rather than refused.
+  const unavailable = readOnly
+    ? "A read-only launch keeps no record."
+    : historyId
+      ? undefined
+      : "This conversation has no Galaxy history to keep its record in.";
   return createPageRecordStore({
     key: pageKey(id),
     pageId: bound?.pageId,
+    unavailable,
     create: async () => {
-      if (readOnly) throw new Error("A read-only launch keeps no record.");
-      if (!bound?.historyId)
-        throw new Error("This conversation has no Galaxy history to keep its record in.");
-      const existing = (await listHistoryPages(bound.historyId)).find((page) => page.slug === slug);
+      if (!historyId) throw new Error(unavailable);
+      const existing = (await listHistoryPages(historyId)).find((page) => page.slug === slug);
       if (existing) return existing.id;
       return (
         await createPage({
           title: `${brand.name} record`,
           content: "",
-          history_id: bound.historyId,
+          history_id: historyId,
           slug,
         })
       ).id;

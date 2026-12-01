@@ -1,8 +1,8 @@
 /**
  * Under a page record (the browser worker) the notebook is the conversation's Galaxy page, and
  * the only way into it is update_page: there is no notebook.md, and no Edit or Write. The prompt
- * has to say so, the conversation's page has to exist for the model to name it, and the refusals
- * the record tools hand back have to point at the page. The desktop's words are pinned by the
+ * has to say so, the model has to be told that its first write makes the conversation's page,
+ * and the refusals the record tools hand back have to point at the page. The desktop's words are pinned by the
  * system-prompt goldens, which this leaves alone.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,20 +129,22 @@ describe("the prompt under a page record", () => {
 });
 
 describe("the conversation's notebook page", () => {
-  it("is made on the first turn and named to the model with the tool that writes it", async () => {
+  it("is not made by a turn: the model is told its first update_page makes it", async () => {
     setCapabilityProfile(PAGE_PROFILE);
     const galaxy = galaxyPages();
     setRecordStore(createPageRecordStore({ key: KEY, create: galaxy.create }));
     const h = wire();
-    const { notebook } = await turn(h);
-    expect(galaxy.created()).toBe(1);
-    expect(notebook).toContain("page1");
+    const { systemPrompt, notebook } = await turn(h);
+    await turn(h);
+    expect(galaxy.created()).toBe(0);
+    expect(notebook).toContain("no notebook page yet");
     expect(notebook).toContain("`update_page`");
+    expect(notebook).toContain("leave `page_id` out");
     expect(notebook).not.toContain("Edit/Write");
     expect(notebook).not.toContain("this file");
-    // Later turns use the same page.
-    await turn(h);
-    expect(galaxy.created()).toBe(1);
+    // The system prompt holds for the whole session, page or no page yet.
+    expect(systemPrompt).toContain("leave `page_id` out");
+    expect(systemPrompt).not.toContain("gives its `page_id`");
   });
 
   it("names a page that has content, and how to write to it", async () => {
@@ -167,22 +169,25 @@ describe("the conversation's notebook page", () => {
     expect(create).not.toHaveBeenCalled();
     expect(notebook).not.toContain("Edit/Write");
   });
+});
 
-  it("says why there is none when it can't be made, and to keep findings in replies", async () => {
+describe("a conversation that can't have a notebook page", () => {
+  it("is told why, and to keep findings in replies", async () => {
     setCapabilityProfile(PAGE_PROFILE);
     recordGalaxy(() => json({}));
+    const create = vi.fn(async () => "never");
     setRecordStore(
       createPageRecordStore({
         key: KEY,
-        create: async () => {
-          throw new Error("This conversation has no Galaxy history to keep its record in.");
-        },
+        create,
+        unavailable: "This conversation has no Galaxy history to keep its record in.",
       }),
     );
     const { notebook } = await turn(wire());
     expect(notebook).toContain("no Galaxy history to keep its record in");
     expect(notebook).toContain("keep findings in your replies");
     expect(notebook).not.toContain("update_page");
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

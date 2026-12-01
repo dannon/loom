@@ -59,7 +59,7 @@ function galaxy(
         pages.get(page)!.content = body.content;
       }
       const stored = pages.get(page)!;
-      return json({ ...stored, content_editor: stored.content });
+      return json({ ...stored, content_editor: stored.content, content_format: "markdown" });
     }
     if (path === "/api/tools" && request.method === "POST") {
       return json({ jobs: [{ id: JOB, tool_id: "cat1", history_id: "h1" }], outputs: [] });
@@ -230,6 +230,56 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       expect(made.slug).not.toBe("orbit-orbit-sess-a");
       expect(made.history_id).toBe("h1");
       expect(fake.puts).not.toContain("page-old");
+    });
+  });
+
+  describe("the conversation's notebook page", () => {
+    const runEnded = (posted: Message[]) =>
+      posted.some(
+        (m) =>
+          m.type === "events" &&
+          (m.events as Array<{ type: string }>).some((e) => e.type === "run_end"),
+      );
+
+    it("is never made for a conversation that doesn't write its record, so the history stays ready", async () => {
+      const { fake, send, posted } = await worker([() => text("hello")]);
+      send({ type: "submit", text: "hi" });
+      await vi.waitFor(() => expect(runEnded(posted)).toBe(true), { timeout: 10_000 });
+      const { stopOrbitWorker } = await import("./worker");
+      await stopOrbitWorker();
+      expect(fake.pages.size).toBe(0);
+      // A fresh browser on the same history: nothing to continue, so it starts ready.
+      const again = await worker([], undefined, undefined, [...fake.pages.values()]);
+      expect(again.seen("recoverable")).toHaveLength(0);
+      expect(again.seen("ready")).toHaveLength(1);
+    });
+
+    it("is made by the model's first notebook write, which lands there, and the next goes there too", async () => {
+      const { fake, send, posted, prompts } = await worker([
+        () => toolCall("update_page", { content: "# Notebook\n\n## Plan\nsort by count\n" }),
+        () => text("noted"),
+        () =>
+          toolCall("update_page", {
+            section_heading: "## Results",
+            section_content: "## Results\nsorted\n",
+          }),
+        () => text("noted"),
+      ]);
+      send({ type: "submit", text: "plan it" });
+      await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+      expect(prompts[0]).toContain("no notebook page yet");
+      expect(fake.pages.size).toBe(1);
+      const [page] = [...fake.pages.values()];
+      expect(page.slug).toMatch(/^orbit-orbit-/);
+      expect(page.history_id).toBe("h1");
+      expect(page.content).toContain("sort by count");
+      await vi.waitFor(() => expect(runEnded(posted)).toBe(true), { timeout: 10_000 });
+      send({ type: "submit", text: "record the result" });
+      await vi.waitFor(() => expect(prompts).toHaveLength(4), { timeout: 10_000 });
+      expect(prompts[2]).toContain(page.id);
+      expect(fake.pages.size).toBe(1);
+      expect(page.content).toContain("sort by count");
+      expect(page.content).toContain("## Results\nsorted");
     });
   });
 
@@ -406,7 +456,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
   });
 
   it("offers a read-only launch no Galaxy writer to call", async () => {
-    const { send, seen, prompts } = await worker(
+    const { fake, send, seen, prompts } = await worker(
       [() => toolCall("update_history", { history_id: "h1", deleted: true }), () => text("ok")],
       ["llm", "read"],
     );
@@ -416,6 +466,8 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     expect(prompts[0]).not.toContain('"update_history"');
     // Not run, so nothing asked the user.
     expect(seen("confirm")).toHaveLength(0);
+    // A read-only conversation keeps no record.
+    expect(fake.pages.size).toBe(0);
   });
 
   it("answers a slash command with a notice and tells the page nothing is running", async () => {
@@ -430,17 +482,12 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }),
       () => text("submitted"),
     ]);
-    // The conversation's page is made, empty, as its turn starts; the first write to it is
-    // capture's job block: hold it.
-    let release: (() => void) | undefined;
-    const watching = setInterval(() => {
-      if (!release && fake.pages.size === 1) release = fake.holdWrites([...fake.pages.keys()][0]);
-    }, 1);
+    // Capture's job block is the record's first write, which makes the conversation's page (the
+    // fake Galaxy's first): hold the write that fills it.
+    const first = "fa9e000000000001";
+    const release = fake.holdWrites(first);
     send({ type: "submit", text: "run cat on it" });
-    await vi.waitFor(() => expect(release).toBeDefined(), { timeout: 10_000 });
     await vi.waitFor(() => expect(fake.waiting).toBe(1), { timeout: 10_000 });
-    clearInterval(watching);
-    const [first] = [...fake.pages.keys()];
     const snapshots = () =>
       seen("events").filter((m) => (m.events as Message[])[0]?.type === "snapshot");
     send({ type: "reset" });
@@ -448,7 +495,7 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     // session's summary waits on the record lock the capture holds.
     await new Promise((r) => setTimeout(r, 50));
     expect(snapshots()).toHaveLength(1);
-    release!();
+    release();
     await vi.waitFor(() => expect(snapshots()).toHaveLength(2), { timeout: 10_000 });
     const { galaxyMarkdownToOrbit } =
       await import("../../../../../extensions/orbit/galaxy-markdown-adapter");
@@ -498,9 +545,10 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       .filter((m) => m.role === "tool")
       .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
       .at(-1);
-    // The conversation's own notebook page was made first, as its turn started.
+    // The conversation's own notebook page isn't made until something writes the record.
     const report = [...fake.pages.values()].find((p) => p.slug === "report")!;
-    expect(report.id).toBe("fa9e000000000002");
+    expect(report.id).toBe("fa9e000000000001");
+    expect(fake.pages.size).toBe(1);
     expect(result).toContain(`${GALAXY}/published/page?id=${report.id}`);
   });
 

@@ -15,7 +15,11 @@ import {
 } from "../extensions/orbit/evidence-gate";
 import { renderInvocationYaml } from "../extensions/orbit/notebook-writer";
 import { orbitToGalaxyMarkdown } from "../extensions/orbit/galaxy-markdown-adapter";
-import { setRecordStore, type RecordStore } from "../extensions/orbit/record-store";
+import {
+  NEW_NOTEBOOK_PAGE,
+  setRecordStore,
+  type RecordStore,
+} from "../extensions/orbit/record-store";
 import { GalaxyApiError } from "../extensions/orbit/galaxy-api";
 import { bareFamily } from "../shared/galaxy-tool-family.js";
 import { sectionsHeaded } from "../shared/markdown-sections.js";
@@ -183,6 +187,19 @@ describe("update_page under a page record", () => {
       content: BODY.replace(`- [ ] ${STEP2}`, `- [x] ${STEP2}`),
     });
     expect(verdict).toBeUndefined();
+  });
+
+  it("adjudicates the write that makes the page, before the page exists", async () => {
+    // The model's first notebook write leaves page_id out, and its arguments carry the stand-in
+    // for the page the call is about to make. Judged against whatever the record reads as.
+    setRecordStore({ ...pageStore(), pageId: undefined });
+    const flipped = BODY.replace(`- [ ] ${STEP2}`, `- [x] ${STEP2}`);
+    const verdict = await gate()("update_page", { page_id: NEW_NOTEBOOK_PAGE, content: flipped });
+    expect(verdict?.block).toBe(true);
+    expect(decisions()).toEqual([expect.objectContaining({ toolName: "update_page" })]);
+    // Another page is still not the record.
+    await gate()("update_page", { page_id: "0123456789abcdef", content: flipped });
+    expect(decisions()).toHaveLength(1);
   });
 
   it("is inert under a file notebook", async () => {

@@ -40,6 +40,26 @@ export function installedRecordStoreFor(key: string): RecordStore | null {
 }
 
 /**
+ * The page_id an update_page call carries when it leaves page_id out before the conversation's
+ * notebook page exists. The call makes the page and is sent with its id; Galaxy never sees this.
+ */
+export const NEW_NOTEBOOK_PAGE = "new-notebook-page";
+
+/**
+ * `store` when `pageId` names its record page -- the page's own id, or the stand-in for the page
+ * the call is about to make -- else null. The evidence gate and the update_page policy both ask
+ * this, so the first write to the page is judged and locked like every later one.
+ */
+export function recordPageFor(
+  store: RecordStore | null | undefined,
+  pageId: unknown,
+): RecordStore | null {
+  if (store?.kind !== "page") return null;
+  if (pageId === NEW_NOTEBOOK_PAGE) return store;
+  return store.pageId !== undefined && store.pageId === pageId ? store : null;
+}
+
+/**
  * Per-key mutex chain. Two parallel `upsertInvocationBlock` calls (e.g.
  * `galaxy_invocation_check_all` polling several invocations concurrently)
  * would race read-modify-write on the same record: each reads the

@@ -21,6 +21,8 @@ export {
   addRecordStore,
   installedRecordStore,
   installedRecordStoreFor,
+  NEW_NOTEBOOK_PAGE,
+  recordPageFor,
   setRecordStore,
   withRecordLock,
 } from "./record-store-seam";
@@ -72,9 +74,15 @@ export interface RecordStore {
   ensure(): Promise<boolean>;
   /**
    * Page only: make the record's page now, empty, if there is none yet; true when this call made
-   * it. `ensure` never does, since a page is made only for a conversation that is in use.
+   * it. The model's first notebook write calls it, just before the write goes to the page.
+   * `ensure` never does, since a page is made only for a conversation that writes its record.
    */
   open?(): Promise<boolean>;
+  /**
+   * Page only: why the record's page can't be made, when the shell knows that before anything
+   * tries (no history to put it on), so the model can be told rather than finding out.
+   */
+  readonly unavailable?: string;
   /**
    * Backend change feed (file: chokidar, own writes included; page: own writes
    * only). Returns unsubscribe; the last unsubscribe releases the watcher.

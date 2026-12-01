@@ -66,6 +66,8 @@ export function createPageRecordStore(opts: {
   create?: () => Promise<string>;
   /** Make the binding durable; the content goes up only once this resolves. */
   bind?: (pageId: string) => Promise<void>;
+  /** Why no page can be made for this conversation, when that is known up front. */
+  unavailable?: string;
   label?: string;
 }): RecordStore {
   const { key } = opts;
@@ -123,6 +125,9 @@ export function createPageRecordStore(opts: {
     get pageId() {
       return pageId;
     },
+    get unavailable() {
+      return pageId === undefined ? opts.unavailable : undefined;
+    },
     stat,
 
     async read() {
@@ -177,8 +182,8 @@ export function createPageRecordStore(opts: {
       return false;
     },
 
-    // The model's notebook writes are update_page calls, which need a page id, so a conversation
-    // that is talking to the model gets its page before it has anything to put in it.
+    // The model's notebook writes are update_page calls, which need a page id, so its first one
+    // makes the page here and then writes to it.
     async open() {
       if (pageId !== undefined) return false;
       return (await boundPage()).made;

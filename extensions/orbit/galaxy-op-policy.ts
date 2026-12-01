@@ -14,14 +14,25 @@ import { pageContentProblem } from "../../shared/galaxy-page-cells.js";
 import { malformedObjectIds } from "../../shared/malformed-object-ids.js";
 import { sectionsHeaded } from "../../shared/markdown-sections.js";
 import { pageContentHash } from "../../shared/page-content-hash.js";
+import { installedCapabilityProfile } from "../../shared/capability-profile-installed.js";
 import { ELISION_MARKER } from "../../shared/record-excerpt.js";
 import { galaxyGet, getGalaxyConfig } from "./galaxy-api";
 import { malformedIdsRefusal, pageBody } from "./galaxy-page-ops";
-import { installedRecordStore, withRecordLock } from "./record-store-seam";
+import {
+  installedRecordStore,
+  NEW_NOTEBOOK_PAGE,
+  recordPageFor,
+  withRecordLock,
+} from "./record-store-seam";
 
 export type GalaxyOpArgs = Record<string, unknown>;
 
 export interface GalaxyOpPolicy {
+  /**
+   * Fills in what the model left out, before pi validates the arguments. Synchronous and
+   * side-effect free: it runs on every call, refused or not.
+   */
+  prepare?(args: GalaxyOpArgs): GalaxyOpArgs;
   /** The brain's refusal before the operation runs, or undefined to let it run. */
   check?(args: GalaxyOpArgs, call: { signal: AbortSignal }): Promise<string | undefined>;
   /** Runs the call; `call` sends `args`, or the arguments it is given in their place. */
@@ -304,12 +315,53 @@ function linkedPage<T>(env: T): T {
   return url ? ({ ...env, data: { ...data, url } } as T) : env;
 }
 
-/** The record page's store when `pageId` names it, else null. */
+/** The record page's store when `pageId` names it, or stands in for it, else null. */
 function recordPageStore(pageId: unknown) {
+  return recordPageFor(installedRecordStore(), pageId);
+}
+
+// galaxy-grant.ts reads the profile through its env fallback, which this module's graph must not
+// reach; a read-only shell installs its profile.
+const readOnlyLaunch = () => installedCapabilityProfile()?.galaxy === "read";
+
+/**
+ * The conversation's notebook page, for an update_page that leaves page_id out: its id, or the
+ * stand-in until the page exists. Only where the record is a page the conversation may write.
+ */
+function notebookPageArgs(args: GalaxyOpArgs): GalaxyOpArgs {
+  if (args.page_id != null && args.page_id !== "") return args;
   const store = installedRecordStore();
-  return store?.kind === "page" && store.pageId !== undefined && store.pageId === pageId
-    ? store
-    : null;
+  if (store?.kind !== "page" || readOnlyLaunch()) return args;
+  return { ...args, page_id: store.pageId ?? NEW_NOTEBOOK_PAGE };
+}
+
+/**
+ * Makes the notebook page for the write that stands in for it, once nothing has refused that
+ * write, so a refused first write leaves no page behind. A refusal when it can't be made.
+ */
+async function madeNotebookPage(args: GalaxyOpArgs): Promise<string | undefined> {
+  if (args.page_id !== NEW_NOTEBOOK_PAGE) return undefined;
+  const store = installedRecordStore();
+  let problem = "this conversation keeps no notebook";
+  if (store?.kind === "page" && store.open && !readOnlyLaunch()) {
+    try {
+      await store.open();
+      if (store.pageId !== undefined) return undefined;
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return (
+    `Refused: the notebook page could not be made, so nothing was written. ${problem.replace(/\.?$/, ".")} ` +
+    `Keep the findings in your reply until it can be.`
+  );
+}
+
+/** The arguments with the stand-in replaced by the notebook page made for them. */
+function onNotebookPage(args: GalaxyOpArgs): GalaxyOpArgs {
+  if (args.page_id !== NEW_NOTEBOOK_PAGE) return args;
+  const pageId = installedRecordStore()?.pageId;
+  return pageId === undefined ? args : { ...args, page_id: pageId };
 }
 
 /**
@@ -331,6 +383,8 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
     around: async (call, args) => shownPage(await call(), args),
   },
   update_page: {
+    // Leaving page_id out writes the conversation's notebook page, made by the first such write.
+    prepare: notebookPageArgs,
     check: async (args) => {
       // Orbit shows the model a head-and-tail excerpt of the record; content copied from it
       // would replace the middle of the page with the marker.
@@ -355,13 +409,15 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
       return (
         unrenderable("content", args.content, args.page_id) ??
         unrenderable("section_content", args.section_content, args.page_id) ??
-        headingless(args)
+        headingless(args) ??
+        (await madeNotebookPage(args))
       );
     },
     around: async (call, args, { signal }) => {
       const run = async () => {
-        const sent = await againstCurrent(args, signal);
-        return shownPage(await call(sent === args ? undefined : sent), args);
+        const target = onNotebookPage(args);
+        const sent = await againstCurrent(target, signal);
+        return shownPage(await call(sent === args ? undefined : sent), target);
       };
       // The bridge reads the page and then writes it. On the record page the poller writes
       // under this lock, so holding it closes that window; a file record has no page id. The

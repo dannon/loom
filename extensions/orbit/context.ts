@@ -133,60 +133,38 @@ ${excerpt}
 `;
 }
 
-/**
- * Why the conversation's notebook page couldn't be made, by record key, so the turn's notebook
- * block can say so instead of pointing the model at a page that isn't there.
- */
-const notebookPageProblems = new Map<string, string>();
-
-/**
- * Under a page record the model writes its notebook with update_page, which needs a page id, so a
- * conversation that is talking to the model gets its page now rather than on the first write
- * Orbit makes itself. A read-only launch keeps no record, so it gets none.
- */
-async function openNotebookPage(): Promise<void> {
-  if (capabilityProfile().notebook !== "page" || galaxyReadOnly()) return;
-  const nbPath = getNotebookPath();
-  if (!nbPath) return;
-  let store: ReturnType<typeof recordStore>;
-  try {
-    store = recordStore(nbPath);
-  } catch {
-    return;
-  }
-  if (store.kind !== "page" || store.pageId !== undefined || !store.open) return;
-  try {
-    await store.open();
-    notebookPageProblems.delete(nbPath);
-  } catch (err) {
-    notebookPageProblems.set(nbPath, err instanceof Error ? err.message : String(err));
-  }
-}
-
 /** The notebook block under a page record: which page it is and the one tool that writes it. */
 function pageNotebookExcerpt(
-  store: { key: string; label: string; pageId?: string },
+  store: { key: string; label: string; pageId?: string; unavailable?: string },
   content: string,
 ): string {
   const update = galaxyToolFamily().tool("update_page");
   if (store.pageId === undefined) {
-    const problem = notebookPageProblems.get(store.key);
-    const why = problem ? ` It could not be made: ${problem.replace(/\.?$/, ".")}` : "";
+    // A read-only launch isn't given update_page and keeps no record.
+    if (galaxyReadOnly()) {
+      return "\n## Notebook (project log)\n\nThis conversation has no notebook page yet.\n";
+    }
+    if (store.unavailable) {
+      return `
+## Notebook (project log)
+
+This conversation has no notebook page, and none can be made: ${store.unavailable.replace(/\.?$/, ".")}
+Nothing can be written to the notebook, so keep findings in your replies.
+`;
+    }
     return `
 ## Notebook (project log)
 
-This conversation has no notebook page yet.${why}${
-      problem
-        ? " Until it exists nothing can be written to the notebook, so keep findings in your replies."
-        : ""
-    }
+This conversation has no notebook page yet. Write to it with \`${update}\`, and
+leave \`page_id\` out: the first such call makes the page, on this conversation's history, and
+writes there. Project context, plans and progress notes go there.
 `;
   }
   const url = galaxyArtifactUrl(galaxyCredentials().url, "page", store.pageId);
   const page = url
     ? `[Galaxy page \`${store.pageId}\`](${url})`
     : `Galaxy page \`${store.pageId}\``;
-  const writeIt = `Write to it with \`${update}\` and \`page_id: "${store.pageId}"\`.`;
+  const writeIt = `Write to it with \`${update}\`: leave \`page_id\` out, or give \`page_id: "${store.pageId}"\`.`;
   if (!content.trim()) {
     return `
 ## Notebook (project log)
@@ -794,7 +772,7 @@ ${GALAXY_ARTIFACT_LINK_GUIDANCE}
 function buildParameterReviewBlock(): string {
   return `${parameterReviewBlock()}
 
-Do not put the parameter table into ${pageNotebook() ? notebookName() : "\`notebook.md\`"} until the plan
+Do not put the parameter table into ${pageNotebook() ? notebookName() : "`notebook.md`"} until the plan
 itself has cleared the four-stage approval gate. The chat exchange is
 the working surface for parameters; the notebook is the durable
 record once everything is settled.
@@ -833,10 +811,11 @@ which is reference`,
   return {
     tool,
     howToWrite: `that is an edit to **the notebook page**, this
-conversation's Galaxy page, made with \`${update}\`. The Notebook block you are shown each
-turn gives its \`page_id\`. There is no notebook file, and no Edit or Write tool.`,
+conversation's Galaxy page, made with \`${update}\`: leave \`page_id\` out and the call writes
+the notebook page. If the conversation has none yet, that first write makes it. There is no
+notebook file, and no Edit or Write tool.`,
     editing: [
-      `- **Add to the notebook a section at a time.** \`${update}({ page_id, section_heading,
+      `- **Add to the notebook a section at a time.** \`${update}({ section_heading,
   section_content })\` replaces that one section, or adds it at the end when the page has no
   such heading, and leaves the rest of the page alone. \`section_heading\` is the heading
   line itself, such as \`## Plan A: RNA-seq DE [remote]\`, and \`section_content\` starts with it.`,
@@ -1039,7 +1018,6 @@ export function setupContextInjection(pi: ExtensionAPI): void {
     // (see the pi.on("context") handler) instead of busting the cached prefix.
     // The live activity tail was likewise dropped; it stays in the Activity pane.
     const omitAnchors = isLlama4Family(ctx.model);
-    await openNotebookPage();
     for (const notice of takeShadowNotices(discoverInstructionFiles())) {
       ctx.ui.notify(notice, "info");
     }

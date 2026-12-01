@@ -14,7 +14,8 @@ import { createPageRecordStore } from "../extensions/orbit/record-store-page";
 import { applySectionEdit } from "../shared/markdown-sections.js";
 import { pageContentHash } from "../shared/page-content-hash.js";
 import { ELISION_MARKER } from "../shared/record-excerpt.js";
-import { CREDENTIALS, json, recordGalaxy, runOp } from "./galaxy-test-helpers";
+import { profileFromEnv, setCapabilityProfile } from "../shared/capability-profile.js";
+import { CREDENTIALS, json, opsTool, recordGalaxy, runOp } from "./galaxy-test-helpers";
 
 const PAGE_ID = "5a1cde2f3b4c5d6e";
 const OTHER_PAGE = "0123456789abcdef";
@@ -570,5 +571,87 @@ describe("update_page on the record page waits behind the record's writers", () 
     expect(result.isError).toBe(false);
     release();
     await held;
+  });
+});
+
+describe("update_page on a conversation's notebook page that doesn't exist yet", () => {
+  const KEY = "/conversations/c1/notebook.md";
+  const MADE = "fa9e000000000001";
+
+  afterEach(() => setCapabilityProfile(null));
+
+  /** A Galaxy whose pages the record store's create() makes, as the worker's does. */
+  function notebookGalaxy(fail?: string) {
+    const pages = new Map<string, string>();
+    const seen = recordGalaxy(({ method, path, body }) => {
+      const id = path.match(/^\/api\/pages\/([^/]+)$/)?.[1];
+      if (!id || !pages.has(id)) return json({ err_msg: "no such page" }, 404);
+      if (method === "PUT" && typeof body?.content === "string") pages.set(id, body.content);
+      return json({ id, content_format: "markdown", content_editor: pages.get(id) });
+    });
+    const create = vi.fn(async () => {
+      if (fail) throw new Error(fail);
+      pages.set(MADE, "");
+      return MADE;
+    });
+    const store = createPageRecordStore({ key: KEY, create });
+    setRecordStore(store);
+    return { pages, seen, create, store };
+  }
+
+  const prepared = (args: Record<string, unknown>) =>
+    opsTool("update_page").prepareArguments!(args) as Record<string, unknown>;
+
+  it("makes the page on the first write that leaves page_id out, and writes there", async () => {
+    const g = notebookGalaxy();
+    const result = await runOp("update_page", prepared({ content: "# Notebook\n\n## Plan\nA\n" }));
+    expect(result.isError).toBe(false);
+    expect(g.create).toHaveBeenCalledTimes(1);
+    expect(g.store.pageId).toBe(MADE);
+    expect(g.pages.get(MADE)).toBe("# Notebook\n\n## Plan\nA\n");
+  });
+
+  it("writes a later call that leaves page_id out, or names it, to the same page", async () => {
+    const g = notebookGalaxy();
+    await runOp("update_page", prepared({ content: "# Notebook\n\n## Plan\nA\n" }));
+    const second = prepared({ section_heading: "## Results", section_content: "## Results\nB\n" });
+    expect(second.page_id).toBe(MADE);
+    expect((await runOp("update_page", second)).isError).toBe(false);
+    const third = prepared({
+      page_id: MADE,
+      section_heading: "## Plan",
+      section_content: "## Plan\nC\n",
+    });
+    expect((await runOp("update_page", third)).isError).toBe(false);
+    expect(g.create).toHaveBeenCalledTimes(1);
+    expect(g.pages.get(MADE)).toBe("# Notebook\n\n## Plan\nC\n\n## Results\nB\n");
+  });
+
+  it("makes no page for a first write it refuses", async () => {
+    const g = notebookGalaxy();
+    const typed = "# Notebook\n\n```orbit-invocation\ninvocation_id: abc\n```\n";
+    const result = await runOp("update_page", prepared({ content: typed }));
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("galaxy_invocation_record");
+    expect(g.create).not.toHaveBeenCalled();
+    expect(g.seen.filter((s) => s.method === "PUT")).toEqual([]);
+  });
+
+  it("says why when the page can't be made, and writes nothing", async () => {
+    const g = notebookGalaxy("This conversation has no Galaxy history to keep its record in.");
+    const result = await runOp("update_page", prepared({ content: "# Notebook\n" }));
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("no Galaxy history to keep its record in");
+    expect(g.store.pageId).toBeUndefined();
+    expect(g.seen.filter((s) => s.method === "PUT")).toEqual([]);
+  });
+
+  it("leaves page_id out as sent with no notebook page to stand for", () => {
+    // The desktop: no page record installed.
+    expect(prepared({ content: "# A\n" }).page_id).toBeUndefined();
+    // A read-only launch keeps no record, so nothing is made for it.
+    setCapabilityProfile({ ...profileFromEnv({}), notebook: "page", galaxy: "read" });
+    setRecordStore(createPageRecordStore({ key: KEY, create: async () => MADE }));
+    expect(prepared({ content: "# A\n" }).page_id).toBeUndefined();
   });
 });

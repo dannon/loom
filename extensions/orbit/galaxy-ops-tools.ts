@@ -209,8 +209,11 @@ export function toolFromOperation(
     parameters: (opts.parameters ?? rendered.parameters) as unknown as TSchema,
     // The MCP servers decode ints and bools the way pydantic does ("5", "yes", "off"); keeping
     // every spelling they accepted means a model's habits carry over.
-    prepareArguments: (args: unknown) =>
-      isPlainObject(args) ? laxenLikePydantic(rendered.snakeShape, args) : args,
+    prepareArguments: (args: unknown) => {
+      if (!isPlainObject(args)) return args;
+      const lax = laxenLikePydantic(rendered.snakeShape, args);
+      return policy?.prepare ? policy.prepare(lax) : lax;
+    },
     annotations: { readOnlyHint: op.readOnly !== false, destructiveHint: op.destructive === true },
     // upload_file stays registered so the family knows the name; the local upload tool is the
     // model's way in, as it was under the MCP server.
