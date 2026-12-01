@@ -608,7 +608,7 @@ describe("Orbit on pi-host", () => {
       on: 71 + 7 + 1 + 2 + 3 + 1 + 5 + 1,
       // Orbit's own tools (ena_runs among them) less the five page-sync tools, which a page
       // record has no use for; the Galaxy family (the browser entry's 45 operations, list_jobs
-      // and get_job_logs among them as Orbit's own, and the shell's three extras);
+      // among them as Orbit's own, and the shell's three extras);
       // galaxy_read_output beside it; and the probe. mcp_read_output is MCP-only.
       tools: 16 - 5 + 48 + 1 + 1,
       // The real /reconcile, in the stub's place; /sync goes with the page-sync tools, and

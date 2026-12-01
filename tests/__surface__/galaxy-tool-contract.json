@@ -94,7 +94,6 @@
   },
   "knownDifferences": {
     "parameters": {
-      "get_job_logs": { "browserOnly": [], "upstreamOnly": ["log_bytes"] },
       "download_dataset": {
         "browserOnly": [],
         "upstreamOnly": ["file_path", "use_default_filename", "require_ok_state"]
