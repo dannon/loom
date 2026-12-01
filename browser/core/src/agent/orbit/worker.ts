@@ -12,7 +12,6 @@
  */
 import {
   LiveDoc,
-  MemoryStorage,
   type Conversation,
   type ConversationId,
   type Storage,
@@ -31,7 +30,6 @@ import {
 } from "../../../../../extensions/orbit/record-store";
 import { setCurrentHistoryId } from "../../../../../extensions/orbit/state";
 import {
-  createMemoryLedger,
   submissionLedger,
   type SubmissionLedger,
 } from "../../../../../extensions/orbit/submission-ledger";
@@ -94,7 +92,7 @@ let conversation: Conversation | undefined;
 /** The launch waiting on the user to pick one of its history's records, or a new session. */
 let choosing: { placement: Placement; records: RecordSummary[]; unkept?: string } | undefined;
 
-/** Orbit's records under their own slug, so neither brain offers the other's. */
+/** Orbit's records under their own slug, apart from the ones the browser's earlier agent kept. */
 const orbitBrand = (brand: Brand): Brand => ({ ...brand, id: `${brand.id}-orbit` });
 let detach: (() => Promise<unknown>) | undefined;
 let held: Waiting;
