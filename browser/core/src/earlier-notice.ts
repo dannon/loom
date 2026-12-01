@@ -5,15 +5,11 @@
  */
 import { galaxyArtifactUrl } from "../../../shared/galaxy-artifact-links.js";
 import type { Brand } from "./agent/brand";
-import type { RecordSummary } from "./agent/records";
+import type { WorkerMessage } from "./agent/worker";
 import { localTime } from "./galaxy-time";
 
-export interface Earlier {
-  /** The previous version's database, when the browser still has it. */
-  store?: string;
-  /** Its records on the launch history. */
-  records: RecordSummary[];
-}
+/** What the worker said the previous version left. */
+export type Earlier = Omit<Extract<WorkerMessage, { type: "earlier" }>, "type">;
 
 type Preferences = Pick<globalThis.Storage, "getItem" | "setItem">;
 
@@ -63,7 +59,8 @@ export function renderEarlier(
 ): boolean {
   const { brand, galaxyRoot, preferences } = options;
   const key = earlier.store ? dismissedKey(brand, earlier.store) : undefined;
-  const conversations = key !== undefined && !dismissed(preferences, key);
+  // The key to dismiss the conversations part by, while it shows.
+  const conversations = key !== undefined && !dismissed(preferences, key) ? key : undefined;
   if (!conversations && !earlier.records.length) return false;
   line.classList.add("earlier-notice");
 
@@ -90,7 +87,7 @@ export function renderEarlier(
     hide.className = "plan-btn";
     hide.textContent = "Don't show this again";
     hide.addEventListener("click", () => {
-      dismiss(preferences, key!);
+      dismiss(preferences, conversations);
       about.remove();
       if (!line.childElementCount) line.remove();
     });
