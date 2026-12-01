@@ -109,6 +109,17 @@ describe("the prompt under a page record", () => {
     expect(systemPrompt).not.toContain("read and write files in the workspace");
   });
 
+  it("doesn't send a read-only launch to update_page, which it isn't given", async () => {
+    setCapabilityProfile({ ...PAGE_PROFILE, galaxy: "read" });
+    setRecordStore(createPageRecordStore({ key: KEY }));
+    const { systemPrompt, notebook } = await turn(wire());
+    expect(systemPrompt).not.toContain("update_page");
+    expect(systemPrompt).not.toContain("notebook.md");
+    expect(systemPrompt).not.toContain("Edit/Write");
+    expect(systemPrompt).toContain("keeps no notebook");
+    expect(notebook).not.toContain("update_page");
+  });
+
   it("keeps the desktop's words under a file record", async () => {
     setCapabilityProfile({ ...profileFromEnv({}), ui: "desktop" });
     const { systemPrompt } = await turn(wire());

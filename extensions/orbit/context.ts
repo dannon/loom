@@ -678,7 +678,9 @@ export function buildNoLocalShellBlock(): string {
   if (!isLocalShellDisabled()) return "";
   if (!pageNotebook()) return `\n${noLocalShellBlock()}\n`;
   return `\n${noLocalShellBlock({
-    instead: `There are no local files to read or write either: the notebook is a Galaxy
+    instead: galaxyReadOnly()
+      ? READ_ONLY_NOTEBOOK
+      : `There are no local files to read or write either: the notebook is a Galaxy
 page, written with \`${galaxyToolFamily().tool("update_page")}\`.`,
   })}\n`;
 }
@@ -691,6 +693,10 @@ page, written with \`${galaxyToolFamily().tool("update_page")}\`.`,
 function pageNotebook(): boolean {
   return capabilityProfile().notebook === "page";
 }
+
+/** A read-only launch isn't given update_page and keeps no record, so nothing names the tool. */
+const READ_ONLY_NOTEBOOK = `There are no local files either, and this read-only conversation keeps no
+notebook: findings go in your replies.`;
 
 /**
  * Plan-section convention block. Plans live as markdown sections, not
@@ -705,7 +711,9 @@ function pageNotebook(): boolean {
 function buildOperatingDisciplineBlock(): string {
   if (!pageNotebook()) return `${operatingDiscipline()}\n\n`;
   return `${operatingDiscipline({
-    exists: `A notebook write exists only after \`${galaxyToolFamily().tool("update_page")}\` runs and
+    exists: galaxyReadOnly()
+      ? "Nothing is saved in this read-only conversation: it keeps no notebook."
+      : `A notebook write exists only after \`${galaxyToolFamily().tool("update_page")}\` runs and
 returns success.`,
   })}\n\n`;
 }
@@ -812,6 +820,16 @@ tools anymore.`,
 function pageNotebookWrites() {
   const tool = galaxyToolFamily().tool;
   const update = tool("update_page");
+  if (galaxyReadOnly()) {
+    return {
+      tool,
+      howToWrite: `that would be a notebook write, and this read-only conversation
+keeps no notebook: put it in your reply instead.`,
+      visibility: `Any notebook contents you are shown arrive as a separate project-data message,
+which is reference`,
+      writeVerb: "say so in your reply",
+    };
+  }
   return {
     tool,
     howToWrite: `that is an edit to **the notebook page**, this
