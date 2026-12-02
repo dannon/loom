@@ -1,0 +1,150 @@
+name: publish-olit
+
+# Builds Olit (browser/olit, the Galaxy visualization plugin) and publishes @galaxyproject/olit to
+# npm, so the version Galaxy pins in client/visualizations.yml is the one built here. Olit versions
+# on their own: bump browser/olit/package.json (and browser/package-lock.json with it), merge, then
+# push a tag olit-v<version> on that commit. A pull request that touches browser/ runs the same
+# build and packs the tarball without publishing it, so the publish path is exercised before a tag.
+#
+# Publishing uses npm's OIDC trusted publishing, like @galaxyproject/orbit in release.yml: no
+# NPM_TOKEN, no OTP. The trusted publisher for @galaxyproject/olit (npmjs.com -> package Settings ->
+# Trusted Publisher) has to point at this repo and this file.
+#
+# The tarball is browser/olit/static: the bundle with the core, Orbit's brain, Pyodide and the
+# skills inside it, plus olit.xml. Everything it builds from is a devDependency, so installing it
+# pulls nothing else and @galaxyproject/orbit-browser never needs publishing.
+
+on:
+  push:
+    tags:
+      - "olit-v*"
+  pull_request:
+    paths:
+      - "browser/**"
+      - "extensions/**"
+      - "shared/**"
+      - "lessons/**"
+      - "app/src/renderer/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/publish-olit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-olit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: browser
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: |
+            browser/package-lock.json
+            package-lock.json
+
+      # npm 11 avoids npm 10.9's cold-install crash (see browser.yml), and trusted publishing needs
+      # npm >= 11.5.1.
+      - name: Use npm 11
+        run: npm install -g npm@11
+
+      # A tag publishes the version in browser/olit/package.json, so the two must agree, and npm
+      # refuses a version twice; both are cheaper to find out before the build.
+      - name: Check the tag against the version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="$(node -p "require('./olit/package.json').version")"
+          if [[ "$TAG" != "olit-v$VERSION" ]]; then
+            echo "Tag $TAG does not match browser/olit/package.json version $VERSION (expected olit-v$VERSION)."
+            exit 1
+          fi
+          if npm view "@galaxyproject/olit@$VERSION" version > /dev/null 2>&1; then
+            echo "@galaxyproject/olit@$VERSION is already on npm; bump browser/olit/package.json."
+            exit 1
+          fi
+          echo "Publishing @galaxyproject/olit@$VERSION"
+
+      # The worker bundle resolves pi-coding-agent and Orbit's runtime dependencies from the root
+      # install.
+      - name: Install root dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Install browser dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # browser.yml runs the whole suite on a pull request; a tag checks again before it publishes.
+      - name: Typecheck and unit tests
+        if: github.ref_type == 'tag'
+        run: npm run typecheck && npm run test:unit
+
+      # Galaxy's client build installs the package and fails without its XML.
+      - name: Check the plugin XML shipped
+        working-directory: browser/olit
+        run: test -f static/olit.xml
+
+      - name: Pack
+        working-directory: browser/olit
+        run: npm pack
+
+      - name: Keep the tarball for the publish job
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: olit-tarball
+          path: browser/olit/galaxyproject-olit-*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only this job can mint the OIDC token npm checks, and it only runs for a tag; it publishes the
+  # tarball the build job packed rather than building again.
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Use npm 11
+        run: npm install -g npm@11
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: olit-tarball
+
+      # A prerelease (0.0.21-rc.1) goes out under its channel (rc) so it never becomes `latest`.
+      - name: Publish to npm
+        run: |
+          TARBALL="$(ls galaxyproject-olit-*.tgz)"
+          VERSION="${TARBALL#galaxyproject-olit-}"
+          VERSION="${VERSION%.tgz}"
+          if [[ "$VERSION" == *-* ]]; then
+            TAG="${VERSION#*-}"
+            TAG="${TAG%%.*}"
+          else
+            TAG="latest"
+          fi
+          npm publish "$TARBALL" --provenance --access public --tag "$TAG"

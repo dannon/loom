@@ -1,8 +1,16 @@
 {
   "name": "@galaxyproject/olit",
-  "version": "0.0.12",
+  "version": "0.0.20",
+  "keywords": [
+    "galaxy-browser-plugin"
+  ],
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/galaxyproject/orbit",
+    "directory": "browser/olit"
+  },
   "files": [
     "static"
   ],
