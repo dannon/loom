@@ -34,6 +34,8 @@ import { GALAXY_OP_POLICY, type GalaxyOpArgs, type GalaxyOpPolicy } from "./gala
 import { inspectOutput, type OutputQuery } from "./galaxy-output";
 import { galaxyOutputStore } from "./galaxy-output-store";
 import { updatePageBridge } from "./galaxy-page-ops";
+import { isSubmissionTool } from "./galaxy-submission";
+import { sendSubmission, type SubmissionAnswer } from "./submission-ledger";
 import type { GalaxyTool, GalaxyToolSource } from "./galaxy-tool-source";
 import {
   GALAXY_ENVELOPE_SCHEMA,
@@ -161,6 +163,27 @@ const NAMESPACE = Object.freeze({
     "Galaxy ids are the encoded strings Galaxy returns; pass them back exactly, never shortened or invented. Listing tools return one page at a time: pass pagination.next_offset as offset for the next page.",
 });
 
+/**
+ * Galaxy's refusals: it read the request and created nothing. Anything else -- a dropped
+ * connection, an unknown failure, the deadline -- may have landed, so its ledger entry stays open
+ * for reconcile.
+ */
+const REFUSALS: ReadonlySet<string> = new Set([
+  "auth",
+  "not_found",
+  "validation",
+  "version",
+  "tool_request_rejected",
+]);
+
+function envelopeAnswer(env: GalaxyEnvelope): SubmissionAnswer {
+  if (env.success !== false) return { kind: "answered", resolved: { value: env } };
+  if (env.errorKind && REFUSALS.has(env.errorKind)) {
+    return { kind: "refused", reason: String(env.message ?? env.errorKind) };
+  }
+  return { kind: "unknown" };
+}
+
 export interface ToolFromOperationOptions {
   policy?: GalaxyOpPolicy;
   /** Bridging ops replace the rendered schema or key mapping; nothing else does. */
@@ -186,15 +209,18 @@ export function toolFromOperation(
     parameters: (opts.parameters ?? rendered.parameters) as unknown as TSchema,
     // The MCP servers decode ints and bools the way pydantic does ("5", "yes", "off"); keeping
     // every spelling they accepted means a model's habits carry over.
-    prepareArguments: (args: unknown) =>
-      isPlainObject(args) ? laxenLikePydantic(rendered.snakeShape, args) : args,
+    prepareArguments: (args: unknown) => {
+      if (!isPlainObject(args)) return args;
+      const lax = laxenLikePydantic(rendered.snakeShape, args);
+      return policy?.prepare ? policy.prepare(lax) : lax;
+    },
     annotations: { readOnlyHint: op.readOnly !== false, destructiveHint: op.destructive === true },
     // upload_file stays registered so the family knows the name; the local upload tool is the
     // model's way in, as it was under the MCP server.
     exposure: op.name === "upload_file" ? "hidden" : "direct",
     namespace: NAMESPACE,
     outputSchema: GALAXY_ENVELOPE_SCHEMA as unknown as TSchema,
-    async execute(_toolCallId, params: GalaxyOpArgs, signal) {
+    async execute(toolCallId, params: GalaxyOpArgs, signal) {
       const upfront = parseInput(op, inputOf(params));
       if (!upfront.ok)
         return asToolResult(renderGalaxyResult(op.name, invalid(upfront.message), 0));
@@ -225,10 +251,24 @@ export function toolFromOperation(
                 }
               },
             };
-            const env = await runWithEnvelope(watched, parsed.input as never, ctx);
+            const send = () => runWithEnvelope(watched, parsed.input as never, ctx);
+            // The ledger sees galaxy-ops' own kind, so a 4xx stays an unknown answer that
+            // reconcile can still find in the history; only the model is told to fix its input.
+            const env = isSubmissionTool(op.name)
+              ? await sendSubmission(
+                  toolCallId,
+                  op.name,
+                  sent ?? params,
+                  send,
+                  envelopeAnswer,
+                  (m) => galaxyFailure(m),
+                )
+              : await send();
             const kind = env.success === false ? permanentHttpKind(thrown) : undefined;
             return kind ? { ...env, errorKind: kind } : env;
           };
+          // The same params object check saw: a policy may key what check found on it (the
+          // record page update_page's first write made).
           const env = policy?.around
             ? await policy.around(run, params, { signal: joined })
             : await run();
@@ -317,9 +357,16 @@ function bridgeTool(bridge: GalaxyBridge, policy: GalaxyOpPolicy | undefined): G
   });
 }
 
+/** A shell's extra must say whether it writes, so a read-only launch can tell (galaxy-grant.ts). */
+export type GalaxyExtra = GalaxyTool & { annotations: { readOnlyHint: boolean } };
+
 export interface GalaxyOpsToolSourceOptions {
-  /** Tools the shell supplies because its galaxy-ops entry lacks them; appended as given. */
-  extras?: readonly GalaxyTool[];
+  /**
+   * Tools the shell supplies because its galaxy-ops entry lacks them, or in place of the entry's
+   * own: the browser's upload_file reads its in-memory files, where the Node entry's (hidden)
+   * reads a disk the shell doesn't have. Appended as given; an operation they name is left out.
+   */
+  extras?: readonly GalaxyExtra[];
   policies?: Record<string, GalaxyOpPolicy>;
 }
 
@@ -334,7 +381,16 @@ export function createGalaxyOpsToolSource(
   return {
     tools() {
       // A snapshot: allOperations is one array both entries share, and grows when the other loads.
-      const ops = [...allOperations];
+      const supplied = new Set((options.extras ?? []).map((tool) => tool.name));
+      const ops = allOperations.filter((op) => !supplied.has(op.name));
+      // An extra in place of an operation would shed its policy and its destructive gate.
+      for (const op of allOperations) {
+        if (supplied.has(op.name) && (policies[op.name] || op.destructive)) {
+          throw new Error(
+            `[galaxy-tools] an extra can't stand in for ${op.name}: it carries a policy or a destructive gate`,
+          );
+        }
+      }
       const widened = new Map(WIDENED.map((bridge) => [bridge.op.name, bridge]));
       // Without its operation a bridge would never register, and the model would lose the tool.
       const orphaned = WIDENED.filter((bridge) => !ops.some((op) => op.name === bridge.op.name));

@@ -20,7 +20,6 @@
   },
   "scripts": {
     "build:pyodide": "node scripts/install_pyodide.js",
-    "build:skills": "node scripts/install_skills.js",
     "test:unit": "vitest run",
     "test:watch": "vitest --watch",
     "typecheck": "tsc --noEmit"
@@ -30,7 +29,6 @@
     "@earendil-works/pi-ai": "^1.7.0",
     "@earendil-works/pi-durable": "^1.7.0",
     "@earendil-works/pi-schema": "^1.7.0",
-    "@galaxyproject/galaxy-ops": "^0.5.0",
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
     "dompurify": "^3.4.1",
     "marked": "^18.0.0",

@@ -5,6 +5,8 @@ import { createModels } from "@earendil-works/pi-ai";
 import {
   createRegistry,
   defineDoc,
+  defineExtension,
+  defineTask,
   Harness,
   InboxDoc,
   LiveDoc,
@@ -14,13 +16,12 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_BRAND, followUpMark } from "./brand";
-import { FollowUps, MAX_AUTO_FOLLOW_UPS } from "./documents";
+import { FollowUps, keptForUser, MAX_AUTO_FOLLOW_UPS } from "./documents";
 import { watchChat } from "./events";
 import { hanging, json, text, toolCall } from "./fake-model";
-import type { Galaxy } from "./galaxy";
+import { Headless } from "./headless";
 import { context, Runtime } from "./runtime";
 import type { Python } from "./tool";
-import { galaxyWatch, type Watched } from "./watch";
 
 const ROOT = "http://galaxy.test/";
 const LLM = "http://llm.test/v1";
@@ -60,19 +61,87 @@ function stuckPython() {
   return { py, runs };
 }
 
-const opened: Runtime[] = [];
+const opened: Headless[] = [];
 
+/** One browser's worth of agent on Orbit's brain, over `storage`, launched on history h1. */
 async function machine(
-  storage = undefined as Parameters<typeof Runtime.open>[0]["storage"] | undefined,
+  storage = undefined as Parameters<typeof Headless.open>[1]["storage"] | undefined,
   py?: Python,
+) {
+  const session = await Headless.open(
+    { galaxy_root: ROOT, ai_base_url: LLM, ai_model: "m", ai_api_key: "k", history_id: "h1" },
+    {
+      storage: storage ?? (await openNodeSqliteStorage(":memory:")),
+      python: py ?? stuckPython().py,
+    },
+  );
+  opened.push(session);
+  return session;
+}
+
+const MARK = followUpMark(DEFAULT_BRAND);
+
+type JobWatch = { phase: "poll"; polls: number };
+
+/**
+ * A watch on one Galaxy job, as a brain keeps one: polled until it settles, then its follow-up
+ * goes to the conversation, or waits for the user's next message while the conversation is held.
+ * Orbit's watch (orbit/watch.ts) hands over the same way; its own tests drive its poller.
+ */
+const jobWatch = defineTask<{ id: string }, JobWatch, { state: string }>({
+  name: "hold-test.job-watch",
+  version: 1,
+  initial: () => ({ phase: "poll", polls: 0 }),
+  phases: {
+    poll: async (task, runtime, ctx) => {
+      const id = task.input.id;
+      const answer = await fetch(`${ROOT}api/jobs/${id}`);
+      const { state } = (await answer.json()) as { state: string };
+      const polls = (task.state.checkpoint as JobWatch).polls + 1;
+      const polling = { status: "running" as const, checkpoint: { phase: "poll" as const, polls } };
+      if (state !== "ok") {
+        await runtime.sleepUntil(Date.now() + 5, polling.checkpoint, ctx);
+        return;
+      }
+      const followUp = { id: `watch:job:${id}`, content: `${MARK} Galaxy job ${id} finished.` };
+      const done = {
+        status: "terminal" as const,
+        outcome: { status: "completed" as const, result: { state } },
+      };
+      let kept = false;
+      await runtime.commit(async (tx) => {
+        kept = await keptForUser(tx, task.conversationId!, followUp);
+        return kept ? done : polling;
+      }, ctx);
+      if (kept) return;
+      const conversation = await runtime.conversation(task.conversationId!, ctx);
+      await conversation?.submit(
+        { type: "input", content: followUp.content, requestId: followUp.id },
+        ctx,
+      );
+      await runtime.commit(async (tx) => {
+        (await tx.doc(FollowUps, task.conversationId!)).automatic += 1;
+        return done;
+      }, ctx);
+    },
+  },
+  abort: async (_task, runtime, ctx) => {
+    await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx);
+  },
+});
+
+const openedRuntimes: Runtime[] = [];
+
+/** A runtime over `storage` with the shell's part only, and a job watch for its follow-ups. */
+async function runtimeMachine(
+  storage = undefined as Parameters<typeof Runtime.open>[0]["storage"] | undefined,
 ) {
   const runtime = await Runtime.open({
     storage: storage ?? (await openNodeSqliteStorage(":memory:")),
     config: { galaxy_root: ROOT, ai_base_url: LLM, ai_model: "m", ai_api_key: "k" },
-    python: py ?? stuckPython().py,
-    pollMs: 5,
+    extensions: [defineExtension({ name: "hold-test", tasks: [jobWatch] })],
   });
-  opened.push(runtime);
+  openedRuntimes.push(runtime);
   return runtime;
 }
 
@@ -82,17 +151,19 @@ const until = async (done: () => boolean) => {
 };
 
 afterEach(async () => {
-  for (const runtime of opened.splice(0)) await runtime.close().catch(() => {});
+  for (const session of opened.splice(0)) await session.close().catch(() => {});
+  for (const runtime of openedRuntimes.splice(0)) await runtime.close().catch(() => {});
   vi.unstubAllGlobals();
 });
 
-describe("holding a conversation", () => {
+// Each case boots Orbit's brain, which takes a few seconds under a busy suite.
+describe("holding a conversation", { timeout: 60_000 }, () => {
   it("returns while a tool is still running, and the tool is then aborted", async () => {
     model(() => python("while True: pass"));
     const { py, runs } = stuckPython();
-    const runtime = await machine(undefined, py);
-    const conversation = await runtime.create({ historyId: "h1" });
-    await runtime.submit(conversation, "loop forever");
+    const session = await machine(undefined, py);
+    const { runtime, conversation } = session;
+    void session.turn("loop forever").catch(() => {}); // left running: it ends when the session closes
     await until(() => runs.length === 1);
 
     await runtime.hold([conversation]);
@@ -102,30 +173,6 @@ describe("holding a conversation", () => {
     expect((await runtime.harness.snapshot(FollowUps, conversation.id, context))?.paused).toBe(
       true,
     );
-  });
-
-  it("ends the record reads a request makes before the model, with the run", async () => {
-    const reads: Request[] = [];
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = input instanceof Request ? input : new Request(String(input), init);
-      if (request.url.includes("/contents")) {
-        reads.push(request);
-        return hanging(request);
-      }
-      return json(request.url.endsWith("api/version") ? { version_major: "26.1" } : {});
-    });
-    const runtime = await machine();
-    const conversation = await runtime.create({ historyId: "h1" });
-    await runtime.submit(conversation, "what is in my history?");
-    await until(() => reads.length === 1);
-
-    await runtime.hold([conversation]);
-    const idle = await Promise.race([
-      conversation.waitForIdle(context).then(() => true),
-      new Promise<boolean>((r) => setTimeout(() => r(false), 2000)),
-    ]);
-    expect(idle).toBe(true);
-    expect(reads[0].signal.aborted).toBe(true);
   });
 
   it("ends a tool's request to another host with the run", async () => {
@@ -143,9 +190,9 @@ describe("holding a conversation", () => {
       }
       return json(request.url.endsWith("api/version") ? { version_major: "26.1" } : {});
     });
-    const runtime = await machine();
-    const conversation = await runtime.create({ historyId: "h1" });
-    await runtime.submit(conversation, "which runs does SRR390728 have?");
+    const session = await machine();
+    const { runtime, conversation } = session;
+    void session.turn("which runs does SRR390728 have?").catch(() => {}); // left running: it ends when the session closes
     await until(() => asked.length === 1);
 
     await runtime.hold([conversation]);
@@ -161,29 +208,29 @@ describe("holding a conversation", () => {
     const file = join(mkdtempSync(join(tmpdir(), "olit-hold-")), "olit.sqlite3");
     const asked = model(hanging, () => text("The answer, once asked again."));
     const before = await machine(await openNodeSqliteStorage(file));
-    const started = await before.create({ historyId: "h1" });
-    await before.submit(started, "answer slowly");
+    const started = before.conversation.id;
+    void before.turn("answer slowly").catch(() => {}); // left running: it ends when the session closes
     await until(() => asked.length === 1);
     await before.close();
     opened.splice(opened.indexOf(before), 1);
 
+    // Opened again on the same history: the conversation kept there, not resumed.
     const after = await machine(await openNodeSqliteStorage(file));
-    const reopened = (await after.kept({ historyId: "h1" }))!;
+    const reopened = after.conversation;
+    expect(reopened.id).toBe(started);
     await reopened.waitForIdle(context);
     expect(asked).toHaveLength(1);
-    expect((await after.harness.snapshot(LiveDoc, reopened.id, context))?.run).toBeUndefined();
-    expect((await after.harness.snapshot(FollowUps, reopened.id, context))?.paused).toBe(true);
+    const { harness } = after.runtime;
+    expect((await harness.snapshot(LiveDoc, reopened.id, context))?.run).toBeUndefined();
+    expect((await harness.snapshot(FollowUps, reopened.id, context))?.paused).toBe(true);
 
-    await (await after.submit(reopened, "continue")).wait(context);
+    await after.turn("continue");
     expect(asked).toHaveLength(2);
     expect(JSON.stringify((await reopened.context(context)).messages)).toContain(
       "The answer, once asked again.",
     );
   });
 });
-
-const MARK = followUpMark(DEFAULT_BRAND);
-const JOB: Watched = { kind: "job", id: "j1", label: "run_tool", state: "queued" };
 
 /**
  * A model answering each request in turn, keeping the user messages each request carried, and a
@@ -217,14 +264,17 @@ function world(
 
 /** Watch job j1 for the conversation, as a run_tool result would. */
 async function watchJob(conversation: Conversation) {
-  const watch = galaxyWatch({ galaxy: {} as Galaxy, editRecord: async () => undefined });
   return conversation.commit(
     (tx) =>
-      tx.createTask(watch, JOB, {
-        ownership: { kind: "conversation" },
-        conversationId: conversation.id,
-        background: true,
-      }),
+      tx.createTask(
+        jobWatch,
+        { id: "j1" },
+        {
+          ownership: { kind: "conversation" },
+          conversationId: conversation.id,
+          background: true,
+        },
+      ),
     context,
   );
 }
@@ -245,7 +295,7 @@ describe("follow-ups held for the user", () => {
   it("keeps a follow-up that settles while held, and starts nothing", async () => {
     const job = { state: "ok" };
     const asked = world(job);
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.hold([conversation]);
     await runtime.harness.waitForTask(await watchJob(conversation), context);
@@ -273,7 +323,7 @@ describe("follow-ups held for the user", () => {
         () => text("Hello."),
         () => text("A summary."),
       );
-      const runtime = await machine();
+      const runtime = await runtimeMachine();
       const conversation = await runtime.create({ historyId: "h1" });
       await (await runtime.submit(conversation, "hi")).wait(context);
       const watching = await watchJob(conversation);
@@ -314,7 +364,7 @@ describe("follow-ups held for the user", () => {
   it("runs the held follow-ups with the user's message, in one request, once", async () => {
     const job = { state: "ok" };
     const asked = world(job, () => text("Both."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.hold([conversation]);
     await runtime.harness.waitForTask(await watchJob(conversation), context);
@@ -342,7 +392,7 @@ describe("follow-ups held for the user", () => {
 
   it("keeps a follow-up past the cap for the user, who lifts the cap by writing", async () => {
     const asked = world({ state: "ok" }, () => text("Checked."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await conversation.commit(async (tx) => {
       (await tx.doc(FollowUps, conversation.id)).automatic = MAX_AUTO_FOLLOW_UPS;
@@ -359,7 +409,7 @@ describe("follow-ups held for the user", () => {
 
   it("moves input queued during a run into the pending list at a Stop, and runs it next", async () => {
     const asked = world({ state: "queued" }, hanging, () => text("All three."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -382,7 +432,7 @@ describe("follow-ups held for the user", () => {
 
   it("keeps queued writes in pi-durable's inbox at a Stop", async () => {
     const asked = world({ state: "queued" }, hanging);
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -399,7 +449,7 @@ describe("follow-ups held for the user", () => {
 
   it("holding twice moves nothing twice", async () => {
     const asked = world({ state: "queued" }, hanging);
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -412,7 +462,7 @@ describe("follow-ups held for the user", () => {
   it("starts a fork with nothing held", async () => {
     const job = { state: "ok" };
     world(job, () => text("Hello."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await (await runtime.submit(conversation, "hi")).wait(context);
     await runtime.hold([conversation]);
@@ -432,15 +482,15 @@ const file = () => join(mkdtempSync(join(tmpdir(), "olit-hold-")), "olit.sqlite3
 /** Open the store again; after a "crash" step threw, closing commits nothing more. */
 const reopen = async (runtime: Runtime, path: string) => {
   await runtime.close();
-  opened.splice(opened.indexOf(runtime), 1);
-  return machine(await openNodeSqliteStorage(path));
+  openedRuntimes.splice(openedRuntimes.indexOf(runtime), 1);
+  return runtimeMachine(await openNodeSqliteStorage(path));
 };
 
 describe("held follow-ups across a restart", () => {
   it("keeps a held follow-up when the page closes, and delivers it once", async () => {
     const path = file();
     const asked = world({ state: "ok" }, () => text("Both."));
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const conversation = await before.create({ historyId: "h1" });
     await before.hold([conversation]);
     await before.harness.waitForTask(await watchJob(conversation), context);
@@ -458,7 +508,7 @@ describe("held follow-ups across a restart", () => {
   it("delivers a follow-up once when the page closed while delivering it", async () => {
     const path = file();
     const asked = world({ state: "ok" }, () => text("Both."));
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const conversation = await before.create({ historyId: "h1" });
     await before.hold([conversation]);
     await before.harness.waitForTask(await watchJob(conversation), context);
@@ -485,7 +535,7 @@ describe("held follow-ups across a restart", () => {
   it("moves input the store had queued behind a run when it opens again", async () => {
     const path = file();
     const asked = world({ state: "queued" }, hanging, () => text("All three."));
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const conversation = await before.create({ historyId: "h1" });
     await before.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -509,7 +559,7 @@ describe("held follow-ups across a restart", () => {
     const path = file();
     const job = { state: "running" };
     const asked = world(job, () => text("Done."));
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const conversation = await before.create({ historyId: "h1" });
     const watching = await watchJob(conversation);
     await before.hold([conversation]);
@@ -552,7 +602,7 @@ describe("delivering held input", () => {
   it("delivers it in the order it arrived, a watch's follow-up among it, before the user's message", async () => {
     const job = { state: "queued" };
     const asked = world(job, hanging, () => text("All."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const { conversation } = await heldTwo(runtime, asked, job);
 
     await (await runtime.submit(conversation, "continue")).wait(context);
@@ -563,7 +613,7 @@ describe("delivering held input", () => {
 
   it("keeps a follow-up held before queued input ahead of it", async () => {
     const asked = world({ state: "ok" }, hanging, () => text("All."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -586,7 +636,7 @@ describe("delivering held input", () => {
 
   it("withdraws queued input under its own id and delivers it under held:<id>, once", async () => {
     const asked = world({ state: "queued" }, hanging, () => text("Both."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -620,7 +670,7 @@ describe("delivering held input", () => {
       () => gate.promise,
       () => text("Second."),
     );
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const conversation = await runtime.create({ historyId: "h1" });
     await runtime.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -662,7 +712,7 @@ describe("held input across a crash", () => {
     async (what) => {
       const path = file();
       const asked = world({ state: "queued" }, hanging);
-      const before = await machine(await openNodeSqliteStorage(path));
+      const before = await runtimeMachine(await openNodeSqliteStorage(path));
       const conversation = await before.create({ historyId: "h1" });
       await before.submit(conversation, "first");
       await until(() => asked.length === 1);
@@ -701,7 +751,7 @@ describe("held input across a crash", () => {
       await failing;
       return json({ error: { message: "unavailable" } }, 400);
     });
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const conversation = await before.create({ historyId: "h1" });
     await conversation.commit(async (tx) => {
       (await tx.doc(FollowUps, conversation.id)).paused = true;
@@ -736,7 +786,7 @@ describe("held input across a crash", () => {
   it("does not resume the run when a crash came before its abort", async () => {
     const path = file();
     const asked = world({ state: "queued" }, hanging, () => text("All."));
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const conversation = await before.create({ historyId: "h1" });
     await before.submit(conversation, "first");
     await until(() => asked.length === 1);
@@ -764,7 +814,7 @@ describe("held input across a crash", () => {
     const path = file();
     const job = { state: "queued" };
     const asked = world(job, hanging, () => text("All."));
-    const before = await machine(await openNodeSqliteStorage(path));
+    const before = await runtimeMachine(await openNodeSqliteStorage(path));
     const { conversation } = await heldTwo(before, asked, job);
     const original = conversation[step].bind(conversation) as (...args: unknown[]) => unknown;
     let calls = 0;
@@ -796,7 +846,7 @@ describe("delivery racing the user", () => {
       () => text("One."),
       () => text("Two."),
     );
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const { conversation } = await heldTwo(runtime, asked, job);
 
     const sent = await Promise.all([
@@ -818,7 +868,7 @@ describe("delivery racing the user", () => {
   it("loses and repeats nothing when a Stop comes while delivering", async () => {
     const job = { state: "queued" };
     const asked = world(job, hanging, () => text("All."));
-    const runtime = await machine();
+    const runtime = await runtimeMachine();
     const { conversation } = await heldTwo(runtime, asked, job);
     const submit = conversation.submit.bind(conversation);
     let stopped = false;

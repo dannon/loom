@@ -21,8 +21,6 @@ import {
   type Artifact,
   type Context,
   type AgentTool,
-  isTerminal,
-  outcomeOf,
 } from "@galaxyproject/orbit-browser/agent";
 import * as vega from "./vega";
 import { tables } from "@galaxyproject/orbit-browser/agent";
@@ -88,6 +86,15 @@ async function installedPlugin(
 
 /** The dataset states Galaxy tests a plugin's datatypes in; in any other, no plugin matches. */
 const VIEWABLE = new Set(["ok", "deferred"]);
+// Galaxy's Dataset.terminal_states: a dataset in one of these won't move on by itself.
+const FINAL_DATASET_STATES = new Set([
+  "ok",
+  "empty",
+  "error",
+  "discarded",
+  "failed_metadata",
+  "deferred",
+]);
 
 const MATCH_CAP = 5;
 const ROW_CAP = 100;
@@ -184,7 +191,7 @@ function notViewable(dataset: Json): Json | undefined {
   if (VIEWABLE.has(state)) {
     return undefined;
   }
-  const final = isTerminal("dataset", state) && outcomeOf("dataset", state) !== "paused";
+  const final = FINAL_DATASET_STATES.has(state);
   return {
     error:
       `Dataset is in state ${quote(state)}, and Galaxy offers visualizations only for a ` +
@@ -834,8 +841,6 @@ export function visualizationTools(resolveOptions: ResolveOptions = chartOptions
     {
       name: "get_visualization_details",
       capability: "read",
-      // A plugin's parameters change only when an administrator installs another version.
-      settled: true,
       description:
         "Get one visualization's parameters, including the schema its settings and tracks must " +
         "match. Call before binding settings or tracks.",

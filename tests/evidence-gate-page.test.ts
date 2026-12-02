@@ -14,7 +14,12 @@ import {
   resetEvidenceOverrides,
 } from "../extensions/orbit/evidence-gate";
 import { renderInvocationYaml } from "../extensions/orbit/notebook-writer";
-import { setRecordStore, type RecordStore } from "../extensions/orbit/record-store";
+import { orbitToGalaxyMarkdown } from "../extensions/orbit/galaxy-markdown-adapter";
+import {
+  NEW_NOTEBOOK_PAGE,
+  setRecordStore,
+  type RecordStore,
+} from "../extensions/orbit/record-store";
 import { GalaxyApiError } from "../extensions/orbit/galaxy-api";
 import { bareFamily } from "../shared/galaxy-tool-family.js";
 import { sectionsHeaded } from "../shared/markdown-sections.js";
@@ -124,6 +129,18 @@ describe("update_page under a page record", () => {
     ]);
   });
 
+  it("judges a rewrite that leaves the run's block out against the block the record holds", async () => {
+    // The page write puts the record's run blocks back, so leaving one out can't hide a run that
+    // contradicts the tick: the gate reads the blocks from the record as it stands.
+    setRecordStore(pageStore());
+    const verdict = await gate()("update_page", {
+      page_id: PAGE_ID,
+      content: PLAN.replace(`- [ ] ${STEP2}`, `- [x] ${STEP2}`),
+    });
+    expect(verdict?.block).toBe(true);
+    expect(verdict?.reason).toMatch(/in_progress/);
+  });
+
   it("adjudicates a section edit against the section it rewrites", async () => {
     setRecordStore(pageStore());
     const verdict = await gate()("update_page", {
@@ -184,6 +201,19 @@ describe("update_page under a page record", () => {
     expect(verdict).toBeUndefined();
   });
 
+  it("adjudicates the write that makes the page, before the page exists", async () => {
+    // The model's first notebook write leaves page_id out, and its arguments carry the stand-in
+    // for the page the call is about to make. Judged against whatever the record reads as.
+    setRecordStore({ ...pageStore(), pageId: undefined });
+    const flipped = BODY.replace(`- [ ] ${STEP2}`, `- [x] ${STEP2}`);
+    const verdict = await gate()("update_page", { page_id: NEW_NOTEBOOK_PAGE, content: flipped });
+    expect(verdict?.block).toBe(true);
+    expect(decisions()).toEqual([expect.objectContaining({ toolName: "update_page" })]);
+    // Another page is still not the record.
+    await gate()("update_page", { page_id: "0123456789abcdef", content: flipped });
+    expect(decisions()).toHaveLength(1);
+  });
+
   it("is inert under a file notebook", async () => {
     fs.writeFileSync(nbPath, BODY);
     const verdict = await gate()("update_page", {
@@ -205,6 +235,24 @@ describe("computeAfterContent for update_page", () => {
       }),
     ).toContain(`- [x] ${STEP2}`);
     expect(computeAfterContent(BODY, "update_page", { title: "Renamed" })).toBeNull();
+    // The model writes typed blocks as the page holds them, carriers; the record reads them as
+    // fences, and the after-image is judged in that same form.
+    expect(computeAfterContent(BODY, "update_page", { content: orbitToGalaxyMarkdown(BODY) })).toBe(
+      BODY,
+    );
+    // So is a section edit's: the steps section holds the run's block.
+    expect(FLIPPED_SECTION).toContain("```orbit-invocation");
+    expect(
+      computeAfterContent(BODY, "update_page", {
+        section_heading: PLAN_SECTION,
+        section_content: orbitToGalaxyMarkdown(FLIPPED_SECTION),
+      }),
+    ).toBe(
+      computeAfterContent(BODY, "update_page", {
+        section_heading: PLAN_SECTION,
+        section_content: FLIPPED_SECTION,
+      }),
+    );
     // Combinations the bridge refuses write nothing.
     expect(
       computeAfterContent(BODY, "update_page", { content: "# New\n", section_heading: "## X" }),

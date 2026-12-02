@@ -19,12 +19,11 @@
     "test:watch": "vitest --watch --configLoader runner",
     "test:ui": "vitest --ui --configLoader runner",
     "typecheck": "tsc --noEmit",
-    "build:session": "orbit-browser-assets && vite build --config vite.config.session.ts"
+    "build:session": "orbit-browser-assets && vite build --configLoader runner --config vite.config.session.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.7.0",
     "@earendil-works/pi-durable": "^1.7.0",
-    "@galaxyproject/galaxy-ops": "^0.5.0",
     "@galaxyproject/orbit-browser": "0.1.0",
     "@types/node": "^22.9.0",
     "galaxy-charts": "^0.1.18",

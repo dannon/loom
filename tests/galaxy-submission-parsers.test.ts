@@ -164,6 +164,25 @@ describe("parse: invoke_workflow", () => {
     expect(out.submission.label).toContain("c0ffee1234567890");
   });
 
+  it("labels the run by the workflow the call named, not the version Galaxy ran", () => {
+    // The invocation's workflow_id is the Workflow version under the stored workflow; on a
+    // server it can be the same encoded id as something else of the user's.
+    const out = parse(
+      "invoke_workflow",
+      { workflow_id: "b472e2eb553fa0d1" },
+      mcpResult({
+        ...INVOKE_WORKFLOW,
+        data: { ...INVOKE_WORKFLOW.data, workflow_id: "f158df71bb77bb86" },
+      }),
+    );
+    expect(out.ok && out.submission.label).toBe("Workflow b472e2eb553fa0d1");
+  });
+
+  it("falls back to the invocation's workflow id when the call named none", () => {
+    const out = parse("invoke_workflow", {}, mcpResult(INVOKE_WORKFLOW));
+    expect(out.ok && out.submission.label).toBe("Workflow c0ffee1234567890");
+  });
+
   it("reads no job ids -- the POST answers with the collection view", () => {
     const out = parse("invoke_workflow", {}, mcpResult(INVOKE_WORKFLOW));
     expect(out.ok && out.submission.jobs).toBeUndefined();

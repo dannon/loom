@@ -14,15 +14,31 @@
 
 import { GalaxyApiError } from "./galaxy-api";
 import { createFileRecordStore } from "./record-store-file";
-import { installedRecordStore } from "./record-store-seam";
+import { capabilityProfile } from "../../shared/capability-profile.js";
+import { installedRecordStore, installedRecordStoreFor } from "./record-store-seam";
 
-export { installedRecordStore, setRecordStore, withRecordLock } from "./record-store-seam";
+export {
+  addRecordStore,
+  installedRecordStore,
+  installedRecordStoreFor,
+  NEW_NOTEBOOK_PAGE,
+  recordPageFor,
+  setRecordStore,
+  withRecordLock,
+} from "./record-store-seam";
 
 /**
  * Opaque, never empty; equal strings mean the record did not change between two
  * looks. File: `dev:ino:size:mtimeMs:ctimeMs`. Page: the content hash.
  */
 export type RecordVersion = string;
+
+/**
+ * The version of a record that has nothing behind it yet: a page store before the
+ * conversation's page exists. A page version is eight hex digits and a file version is
+ * colon-separated, so no real record can have it.
+ */
+export const EMPTY_RECORD_VERSION: RecordVersion = "empty";
 
 export interface RecordSnapshot {
   content: string;
@@ -57,6 +73,28 @@ export interface RecordStore {
   /** Create an empty record if absent; true when it created one. */
   ensure(): Promise<boolean>;
   /**
+   * Page only: make the record's page now, empty, if there is none yet; true when this call made
+   * it. The model's first notebook write calls it, just before the write goes to the page.
+   * `ensure` never does, since a page is made only for a conversation that writes its record.
+   */
+  open?(): Promise<boolean>;
+  /**
+   * Page only: why the record's page can't be made, when the shell knows that before anything
+   * tries (no history to put it on), so the model can be told rather than finding out.
+   */
+  readonly unavailable?: string;
+  /**
+   * Page only: an update_page write to the record page with the typed blocks it would drop put
+   * back, read from the page as it is now and in the form the page holds them, or why the write
+   * is refused (see keepRecordBlocks). `plain` is the same write without the blocks' visible run
+   * summaries, for a Galaxy that refuses the page with them.
+   */
+  keepBlocks?(
+    args: Record<string, unknown>,
+  ): Promise<
+    { args: Record<string, unknown>; plain: Record<string, unknown> } | { refusal: string }
+  >;
+  /**
    * Backend change feed (file: chokidar, own writes included; page: own writes
    * only). Returns unsubscribe; the last unsubscribe releases the watcher.
    */
@@ -86,10 +124,19 @@ export class NotebookChangedError extends Error {
  * a file store for that path. Resolving by key rather than by "is a store
  * installed" keeps every test that points getNotebookPath at a real tmp file
  * on the file backend.
+ *
+ * Under a page record there is no file to fall back to (the worker's fs is a
+ * stub that throws), so the key must name a store installed in this process,
+ * bound or not, and an unknown one is an error.
  */
 export function recordStore(key: string): RecordStore {
   const installed = installedRecordStore();
   if (installed && installed.key === key) return installed;
+  if (capabilityProfile().notebook === "page") {
+    const store = installedRecordStoreFor(key);
+    if (!store) throw new Error(`No record store is installed for ${key}`);
+    return store;
+  }
   return createFileRecordStore(key);
 }
 

@@ -9,17 +9,31 @@
  * Policies see the tool's arguments as the model sent them: snake_case, after pi's validation.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { galaxyArtifactUrl } from "../../shared/galaxy-artifact-links.js";
+import { pageContentProblem } from "../../shared/galaxy-page-cells.js";
 import { malformedObjectIds } from "../../shared/malformed-object-ids.js";
 import { sectionsHeaded } from "../../shared/markdown-sections.js";
 import { pageContentHash } from "../../shared/page-content-hash.js";
+import { installedCapabilityProfile } from "../../shared/capability-profile-installed.js";
 import { ELISION_MARKER } from "../../shared/record-excerpt.js";
-import { galaxyGet } from "./galaxy-api";
+import { galaxyGet, getGalaxyConfig } from "./galaxy-api";
 import { malformedIdsRefusal, pageBody } from "./galaxy-page-ops";
-import { installedRecordStore, withRecordLock } from "./record-store-seam";
+import type { RecordStore } from "./record-store";
+import {
+  installedRecordStore,
+  NEW_NOTEBOOK_PAGE,
+  recordPageFor,
+  withRecordLock,
+} from "./record-store-seam";
 
 export type GalaxyOpArgs = Record<string, unknown>;
 
 export interface GalaxyOpPolicy {
+  /**
+   * Fills in what the model left out, before pi validates the arguments. Synchronous and
+   * side-effect free: it runs on every call, refused or not.
+   */
+  prepare?(args: GalaxyOpArgs): GalaxyOpArgs;
   /** The brain's refusal before the operation runs, or undefined to let it run. */
   check?(args: GalaxyOpArgs, call: { signal: AbortSignal }): Promise<string | undefined>;
   /** Runs the call; `call` sends `args`, or the arguments it is given in their place. */
@@ -269,6 +283,160 @@ function headingless(args: GalaxyOpArgs): string | undefined {
   );
 }
 
+// One of the record's own typed blocks, as the decoded record the model is shown spells it.
+const TYPED_FENCE = /^\s*```(?:loom|orbit)-[\w-]+\s*$/m;
+
+/**
+ * A refusal for page text Galaxy would not take (a fence it has no cell for), before it is sent.
+ * On the record page a typed block copied from the record excerpt is the likely cause, and
+ * Galaxy's own advice (switch to ~~~) would leave a dead block in the record.
+ */
+function unrenderable(field: string, text: unknown, pageId?: unknown): string | undefined {
+  const problem = typeof text === "string" ? pageContentProblem(text) : undefined;
+  if (!problem) return undefined;
+  if (pageId !== undefined && recordPageStore(pageId) && TYPED_FENCE.test(String(text))) {
+    return (
+      `Refused: ${field} holds one of the record's typed blocks (a \`\`\`orbit-... fence). ` +
+      `Orbit writes those itself and puts back any a write leaves out, so leave them out of ` +
+      `update_page, and record a run with galaxy_job_record or galaxy_invocation_record instead.`
+    );
+  }
+  return `Refused: ${field} holds a block Galaxy won't accept. ${problem}`;
+}
+
+/**
+ * The page a successful create_page answered with, its browser URL beside its id, so the model
+ * links the page it made instead of guessing Galaxy's route for it.
+ */
+function linkedPage<T>(env: T): T {
+  const { success, data } = (env ?? {}) as { success?: unknown; data?: unknown };
+  if (success !== true || !isRow(data) || typeof data.id !== "string") return env;
+  // The normalized server root every request uses: a pasted `/api` root would link a dead page.
+  const url = galaxyArtifactUrl(getGalaxyConfig()?.url, "page", data.id);
+  return url ? ({ ...env, data: { ...data, url } } as T) : env;
+}
+
+/** The record page's store when `pageId` names it, or stands in for it, else null. */
+function recordPageStore(pageId: unknown) {
+  return recordPageFor(installedRecordStore(), pageId);
+}
+
+// galaxy-grant.ts reads the profile through its env fallback, which this module's graph must not
+// reach; a read-only shell installs its profile.
+const readOnlyLaunch = () => installedCapabilityProfile()?.galaxy === "read";
+
+/**
+ * The conversation's notebook page, for an update_page that leaves page_id out: its id, or the
+ * stand-in until the page exists. Only where the record is a page the conversation may write.
+ */
+function notebookPageArgs(args: GalaxyOpArgs): GalaxyOpArgs {
+  if (args.page_id != null && args.page_id !== "") return args;
+  const store = installedRecordStore();
+  if (store?.kind !== "page" || readOnlyLaunch()) return args;
+  return { ...args, page_id: store.pageId ?? NEW_NOTEBOOK_PAGE };
+}
+
+/**
+ * Makes the notebook page for the write that stands in for it, once nothing has refused that
+ * write, so a refused first write leaves no page behind. A refusal when it can't be made.
+ */
+async function madeNotebookPage(args: GalaxyOpArgs): Promise<string | undefined> {
+  if (args.page_id !== NEW_NOTEBOOK_PAGE) return undefined;
+  const store = installedRecordStore();
+  let problem = "this conversation keeps no notebook";
+  if (store?.kind === "page" && store.open && !readOnlyLaunch()) {
+    try {
+      await store.open();
+      if (store.pageId !== undefined) {
+        const refused = await unseenRecord(store);
+        if (refused === undefined) madeFor.set(args, store);
+        return refused;
+      }
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return (
+    `Refused: the notebook page could not be made, so nothing was written. ${problem.replace(/\.?$/, ".")} ` +
+    `Keep the findings in your reply until it can be.`
+  );
+}
+
+/**
+ * A refusal when the page this write stood in for was there already -- found again by its slug, or
+ * made by another writer first -- and holds a record: the model was shown none of it, so a whole
+ * page from it would replace that record, and the evidence gate judged it against an empty one.
+ */
+async function unseenRecord(store: { pageId?: string; read(): Promise<{ content: string }> }) {
+  const held = await store.read().then(
+    ({ content }) => content.trim() !== "",
+    () => true,
+  );
+  if (!held) return undefined;
+  return (
+    `Refused: this conversation's notebook page already exists (\`${store.pageId}\`) and holds a ` +
+    `record you haven't been shown, so nothing was written. Read it with get_page and write again ` +
+    `with page_id "${store.pageId}".`
+  );
+}
+
+/**
+ * The record a stand-in write made its page on, by the call's arguments: a conversation switch
+ * while the write waits installs another record, and the write still belongs to this one.
+ */
+const madeFor = new WeakMap<GalaxyOpArgs, RecordStore>();
+
+/** The arguments with the stand-in replaced by the notebook page made for them. */
+function onNotebookPage(args: GalaxyOpArgs): GalaxyOpArgs {
+  if (args.page_id !== NEW_NOTEBOOK_PAGE) return args;
+  const pageId = madeFor.get(args)?.pageId;
+  return pageId === undefined ? args : { ...args, page_id: pageId };
+}
+
+/** A write the policy refuses after the checks have run, in the envelope a check's refusal gets. */
+const refusedWrite = (message: string) => ({
+  data: undefined,
+  success: false as const,
+  message,
+  errorKind: "validation" as const,
+});
+
+/**
+ * Sends a write to the record page with the run blocks it would drop put back, read from the
+ * record under the lock the poller writes it under. Without its blocks' run summaries when Galaxy
+ * refuses the page with them, as the page store's own writes fall back.
+ */
+async function withRunBlocks<T>(
+  store: RecordStore,
+  args: GalaxyOpArgs,
+  send: (args: GalaxyOpArgs) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (!store.keepBlocks) return send(args);
+  if (typeof args.content !== "string" && typeof args.section_content !== "string") {
+    return send(args);
+  }
+  let kept: Awaited<ReturnType<NonNullable<RecordStore["keepBlocks"]>>>;
+  try {
+    kept = await store.keepBlocks(args);
+  } catch (err) {
+    rethrowIfAborted(signal);
+    const why = err instanceof Error ? err.message : String(err);
+    return refusedWrite(
+      `Refused: the notebook page couldn't be read to keep its run blocks, so nothing was ` +
+        `written (${why.replace(/\.$/, "")}). Try the write again.`,
+    ) as T;
+  }
+  if ("refusal" in kept) return refusedWrite(kept.refusal) as T;
+  if (kept.args === args) return send(args);
+  const env = await send(kept.args);
+  const { success, errorKind } = (env ?? {}) as { success?: unknown; errorKind?: unknown };
+  const summarized =
+    kept.args.content !== kept.plain.content ||
+    kept.args.section_content !== kept.plain.section_content;
+  return success === false && errorKind === "validation" && summarized ? send(kept.plain) : env;
+}
+
 /**
  * Keyed by operation name. These are the brain's own checks; Galaxy's server validation stays
  * the backstop for anything they do not cover.
@@ -277,14 +445,19 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
   run_tool: { check: unreadInputs },
   create_page: {
     check: async (args) => {
+      const unaccepted = unrenderable("content", args.content);
+      if (unaccepted) return unaccepted;
       const found = malformedObjectIds(typeof args.content === "string" ? args.content : null);
       return found.length > 0 ? malformedIdsRefusal(found) : undefined;
     },
+    around: async (call) => linkedPage(await call()),
   },
   get_page: {
     around: async (call, args) => shownPage(await call(), args),
   },
   update_page: {
+    // Leaving page_id out writes the conversation's notebook page, made by the first such write.
+    prepare: notebookPageArgs,
     check: async (args) => {
       // Orbit shows the model a head-and-tail excerpt of the record; content copied from it
       // would replace the middle of the page with the marker.
@@ -306,20 +479,35 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
           `left out. Read the page with get_page and rewrite the section from what it holds.`
         );
       }
-      return headingless(args);
+      return (
+        unrenderable("content", args.content, args.page_id) ??
+        unrenderable("section_content", args.section_content, args.page_id) ??
+        headingless(args) ??
+        (await madeNotebookPage(args))
+      );
     },
     around: async (call, args, { signal }) => {
+      const store = madeFor.get(args) ?? recordPageStore(args.page_id);
       const run = async () => {
-        const sent = await againstCurrent(args, signal);
-        return shownPage(await call(sent === args ? undefined : sent), args);
+        const target = onNotebookPage(args);
+        const sent = await againstCurrent(target, signal);
+        const send = (to: GalaxyOpArgs) => call(to === args ? undefined : to);
+        return shownPage(
+          await (store ? withRunBlocks(store, sent, send, signal) : send(sent)),
+          target,
+        );
       };
       // The bridge reads the page and then writes it. On the record page the poller writes
       // under this lock, so holding it closes that window; a file record has no page id. The
       // lock ends with the deadline, not with a request that may never come back.
-      const store = installedRecordStore();
-      return store?.kind === "page" && store.pageId !== undefined && store.pageId === args.page_id
-        ? withRecordLock(store.key, () => untilAborted(signal, run))
-        : run();
+      return store ? withRecordLock(store.key, () => untilAborted(signal, run)) : run();
+    },
+  },
+  // A revert rewrites the record page too, so it waits its turn behind the record's writers.
+  revert_page_revision: {
+    around: async (call, args, { signal }) => {
+      const store = recordPageStore(args.page_id);
+      return store ? withRecordLock(store.key, () => untilAborted(signal, () => call())) : call();
     },
   },
 };
