@@ -56,7 +56,9 @@ cd app && npm start
   `record-store-seam.ts`, `provenance-fs.ts`), not by forking brain code. `pi-host.orbit.test.ts`
   boots `extensions/orbit` on the browser's host under Node and pins, in `pi-host.orbit.golden.json`,
   the Node reaches it observes and the import edges it scans for; a brain change that adds one of
-  those shows up there.
+  those shows up there. `shell-allowlist.test.ts` beside it lists every module under
+  `browser/core/src/agent/` with what shell support it is, and fails on a new one (or a browser
+  file named like an `extensions/orbit/` module) until it's added there with a reason.
 - `extensions/orbit/vendor/` is generated from `galaxyproject/agentic-plugins` at the commit pinned
   in `scripts/skills.manifest.json`. Change the manifest and run `npm run sync:skills`; never
   hand-edit the vendored files. `npm run check:skills` is the CI drift gate. The browser worker
