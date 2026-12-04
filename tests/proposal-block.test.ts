@@ -7,7 +7,11 @@ import {
   renderProposalBlock,
   setProposalSpecRevision,
 } from "../extensions/orbit/notebook-writer";
-import { toolProposal } from "./registry-proposal-fixtures";
+import {
+  MAX_PROPOSAL_FIELD,
+  MAX_PROPOSAL_OVERRIDES_FIELD,
+} from "../extensions/orbit/registry-proposal";
+import { queryTabularProposal, toolProposal } from "./registry-proposal-fixtures";
 
 const NOTEBOOK = "# Analysis\n\n## Plan A: QC [remote]\n\n- [ ] 1. Trim {#plan-a-step-1}\n";
 
@@ -94,6 +98,54 @@ describe("loom-proposal block", () => {
     const legacy = written.replace("```orbit-", "```loom-");
     expect(legacy).not.toBe(written);
     expect(findProposalBlocks(legacy)).toHaveLength(1);
+  });
+});
+
+describe("loom-proposal field sizes (#677)", () => {
+  it("round-trips Query Tabular's 17 overrides, ~5 KB serialised with a ~3 KB SQL query", () => {
+    const p = queryTabularProposal();
+    const serialised = JSON.stringify(p.overrides).length;
+    expect(p.overrides).toHaveLength(17);
+    expect(serialised).toBeGreaterThan(MAX_PROPOSAL_FIELD);
+    expect(serialised).toBeGreaterThan(4500);
+    expect(serialised).toBeLessThan(5500);
+    const [block] = findProposalBlocks(appendProposalBlock(NOTEBOOK, p));
+    expect(block.errors).toEqual([]);
+    expect(block.proposal).toEqual(p);
+  });
+
+  it("refuses to write overrides its own reader couldn't read, naming the field and limit", () => {
+    const p = queryTabularProposal({
+      overrides: [
+        { param: "sqlquery", value: "x".repeat(MAX_PROPOSAL_OVERRIDES_FIELD), rationale: "big" },
+      ],
+    });
+    expect(() => appendProposalBlock(NOTEBOOK, p)).toThrow(
+      new RegExp(
+        `overrides is too long \\(\\d+ characters; the limit is ${MAX_PROPOSAL_OVERRIDES_FIELD}\\)`,
+      ),
+    );
+  });
+
+  it("round-trips a value or label with a line or paragraph separator in it", () => {
+    // JSON.stringify leaves U+2028/U+2029 raw, and the line reader's `.` won't cross them.
+    const sql = "SELECT 1;\u2028SELECT 2;\u2029";
+    const p = queryTabularProposal({
+      label: "counts\u2028per sample",
+      overrides: [{ param: "sqlquery", value: sql, rationale: "pasted\u2028from a doc" }],
+    });
+    const content = appendProposalBlock(NOTEBOOK, p);
+    expect(content).not.toMatch(/[\u2028\u2029]/);
+    const [block] = findProposalBlocks(content);
+    expect(block.errors).toEqual([]);
+    expect(block.proposal).toEqual(p);
+  });
+
+  it("refuses to write a label its reader would drop", () => {
+    const p = toolProposal({ label: "x".repeat(MAX_PROPOSAL_FIELD + 1) });
+    expect(() => appendProposalBlock(NOTEBOOK, p)).toThrow(
+      `label is too long (${MAX_PROPOSAL_FIELD + 1} characters; the limit is ${MAX_PROPOSAL_FIELD})`,
+    );
   });
 });
 

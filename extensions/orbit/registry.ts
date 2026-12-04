@@ -305,7 +305,7 @@ export class RegistryStore {
     const previous = this.#registry;
     this.#registry = this.withDerived(next);
     try {
-      this.persist();
+      this.persist({ capped: true });
     } catch (err) {
       // A fence already reloaded the new writer's state; don't paper over it.
       if (!(err instanceof RegistryFencedError)) this.#registry = previous;
@@ -428,7 +428,13 @@ export class RegistryStore {
     return err;
   }
 
-  private persist(): void {
+  /**
+   * `capped` refuses a registry bigger than `ingestText` will load, which a
+   * few dozen approvals of long overrides can reach. An import is written
+   * uncapped, since refusing it here would throw out of `load()`; it was
+   * under the cap when read, though re-signing can add a few bytes.
+   */
+  private persist(opts: { capped?: boolean } = {}): void {
     const token = this.#lock.heldToken;
     if (token === null || !this.#lock.stillHeld()) throw this.becomeFenced();
     const reg = this.#registry;
@@ -436,7 +442,14 @@ export class RegistryStore {
     reg.writer_token = token as string;
     reg.session_sig = "";
     reg.session_sig = this.sign(reg as unknown as Record<string, unknown>);
-    this.writeAtomic(this.registryPath, `${canonicalJson(reg)}\n`);
+    const text = `${canonicalJson(reg)}\n`;
+    const bytes = Buffer.byteLength(text, "utf-8");
+    if (opts.capped && bytes > MAX_REGISTRY_BYTES) {
+      throw new RegistryFormatError(
+        `refusing to write: the registry would be ${bytes} bytes, over the ${MAX_REGISTRY_BYTES} it can be read back at`,
+      );
+    }
+    this.writeAtomic(this.registryPath, text);
     this.#ownState = true;
   }
 

@@ -32,6 +32,7 @@ import {
 } from "./notebook-anchors";
 import {
   appendProposalBlock,
+  proposalReadBackProblems,
   findProposalBlocks,
   proposalSightings,
   setProposalSpecRevision,
@@ -346,6 +347,15 @@ export async function propose(
   );
   const problems = validateProposal(proposal, shape);
   if (problems.length > 0) return { ok: false, problems };
+  // Before anything is frozen or written: a proposal its own block can't hold
+  // is refused here, not saved for /approve to choke on.
+  const unreadable = proposalReadBackProblems(proposal);
+  if (unreadable.length > 0) {
+    return {
+      ok: false,
+      problems: unreadable.map((e) => `the proposal can't be saved as written: ${e}`),
+    };
+  }
   const formats = await checkFormats(deps, nb, proposal, shape, signal);
   if (formats.problems.length > 0) return { ok: false, problems: formats.problems };
 

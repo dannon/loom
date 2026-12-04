@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  MAX_REGISTRY_BYTES,
   RegistryStore,
   specRevision,
   canonicalJson,
@@ -14,6 +15,8 @@ import {
   findDrift,
   mappedOverSlots,
   newProposalId,
+  MAX_PROPOSAL_FIELD,
+  MAX_PROPOSAL_OVERRIDES_FIELD,
   parseProposalFields,
   pendingProposals,
   PROPOSAL_ID_RE,
@@ -640,6 +643,87 @@ describe("parsing the block's fields", () => {
       expect.stringMatching(/needs a rationale/),
     ]);
   });
+
+  const tooLong = (key: string, length: number, limit: number) =>
+    `${key} is too long (${length} characters; the limit is ${limit})`;
+  /** An overrides field of exactly `length` characters. */
+  const overridesOf = (length: number) => {
+    const overhead = JSON.stringify([{ param: "sqlquery", value: "", rationale: "r" }]).length;
+    return JSON.stringify([
+      { param: "sqlquery", value: "x".repeat(length - overhead), rationale: "r" },
+    ]);
+  };
+
+  it("keeps the limits at 4,096 characters, and 64 KB for overrides (#677)", () => {
+    expect(MAX_PROPOSAL_FIELD).toBe(4096);
+    expect(MAX_PROPOSAL_OVERRIDES_FIELD).toBe(64 * 1024);
+  });
+
+  it("reads overrides past 4,096 characters, up to and including the cap", () => {
+    const sql = "SELECT 1;\n".repeat(1000);
+    const overrides = JSON.stringify([{ param: "sqlquery", value: sql, rationale: "the query" }]);
+    expect(overrides.length).toBeGreaterThan(MAX_PROPOSAL_FIELD);
+    const ok = parseProposalFields((k) => ({ ...raw, overrides })[k]);
+    expect(ok.errors).toEqual([]);
+    expect(ok.proposal?.overrides[0].value).toBe(sql);
+
+    const atCap = overridesOf(MAX_PROPOSAL_OVERRIDES_FIELD);
+    expect(atCap).toHaveLength(MAX_PROPOSAL_OVERRIDES_FIELD);
+    expect(parseProposalFields((k) => ({ ...raw, overrides: atCap })[k]).errors).toEqual([]);
+  });
+
+  it("refuses overrides one character past the cap, saying how long and what the limit is", () => {
+    const over = overridesOf(MAX_PROPOSAL_OVERRIDES_FIELD + 1);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, overrides: over })[k]);
+    expect(proposal).toBeNull();
+    expect(errors).toEqual([
+      tooLong("overrides", MAX_PROPOSAL_OVERRIDES_FIELD + 1, MAX_PROPOSAL_OVERRIDES_FIELD),
+    ]);
+  });
+
+  it.each([
+    "proposal_id",
+    "step_anchor",
+    "server_url",
+    "history_id",
+    "target",
+    "inputs",
+    "predicate",
+    "assertions",
+  ])("still refuses %s past 4,096 characters", (key) => {
+    const { proposal, errors } = parseProposalFields(
+      (k) => ({ ...raw, [key]: "x".repeat(MAX_PROPOSAL_FIELD + 1) })[k],
+    );
+    expect(proposal).toBeNull();
+    expect(errors).toContain(tooLong(key, MAX_PROPOSAL_FIELD + 1, MAX_PROPOSAL_FIELD));
+  });
+
+  it("takes a scalar field at exactly 4,096 characters", () => {
+    const anchor = "a".repeat(MAX_PROPOSAL_FIELD);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, step_anchor: anchor })[k]);
+    expect(errors).toEqual([]);
+    expect(proposal?.stepAnchor).toBe(anchor);
+  });
+
+  it("drops a label past 4,096 characters rather than refuse the proposal", () => {
+    // A label is display only, so an old block with a long one still reads.
+    const long = "x".repeat(MAX_PROPOSAL_FIELD + 1);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, label: long })[k]);
+    expect(proposal).not.toBeNull();
+    expect(proposal?.label).toBeUndefined();
+    expect(errors).toEqual([tooLong("label", MAX_PROPOSAL_FIELD + 1, MAX_PROPOSAL_FIELD)]);
+  });
+
+  it("bounds a rationale at what the registry will store, now overrides has room for one", () => {
+    const rationale = "because ".repeat(600);
+    expect(rationale.length).toBeGreaterThan(MAX_PROPOSAL_FIELD);
+    const overrides = JSON.stringify([{ param: "threads", value: 4, rationale }]);
+    const { proposal, errors } = parseProposalFields((k) => ({ ...raw, overrides })[k]);
+    expect(proposal).toBeNull();
+    expect(errors).toEqual([
+      `overrides[0] (threads) has a rationale over ${MAX_PROPOSAL_FIELD} characters`,
+    ]);
+  });
 });
 
 describe("approve freezes and hashes (v3 §13)", () => {
@@ -665,6 +749,37 @@ describe("approve freezes and hashes (v3 §13)", () => {
     expect(result.spec.inputs).toEqual([
       { slot: "reads", src: "hda", id: "4b6e2f1a9c3d5e70", required: true },
     ]);
+  });
+
+  it("refuses an approval that would make the registry too big to read back", () => {
+    const s = store();
+    expect(approve(s, toolProposal({ proposalId: "prop-small1" })).ok).toBe(true);
+    const before = s.snapshot();
+    const onDisk = fs.readFileSync(s.registryPath, "utf-8");
+    const huge = toolProposal({
+      overrides: [{ param: "threads", value: "x".repeat(MAX_REGISTRY_BYTES), rationale: "r" }],
+    });
+    expect(() => approve(s, huge)).toThrow(
+      new RegExp(
+        `refusing to write: the registry would be \\d+ bytes, over the ${MAX_REGISTRY_BYTES}`,
+      ),
+    );
+    expect(s.snapshot()).toEqual(before);
+    expect(fs.readFileSync(s.registryPath, "utf-8")).toBe(onDisk);
+    // Still writable, and what's on disk still loads.
+    expect(approve(s, toolProposal({ proposalId: "prop-small2" })).ok).toBe(true);
+    s.close();
+    const next = new RegistryStore({
+      analysisDir: dir,
+      serverUrl: SERVER,
+      sessionId: "s-b",
+      fs,
+      clock,
+      pid: 101,
+    });
+    expect(next.open().kind).not.toBe("rejected");
+    expect(Object.keys(next.snapshot().attempts)).toHaveLength(2);
+    next.close();
   });
 
   it("refuses what validation refuses, and writes nothing", () => {

@@ -20,13 +20,13 @@ import {
   renderProposalBlock,
   withNotebookLock,
 } from "../extensions/orbit/notebook-writer";
-import { liveApproval } from "../extensions/orbit/registry-proposal";
+import { liveApproval, MAX_PROPOSAL_OVERRIDES_FIELD } from "../extensions/orbit/registry-proposal";
 import {
   closeSessionRegistry,
   openSessionRegistry,
   type SessionRegistry,
 } from "../extensions/orbit/registry-runtime";
-import { RegistryStore } from "../extensions/orbit/registry";
+import { canonicalJson, RegistryStore, sha256Hex } from "../extensions/orbit/registry";
 import type { TemplateSnapshot } from "../extensions/orbit/registry-submitter";
 import { SERVER, tmpAnalysisDir } from "./registry-fixtures";
 import { datatypeAccepts, TemplateUnavailableError } from "../extensions/orbit/registry-templates";
@@ -36,6 +36,10 @@ import {
   MANIFEST_ID,
   NANOPLOT_ID,
   NANOPLOT_SNAPSHOT,
+  LONG_SQL,
+  QUERY_TABULAR_ID,
+  QUERY_TABULAR_SNAPSHOT,
+  queryTabularProposal,
   TOOL_ID,
   TOOL_SNAPSHOT,
   toolProposal,
@@ -500,6 +504,109 @@ describe("map-over through loom_propose and /approve (#615)", () => {
     const r = await approveCommand(deps(), `${id} --yes`);
     expect(r.message).toMatch(/^Approved /);
     expect(r.message).toMatch(/runs once per element/);
+  });
+});
+
+describe("long overrides through /pending, /approve and loom_propose (#677)", () => {
+  beforeEach(() => {
+    snapshot = QUERY_TABULAR_SNAPSHOT;
+  });
+
+  it("reads and approves the Query Tabular proposal 0.9.1 saved, its overrides intact", async () => {
+    const p = queryTabularProposal();
+    expect(JSON.stringify(p.overrides).length).toBeGreaterThan(4096);
+    // The block as 0.9.1 wrote it: same renderer, no size check on the way out.
+    fs.writeFileSync(nb, NOTEBOOK + "\n" + renderProposalBlock(p));
+
+    const pending = await pendingCommand(deps());
+    expect(pending.message).not.toMatch(/can't be read/);
+    expect(pending.message).toMatch(/prop-abc123 -- not approved/);
+
+    const reply = await approveCommand(deps(), "prop-abc123 --yes");
+    expect(reply.message).toMatch(/^Approved prop-abc123/);
+    const expected = p.overrides.map(({ param, value, rationale }) => ({
+      param,
+      value,
+      rationale,
+    }));
+    expect(
+      liveApproval(session!.store.snapshot(), "prop-abc123")?.approval?.spec_snapshot.overrides,
+    ).toEqual(expected);
+
+    // And it survives the registry being read back from disk (as a restored
+    // approval, since a new session never inherits a live one).
+    closeSessionRegistry();
+    const reopened = openSessionRegistry({
+      analysisDir: dir,
+      sessionId: "s-b",
+      serverUrl: SERVER,
+      heartbeatMs: null,
+    });
+    session = reopened.session;
+    expect(session.unavailable).toBeUndefined();
+    expect(reopened.outcome?.kind).not.toBe("rejected");
+    const restored = Object.values(session.store.snapshot().attempts).find(
+      (a) => a.approval?.proposal_id === "prop-abc123",
+    );
+    expect(restored?.approval?.spec_snapshot.overrides).toEqual(expected);
+  });
+
+  it("proposes, approves and reloads a single SQL value longer than 4,096 characters", async () => {
+    // Override values aren't capped as registry strings; this pins that they never are.
+    const sql = LONG_SQL + "\n" + LONG_SQL.replace(/;$/, "") + ";";
+    expect(sql.length).toBeGreaterThan(4096);
+    const overrides = [{ param: "sqlquery", value: sql, rationale: "per-sample totals" }];
+    const r = await propose(
+      deps(),
+      params({
+        target: { kind: "tool", id: QUERY_TABULAR_ID },
+        inputs: [{ slot: "tables_0|table", src: "hda", id: "0a1b2c3d4e5f6071" }],
+        overrides,
+        predicate: { kind: "exists_with_ext", ext: "tabular" },
+      }),
+    );
+    if (!r.ok) throw new Error(r.problems.join("; "));
+    const id = r.proposal.proposalId;
+    expect((await approveCommand(deps(), `${id} --yes`)).message).toMatch(/^Approved /);
+
+    closeSessionRegistry();
+    session = openSessionRegistry({
+      analysisDir: dir,
+      sessionId: "s-b",
+      serverUrl: SERVER,
+      heartbeatMs: null,
+    }).session;
+    const attempt = Object.values(session.store.snapshot().attempts).find(
+      (a) => a.approval?.proposal_id === id,
+    );
+    expect(attempt?.approval?.spec_snapshot.overrides).toEqual(overrides);
+  });
+
+  it("refuses overrides past the cap at proposal time, and writes and freezes nothing", async () => {
+    const huge = "SELECT 1;\n".repeat(MAX_PROPOSAL_OVERRIDES_FIELD / 10);
+    const r = await propose(
+      deps(),
+      params({
+        target: { kind: "tool", id: QUERY_TABULAR_ID },
+        inputs: [{ slot: "tables_0|table", src: "hda", id: "0a1b2c3d4e5f6071" }],
+        overrides: [{ param: "sqlquery", value: huge, rationale: "the whole query" }],
+        predicate: { kind: "exists_with_ext", ext: "tabular" },
+      }),
+    );
+    expect(r).toEqual({
+      ok: false,
+      problems: [
+        expect.stringMatching(
+          new RegExp(
+            `overrides is too long \\(\\d+ characters; the limit is ${MAX_PROPOSAL_OVERRIDES_FIELD}\\)`,
+          ),
+        ),
+      ],
+    });
+    expect(notebook()).toBe(NOTEBOOK);
+    expect(activity()).toEqual([]);
+    const digest = sha256Hex(canonicalJson(QUERY_TABULAR_SNAPSHOT.body));
+    expect(session!.store.getTemplate(digest)).toBeUndefined();
   });
 });
 

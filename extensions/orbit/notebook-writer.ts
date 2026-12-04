@@ -575,13 +575,13 @@ export function renderProposalBlock(p: Proposal, harness: { specRevision?: strin
   ];
   if (p.label) lines.push(`label: ${escapeYaml(p.label)}`);
   lines.push(
-    `target: ${JSON.stringify(p.target)}`,
+    `target: ${lineJson(p.target)}`,
     blockLine("server_url", p.serverUrl),
     blockLine("history_id", p.historyId),
-    `inputs: ${JSON.stringify(p.inputs)}`,
-    `overrides: ${JSON.stringify(p.overrides)}`,
-    `predicate: ${JSON.stringify(p.predicate)}`,
-    `assertions: ${JSON.stringify(p.assertions)}`,
+    `inputs: ${lineJson(p.inputs)}`,
+    `overrides: ${lineJson(p.overrides)}`,
+    `predicate: ${lineJson(p.predicate)}`,
+    `assertions: ${lineJson(p.assertions)}`,
   );
   if (p.templateDigest) lines.push(blockLine("template_digest", p.templateDigest));
   if (p.createdAt) lines.push(blockLine("created_at", p.createdAt));
@@ -620,12 +620,37 @@ export function proposalSightings(content: string): ProposalSighting[] {
 }
 
 /**
+ * What reading this proposal's block back would complain about; empty when it
+ * reads cleanly. The writer and the reader share limits, but checking through
+ * the reader itself is what keeps Orbit from saving a proposal that /pending
+ * and /approve can't load (#677).
+ */
+export function proposalReadBackProblems(p: Proposal): string[] {
+  let rendered: string;
+  try {
+    rendered = renderProposalBlock(p);
+  } catch (err) {
+    return [(err as Error).message];
+  }
+  const blocks = findProposalBlocks(rendered);
+  if (blocks.length !== 1) return ["it doesn't read back as one proposal block"];
+  const [block] = blocks;
+  if (block.errors.length > 0) return block.errors;
+  return block.proposal ? [] : ["it doesn't read back as a proposal"];
+}
+
+/**
  * Append a new proposal block. Refuses an id the notebook already has: a
- * proposal is written once, and a changed one is a new proposal.
+ * proposal is written once, and a changed one is a new proposal. Refuses one
+ * that wouldn't read back, too, rather than save it unusable.
  */
 export function appendProposalBlock(content: string, p: Proposal): string {
   if (findProposalBlocks(content).some((b) => b.proposalId === p.proposalId)) {
     throw new Error(`proposal ${p.proposalId} is already in the notebook`);
+  }
+  const problems = proposalReadBackProblems(p);
+  if (problems.length > 0) {
+    throw new Error(`proposal ${p.proposalId} wouldn't read back: ${problems.join("; ")}`);
   }
   return appendBlock(content, renderProposalBlock(p).trimEnd().split("\n"));
 }
@@ -842,10 +867,21 @@ function parseSessionSummaryBlock(blockLines: string[]): SessionSummaryYaml | nu
  */
 function escapeYaml(value: string): string {
   // Quote if contains characters that would confuse the line parser.
-  if (/[:#"\\\u0000-\u001f\u007f-\u009f]/.test(value)) {
-    return JSON.stringify(value);
+  if (/[:#"\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+    return lineJson(value);
   }
   return value;
+}
+
+/**
+ * JSON that stays on one line for the block reader. `JSON.stringify` leaves
+ * U+2028 and U+2029 raw, and the reader's `.` doesn't match them, so a value
+ * pasted with one in it would make its whole line vanish.
+ */
+function lineJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 function unescapeYaml(value: string): string {

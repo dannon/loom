@@ -259,7 +259,8 @@ export function assertNoDuplicateKeys(text: string): void {
   }
 }
 
-const MAX_STRING = 4096;
+/** Longest string the registry stores. A proposal field that feeds one can be no longer. */
+export const MAX_REGISTRY_STRING = 4096;
 
 function fail(path: string, what: string): never {
   throw new RegistryFormatError(`${path}: ${what}`);
@@ -277,7 +278,7 @@ function arr(v: unknown, path: string): unknown[] {
 
 function str(v: unknown, path: string): string {
   if (typeof v !== "string") fail(path, "expected a string");
-  if (v.length > MAX_STRING) fail(path, "string too long");
+  if (v.length > MAX_REGISTRY_STRING) fail(path, "string too long");
   return v;
 }
 
