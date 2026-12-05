@@ -80,7 +80,8 @@ export function createGalaxyReadClient(options: GalaxyHttpOptions): GalaxyReadCl
 
     async listJobs(historyId: string): Promise<GalaxyJobSummary[]> {
       const hid = assertEncodedId("history_id", historyId);
-      const url = `${base}/api/jobs?history_id=${encodeURIComponent(hid)}&view=collection&order_by=create_time&limit=200`;
+      // view=element includes inputs/outputs required for upstream lineage scoring.
+      const url = `${base}/api/jobs?history_id=${encodeURIComponent(hid)}&view=element&order_by=create_time&limit=200`;
       return fetchJson<GalaxyJobSummary[]>(fetchImpl, url, headers);
     },
 
@@ -100,6 +101,12 @@ export function createGalaxyReadClient(options: GalaxyHttpOptions): GalaxyReadCl
   };
 }
 
+export interface GtnSearchResponsePayload {
+  available: boolean;
+  results: TutorGtnResult[];
+  gtnCommit?: string;
+}
+
 /**
  * Search Galaxy's commit-pinned SQLite GTN index via the PROPOSE-tier API route
  * (`GET /api/gtn/search`). Keeps sandboxed turns egress-free and deterministic.
@@ -108,14 +115,25 @@ export async function searchGalaxyGtnIndex(
   options: GalaxyHttpOptions,
   query: string,
   limit = 5,
-): Promise<{ results: TutorGtnResult[]; gtnCommit?: string }> {
+  endpointPath = "/api/gtn/search",
+): Promise<GtnSearchResponsePayload> {
   const base = options.baseUrl.replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
   const headers = { Accept: "application/json", ...options.headers };
+  const safePath =
+    endpointPath.startsWith("/api/") && !endpointPath.includes("..")
+      ? endpointPath.split("?")[0]
+      : "/api/gtn/search";
   const params = new URLSearchParams({ q: query, limit: String(limit) });
-  return fetchJson<{ results: TutorGtnResult[]; gtnCommit?: string }>(
-    fetchImpl,
-    `${base}/api/gtn/search?${params.toString()}`,
-    headers,
-  );
+  const raw = await fetchJson<{
+    available?: boolean;
+    results?: TutorGtnResult[];
+    gtnCommit?: string;
+    gtn_commit?: string;
+  }>(fetchImpl, `${base}${safePath}?${params.toString()}`, headers);
+  return {
+    available: raw.available !== false,
+    results: Array.isArray(raw.results) ? raw.results : [],
+    gtnCommit: raw.gtnCommit ?? raw.gtn_commit ?? undefined,
+  };
 }

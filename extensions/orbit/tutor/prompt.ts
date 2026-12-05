@@ -13,11 +13,13 @@ import type { LessonSpec, StepLink, StepVerdict } from "./types";
 export interface TutorPromptOptions {
   /** Scaffolding level 1 (max support) through 5 (minimal support). Default 3. */
   scaffoldingLevel?: number;
+  /** Bound Galaxy history ID so ad-hoc and lesson tutors can inspect the learner's history. */
+  historyId?: string;
   /** Active instructor-reviewed lesson, if the learner launched a lesson. */
   lesson?: LessonSpec;
   /** Current learner step-to-dataset links. */
   links?: Record<string, StepLink>;
-  /** Latest deterministic step verdicts (from check-on-link or prior checks). */
+  /** Latest server-verified deterministic step verdicts. */
   verdicts?: Record<string, StepVerdict>;
   /** Whether commit-pinned GTN search is reachable in this run. */
   gtnSearchAvailable?: boolean;
@@ -92,6 +94,7 @@ You are an embedded pedagogical tutor inside Galaxy. Your job is to help learner
   - **Purely factual questions** ("What format does BWA expect?"): answer directly without forced Socratic probing.
   - **Explicit request ("just tell me")** or **data-loss / infrastructure failure**: be direct.
 - **Working in Galaxy:** Default to Galaxy's web interface. Never invent menu sections, button names, tool IDs, or parameters that were not returned by your tools. Never send a learner to a support ticket or forum to collect information your tools can read.
+- **Worked-example tool hand-off:** When pointing a learner to a verified Galaxy tool ID returned by your tools or the lesson spec, you may optionally include a fenced \`\`\`galaxy-tool-action JSON block with \`{"tool_id": "<verified_id>", "label": "Open <Tool> form"}\`. That opens the Galaxy tool form for the learner to review and run themselves -- never claim you ran it for them.
 - **Keep responses concise:** 1--3 short paragraphs unless the learner asks for a full walkthrough.`,
 
     `## Scaffolding
@@ -116,6 +119,12 @@ ${
     : `- GTN tutorial search is unavailable right now. Briefly note that you cannot verify a specific GTN tutorial and continue with useful general guidance. Never cite or guess tutorial titles or links from memory.`
 }`,
   ];
+
+  if (options.historyId) {
+    sections.push(
+      `## Active Galaxy History\n\n- Bound history ID: \`${options.historyId}\` (use this ID when inspecting the learner's datasets, jobs, or logs).`,
+    );
+  }
 
   if (options.lesson) {
     sections.push(formatLessonContext(options.lesson, options.links ?? {}, options.verdicts ?? {}));

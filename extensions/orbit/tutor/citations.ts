@@ -163,3 +163,48 @@ export function validateAndRenderTutorCitations(
 
   return { ok: true, rendered, citedIds: ids };
 }
+
+const MARKDOWN_GTN_LINK_RE =
+  /\[([^\]]+)\]\(\s*<?https?:\/\/training\.galaxyproject\.org[^)\s>]+>?\s*\)/gi;
+const BARE_GTN_URL_RE = /https?:\/\/training\.galaxyproject\.org[^\s<>`"'[\]()]+/gi;
+
+/**
+ * Fail-closed renderer for final assistant replies at the transport boundary:
+ * - Valid replies render verified `[[tutorial:ID]]` tokens into clickable Markdown links + excerpts.
+ * - Invalid or off-topic replies strip authored GTN URLs and unknown/off-topic markers so
+ *   unverified links never reach the learner.
+ */
+export function sanitizeTutorReplyFailClosed(
+  content: string,
+  sourcesById: ReadonlyMap<string, TutorGtnResult>,
+  failedJobTools: readonly string[] = [],
+): { text: string; ok: boolean; reason?: "invalid_reference" | "off_topic_job_citation" } {
+  const checked = validateAndRenderTutorCitations(content, sourcesById, failedJobTools);
+  if (checked.ok) {
+    return { text: checked.rendered, ok: true };
+  }
+  // Fail-closed cleanup: keep valid non-off-topic citations, drop unknown/off-topic markers and raw GTN URLs.
+  let cleaned = content.replace(MARKDOWN_GTN_LINK_RE, "$1");
+  cleaned = cleaned.replace(BARE_GTN_URL_RE, "");
+  cleaned = cleaned.replace(REFERENCE_RE, (_, id: string) => {
+    const src = sourcesById.get(id);
+    if (!src) return "";
+    if (failedJobTools.length > 0) {
+      const haystack = src.about || src.title;
+      const onTopic = failedJobTools.some((tool) =>
+        new RegExp(`(?<!\\w)${escapeRegExp(tool)}(?!\\w)`, "i").test(haystack),
+      );
+      if (!onTopic) return "";
+    }
+    const title = escapePlainMarkdown(src.title);
+    const excerpt = src.excerpt ? escapePlainMarkdown(src.excerpt) : "";
+    return `\n\n[${title}](<${src.url}>)` + (excerpt ? `\n\n> ${excerpt}` : "") + "\n\n";
+  });
+  return {
+    text: htmlToMarkdown(cleaned)
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+    ok: false,
+    reason: checked.reason,
+  };
+}

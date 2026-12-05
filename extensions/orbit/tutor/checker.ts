@@ -68,6 +68,10 @@ function formatDisplayValue(value: unknown): string | null {
       .filter(Boolean);
     return parts.join(", ");
   }
+  if (typeof value === "object" && "name" in value) {
+    const obj = value as { hid?: number; name?: string };
+    return obj.hid !== undefined ? `${obj.hid}: ${obj.name}` : String(obj.name ?? "");
+  }
   return String(value);
 }
 
@@ -113,9 +117,14 @@ export function normalizeSettingValue(raw: string): string {
   return collapsed;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function valuesMatch(expected: string, actual: string): boolean {
   const normExp = normalizeSettingValue(expected);
   const normAct = normalizeSettingValue(actual);
+  if (!normExp || !normAct) return normExp === normAct;
   if (normExp === normAct) return true;
 
   // Handle multi-value select lists (e.g. "dot, kde") order-insensitively.
@@ -135,11 +144,12 @@ function valuesMatch(expected: string, actual: string): boolean {
     }
   }
 
-  // Tolerate Galaxy display text wrapping a short expected label (e.g. expected "PlusPF"
-  // vs actual "Prebuilt Refseq indexes: PlusPF (2024-06-05)" or expected "Single-end" vs
-  // actual "Single-end"). Only allow containment for non-numeric descriptive strings >= 4 chars.
-  if (normExp.length >= 4 && !/^-?\d+(?:\.\d+)?$/.test(normExp) && normAct.includes(normExp)) {
-    return true;
+  // Tolerate Galaxy display text wrapping a descriptive expected label on token boundaries
+  // (e.g. expected "PlusPF" vs actual "Prebuilt Refseq indexes: PlusPF (2024-06-05)"),
+  // without allowing substring false positives like "paired" matching "unpaired".
+  if (normExp.length >= 4 && !/^-?\d+(?:\.\d+)?$/.test(normExp)) {
+    const tokenRe = new RegExp(`(?:^|[\\s(:;,/-])${escapeRegExp(normExp)}(?:$|[\\s):;,/-])`);
+    if (tokenRe.test(normAct)) return true;
   }
   return false;
 }
@@ -188,22 +198,24 @@ export function matchSetting(
     if (leafHits.length === 1) {
       candidates = leafHits;
     } else if (leafHits.length > 1) {
-      // Disambiguate repeat/multi-instance parameters by checking if any instance matches.
-      const matched = leafHits.find(
-        (p) => p.displayValue !== null && valuesMatch(setting.expectedValue, p.displayValue),
-      );
-      if (matched) {
-        candidates = [matched];
-      } else {
-        return {
-          kind: "setting",
-          label,
-          status: "not_checkable",
-          expected: setting.expectedValue,
-          note: `Multiple parameters share the label "${setting.labelPath[setting.labelPath.length - 1]}"; could not disambiguate.`,
-        };
-      }
+      return {
+        kind: "setting",
+        label,
+        status: "not_checkable",
+        expected: setting.expectedValue,
+        note: `Multiple parameters share the label "${setting.labelPath[setting.labelPath.length - 1]}" (${leafHits.length} matches); could not disambiguate.`,
+      };
     }
+  }
+
+  if (candidates.length > 1) {
+    return {
+      kind: "setting",
+      label,
+      status: "not_checkable",
+      expected: setting.expectedValue,
+      note: `Ambiguous parameter match (${candidates.length} entries matched "${label}"); could not disambiguate.`,
+    };
   }
 
   if (candidates.length === 0) {
@@ -245,8 +257,12 @@ function checkToolRepo(
 ): { verdict: CriterionVerdict; versionNote?: string } {
   const actual = parseToolId(jobToolId);
   const actualVersion = jobToolVersion || actual.version;
+  const fallbackRepo = step.toolId ? parseToolId(step.toolId).repo : undefined;
+  const fallbackTool = step.toolId ? parseToolId(step.toolId).tool : undefined;
   const expectedRepos = [
     ...(step.toolRepo ? [step.toolRepo.toLowerCase()] : []),
+    ...(fallbackRepo ? [fallbackRepo.toLowerCase()] : []),
+    ...(fallbackTool ? [fallbackTool.toLowerCase()] : []),
     ...(step.allowedAlternativeRepos ?? []).map((r) => r.toLowerCase()),
   ];
 
@@ -351,6 +367,7 @@ export async function checkLessonStep(
 
   if (dataset.state === "error") {
     const jobId = dataset.creating_job ?? undefined;
+    const failedJob = jobId ? await client.getJob(jobId).catch(() => null) : null;
     return {
       stepId: step.id,
       stepTitle: step.title,
@@ -360,9 +377,31 @@ export async function checkLessonStep(
       datasetHid: dataset.hid,
       jobId,
       jobState: "error",
+      toolId: failedJob?.tool_id,
+      toolVersion: failedJob?.tool_version,
       criteria: [],
       notes: [
         "Linked dataset is in error state; diagnose the failed job before checking settings.",
+      ],
+      questions: step.questions,
+      misconceptions: step.misconceptions,
+      checkedAt,
+    };
+  }
+
+  if (dataset.state && dataset.state !== "ok") {
+    return {
+      stepId: step.id,
+      stepTitle: step.title,
+      status: "not_checkable",
+      datasetId: dataset.id,
+      datasetName: dataset.name,
+      datasetHid: dataset.hid,
+      jobId: dataset.creating_job ?? undefined,
+      jobState: dataset.state,
+      criteria: [],
+      notes: [
+        `Linked dataset is not finished yet (state: ${dataset.state}); re-check once it completes.`,
       ],
       questions: step.questions,
       misconceptions: step.misconceptions,
@@ -442,6 +481,28 @@ export async function checkLessonStep(
       toolVersion: job.tool_version,
       criteria: [],
       notes: ["Creating job failed; inspect stderr and job settings first."],
+      questions: step.questions,
+      misconceptions: step.misconceptions,
+      checkedAt,
+    };
+  }
+
+  if (job.state && job.state !== "ok") {
+    return {
+      stepId: step.id,
+      stepTitle: step.title,
+      status: "not_checkable",
+      datasetId: dataset.id,
+      datasetName: dataset.name,
+      datasetHid: dataset.hid,
+      jobId: job.id,
+      jobState: job.state,
+      toolId: job.tool_id,
+      toolVersion: job.tool_version,
+      criteria: [],
+      notes: [
+        `Creating job is not finished yet (state: ${job.state}); re-check once it completes.`,
+      ],
       questions: step.questions,
       misconceptions: step.misconceptions,
       checkedAt,
@@ -532,13 +593,30 @@ export async function checkLessonStep(
     notes.push(`No plain-text output found for ${step.outputParser}; skipped HTML report.`);
   }
 
-  // Compute overall status: tool or setting difference -> differs;
-  // all checkable criteria matched -> matched; otherwise not_checkable.
+  // Compute overall status:
+  // - Any tool or setting difference -> differs
+  // - Any required setting uncheckable (or all active settings uncheckable) -> not_checkable
+  // - Otherwise matched if any criterion matched.
+  const settingCriteria = criteria.filter((c) => c.kind === "setting");
+  const requiredLabels = new Set(
+    activeSettings.filter((s) => s.importance === "required").map((s) => s.labelPath.join(" > ")),
+  );
   const hasDiff = criteria.some(
     (c) => (c.kind === "tool" || c.kind === "setting") && c.status === "differs",
   );
+  const hasUncheckableRequired = settingCriteria.some(
+    (c) => c.status === "not_checkable" && requiredLabels.has(c.label),
+  );
+  const allSettingsUncheckable =
+    settingCriteria.length > 0 && settingCriteria.every((c) => c.status === "not_checkable");
   const hasMatch = criteria.some((c) => c.status === "matched");
-  const status: StepVerdictStatus = hasDiff ? "differs" : hasMatch ? "matched" : "not_checkable";
+  const status: StepVerdictStatus = hasDiff
+    ? "differs"
+    : hasUncheckableRequired || allSettingsUncheckable
+      ? "not_checkable"
+      : hasMatch
+        ? "matched"
+        : "not_checkable";
 
   return {
     stepId: step.id,
@@ -592,6 +670,11 @@ export async function suggestStepLinks(
 
     if (step.kind === "upload") {
       const candidates = activeDatasets.filter((ds) => {
+        const job = ds.creating_job ? jobsById.get(ds.creating_job) : undefined;
+        const toolLower = (job?.tool_id ?? "").toLowerCase();
+        const isUploadJob =
+          !job || toolLower.includes("upload") || toolLower.includes("__data_fetch__");
+        if (!isUploadJob) return false;
         if (!step.expectedFormats || step.expectedFormats.length === 0) return true;
         const ext = (ds.extension ?? "").toLowerCase();
         return step.expectedFormats.some((f) => f.toLowerCase() === ext);
@@ -612,8 +695,14 @@ export async function suggestStepLinks(
       continue;
     }
 
+    const fallbackParsed = step.toolId ? parseToolId(step.toolId) : undefined;
     const expectedRepos = new Set(
-      [step.toolRepo, ...(step.allowedAlternativeRepos ?? [])]
+      [
+        step.toolRepo,
+        fallbackParsed?.repo,
+        fallbackParsed?.tool,
+        ...(step.allowedAlternativeRepos ?? []),
+      ]
         .filter((r): r is string => Boolean(r))
         .map((r) => r.toLowerCase()),
     );

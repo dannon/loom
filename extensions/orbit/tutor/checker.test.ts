@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildCondensedHistory,
@@ -252,27 +251,30 @@ title: Test
     expect(spec.steps[0].inputs[0].labelPath).toEqual(["A sequencing_summary file"]);
   });
 
-  it("parses real local GTN Quality Control and Taxonomic Profiling tutorials when available", () => {
-    const qcPath =
-      "/Users/dannon/work/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.md";
-    const taxPath =
-      "/Users/dannon/work/training-material/topics/microbiome/tutorials/taxonomic-profiling/tutorial.md";
-    if (!existsSync(qcPath) || !existsSync(taxPath)) return;
+  it("parses multi-tool microbiome tutorials with Kraken2 confidence settings", () => {
+    const md = `---
+layout: tutorial_hands_on
+title: Taxonomic Profiling
+level: Introductory
+---
 
-    const qcSpec = parseGtnTutorialMarkdown(readFileSync(qcPath, "utf8"), {
-      topic: "sequence-analysis",
-      tutorial: "quality-control",
-      gtnCommit: "local",
-    });
-    expect(qcSpec.steps.some((s) => s.toolRepo === "fastqe")).toBe(true);
-    expect(qcSpec.steps.some((s) => s.toolRepo === "fastqc")).toBe(true);
-    expect(qcSpec.steps.some((s) => s.toolRepo === "cutadapt")).toBe(true);
-    expect(qcSpec.steps.some((s) => s.toolRepo === "multiqc")).toBe(true);
+## Classification
 
-    const taxSpec = parseGtnTutorialMarkdown(readFileSync(taxPath, "utf8"), {
+> <hands-on-title>Classify reads with Kraken2</hands-on-title>
+>
+> 1. {% tool [Kraken2](toolshed.g2.bx.psu.edu/repos/iuc/kraken2/kraken2/2.1.3+galaxy1) %} with the following parameters:
+>    - {% icon param-file %} *"Single or paired reads"*: \`reads.fastq\`
+>    - *"Confidence"*: \`0.1\`
+>    - *"Select a Kraken2 database"*: \`PlusPF\`
+> 2. {% tool [Bracken](toolshed.g2.bx.psu.edu/repos/iuc/bracken/est_abundance/3.0+galaxy0) %} with the following parameters:
+>    - {% icon param-file %} *"Kraken report file"*: \`Kraken2 report\`
+>
+{: .hands_on}
+`;
+    const taxSpec = parseGtnTutorialMarkdown(md, {
       topic: "microbiome",
       tutorial: "taxonomic-profiling",
-      gtnCommit: "local",
+      gtnCommit: "fixture",
     });
     const kraken = taxSpec.steps.find((s) => s.toolRepo === "kraken2");
     expect(kraken).toBeDefined();
@@ -670,5 +672,96 @@ describe("checker", () => {
     expect(md).toContain("## Lesson Progress: Quality Control");
     expect(md).toContain("HID 1: Reads.fastq.gz");
     expect(md).toContain("| unlinked |");
+  });
+
+  it("rejects unfinished jobs, ambiguous R1/R2 leaves, substring traps, and uncheckable required settings", async () => {
+    const cutadaptStep = baseLesson.steps.find((s) => s.toolRepo === "cutadapt")!;
+    const strictLesson: LessonSpec = {
+      ...baseLesson,
+      steps: baseLesson.steps.map((s) =>
+        s.id === cutadaptStep.id
+          ? {
+              ...s,
+              settings: [
+                {
+                  labelPath: ["Filter Options", "Layout"],
+                  expectedValue: "paired",
+                  importance: "required",
+                },
+              ],
+            }
+          : s,
+      ),
+    };
+
+    // 1. Unfinished job (queued/running) must be not_checkable, never matched.
+    const runningClient = makeMockGalaxyClient({
+      datasets: {
+        ds_run: {
+          id: "ds_run",
+          hid: 2,
+          name: "Running",
+          state: "running",
+          creating_job: "job_run",
+        },
+      },
+      jobs: {
+        job_run: {
+          id: "job_run",
+          tool_id: "toolshed.g2.bx.psu.edu/repos/lparsons/cutadapt/cutadapt/4.9+galaxy1",
+          state: "running",
+        },
+      },
+    });
+    const runningVerdict = await checkLessonStep(
+      runningClient,
+      strictLesson,
+      cutadaptStep.id,
+      "ds_run",
+    );
+    expect(runningVerdict.status).toBe("not_checkable");
+
+    // 2. Substring trap: "paired" must NOT match "unpaired".
+    const flatUnpaired = buildParameterPaths([{ text: "Layout", depth: 1, value: "unpaired" }]);
+    const subVerdict = matchSetting(
+      { labelPath: ["Filter Options", "Layout"], expectedValue: "paired", importance: "required" },
+      flatUnpaired,
+    );
+    expect(subVerdict.status).toBe("differs");
+
+    // 3. Ambiguous R1/R2 leaves must return not_checkable instead of cherry-picking R2.
+    const flatAmbiguous = buildParameterPaths([
+      { text: "r1", depth: 1, value: null },
+      { text: "Adapter", depth: 2, value: "WRONG_R1" },
+      { text: "r2", depth: 1, value: null },
+      { text: "Adapter", depth: 2, value: "EXPECTED_SEQ" },
+    ]);
+    const ambigVerdict = matchSetting(
+      { labelPath: ["Read 1", "Adapter"], expectedValue: "EXPECTED_SEQ", importance: "required" },
+      flatAmbiguous,
+    );
+    expect(ambigVerdict.status).toBe("not_checkable");
+
+    // 4. Required setting missing from job parameters must roll up to not_checkable, not matched.
+    const driftedClient = makeMockGalaxyClient({
+      datasets: {
+        ds_ok: { id: "ds_ok", hid: 3, name: "Trimmed", state: "ok", creating_job: "job_ok" },
+      },
+      jobs: {
+        job_ok: {
+          id: "job_ok",
+          tool_id: "toolshed.g2.bx.psu.edu/repos/lparsons/cutadapt/cutadapt/4.9+galaxy1",
+          state: "ok",
+        },
+      },
+      params: { job_ok: { parameters: [] } },
+    });
+    const driftedVerdict = await checkLessonStep(
+      driftedClient,
+      strictLesson,
+      cutadaptStep.id,
+      "ds_ok",
+    );
+    expect(driftedVerdict.status).toBe("not_checkable");
   });
 });
