@@ -6,3 +6,4 @@ export * from "./citations";
 export * from "./prompt";
 export * from "./galaxy-client";
 export * from "./extension";
+export * from "./cohort";
