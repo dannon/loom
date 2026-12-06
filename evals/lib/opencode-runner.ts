@@ -480,6 +480,7 @@ export function normalizeOpenCodeEvents(ndjson: string): AnyEvent[] {
     if (type === "error") {
       ensureAgentStart();
       if (openSteps > 0) openSteps--;
+      const errDetail = parsed.error ?? parsed.message ?? "opencode error";
       events.push({
         type: "turn_end",
         message: {
@@ -494,7 +495,12 @@ export function normalizeOpenCodeEvents(ndjson: string): AnyEvent[] {
             cost: { total: 0 },
           },
         },
-        error: parsed.error ?? parsed.message ?? "opencode error",
+        error: errDetail,
+      });
+      events.push({
+        type: "stream_incomplete",
+        reason: "provider_error",
+        error: errDetail,
       });
     }
   }

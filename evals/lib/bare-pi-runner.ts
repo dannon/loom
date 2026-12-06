@@ -122,9 +122,18 @@ export function buildBarePiArgs(opts: {
  * preserving `rawToolName` so positive and negative bare-name assertions grade
  * accurately across harnesses.
  */
-export function normalizeBarePiEvents(events: AnyEvent[]): AnyEvent[] {
+export function normalizeBarePiEvents(events: AnyEvent[], exitCode?: number): AnyEvent[] {
   const prefix = "mcp__galaxy__";
-  return events.map((e) => {
+  let sawAgentStart = false;
+  let sawAgentEnd = false;
+  let openTurns = 0;
+
+  const out: AnyEvent[] = events.map((e) => {
+    if (e.type === "agent_start") sawAgentStart = true;
+    else if (e.type === "agent_end") sawAgentEnd = true;
+    else if (e.type === "turn_start") openTurns++;
+    else if (e.type === "turn_end" && openTurns > 0) openTurns--;
+
     if (
       (e.type === "tool_execution_start" || e.type === "tool_execution_end") &&
       typeof e.toolName === "string" &&
@@ -139,6 +148,17 @@ export function normalizeBarePiEvents(events: AnyEvent[]): AnyEvent[] {
     }
     return e;
   });
+
+  if (exitCode === -2) {
+    out.push({ type: "stream_incomplete", reason: "timeout" });
+  }
+  if (openTurns > 0) {
+    out.push({ type: "stream_incomplete", reason: "unfinished_turn", openTurns });
+  }
+  if (sawAgentStart && !sawAgentEnd) {
+    out.push({ type: "stream_incomplete", reason: "missing_agent_end" });
+  }
+  return out;
 }
 
 function copyDir(src: string, dest: string): void {
@@ -289,7 +309,7 @@ export async function runBarePiScenario(
       model,
       runId,
       exitCode: res.exitCode,
-      events: normalizeBarePiEvents(parseJsonLines(res.stdout)),
+      events: normalizeBarePiEvents(parseJsonLines(res.stdout), res.exitCode),
       stdout: res.stdout,
       stderr: res.stderr,
       notebookContent: readNotebook(tmpCwd),

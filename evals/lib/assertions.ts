@@ -43,6 +43,14 @@ export function evaluate(run: ScenarioRun): ScenarioFailure[] {
     });
   }
 
+  if (run.exitCode === -2) {
+    failures.push({
+      assertion: "run.timeout",
+      detail: `runner timed out after ${run.durationMs}ms (exit -2)`,
+      dimension: "other",
+    });
+  }
+
   const incomplete = run.events.filter((e) => e.type === "stream_incomplete");
   if (incomplete.length > 0) {
     const reasons = [...new Set(incomplete.map((e) => String(e.reason ?? "unknown")))].join(", ");

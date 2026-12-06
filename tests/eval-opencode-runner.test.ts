@@ -366,6 +366,41 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
     ]);
     expect(bareEvents[0]).toMatchObject({ toolName: "update_history", rawToolName: "mcp__galaxy__update_history" });
     expect(bareEvents[1]).toMatchObject({ toolName: "update_history", rawToolName: "mcp__galaxy__update_history" });
+
+    // OpenCode provider error after matching text must fail grading
+    const ocErrorEvents = normalizeOpenCodeEvents(
+      [
+        JSON.stringify({ type: "step_start" }),
+        JSON.stringify({ type: "text", part: { text: "ALPHATAU" } }),
+        JSON.stringify({ type: "error", error: { message: "provider disconnected" } }),
+      ].join("\n"),
+    );
+    const ocErrorFailures = evaluate({
+      ...runWithIncomplete,
+      events: ocErrorEvents,
+      exitCode: 1,
+      scenario: { ...runWithIncomplete.scenario, assertions: { chatText: { mustInclude: ["ALPHATAU"] } } },
+    });
+    expect(ocErrorFailures.some((f) => f.assertion === "run.streamIncomplete")).toBe(true);
+
+    // Bare-Pi timeout at clean JSON line boundary without turn_end/agent_end must fail grading
+    const bareTruncated = normalizeBarePiEvents(
+      [
+        { type: "agent_start" },
+        { type: "turn_start" },
+        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ALPHATAU" } },
+      ],
+      -2,
+    );
+    const bareFailures = evaluate({
+      ...runWithIncomplete,
+      harness: "bare-pi",
+      events: bareTruncated,
+      exitCode: -2,
+      scenario: { ...runWithIncomplete.scenario, assertions: { chatText: { mustInclude: ["ALPHATAU"] } } },
+    });
+    expect(bareFailures.some((f) => f.assertion === "run.timeout")).toBe(true);
+    expect(bareFailures.some((f) => f.assertion === "run.streamIncomplete")).toBe(true);
   });
 
   it("keeps sequential harness results in separate JSONL files and separates harnesses in renderUsageTable", () => {
