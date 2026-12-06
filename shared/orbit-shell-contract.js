@@ -8,6 +8,8 @@ export const OrbitWidgetKey = {
   Activity: "activity",
   // JSON, not markdown: the live Galaxy history projection (shared/galaxy-live-contract).
   GalaxyLive: "galaxy-live",
+  // JSON: live status updates for already-rendered proposal cards (shared/proposal-card-contract).
+  ProposalStatus: "orbit-proposal-status",
 };
 
 export function encodeMarkdownWidget(markdown) {

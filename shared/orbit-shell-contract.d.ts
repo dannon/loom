@@ -7,6 +7,7 @@ export const OrbitWidgetKey: {
   readonly PlanView: "plan-view";
   readonly Activity: "activity";
   readonly GalaxyLive: "galaxy-live";
+  readonly ProposalStatus: "orbit-proposal-status";
 };
 
 export interface ShellActivityEvent {

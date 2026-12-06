@@ -22,6 +22,12 @@ import { randomBytes } from "crypto";
 import * as path from "path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import {
+  PROPOSAL_CARD_KIND,
+  type ProposalCardDetails,
+  type ProposalStatusUpdate,
+} from "../../shared/proposal-card-contract.js";
+import { OrbitWidgetKey, encodeJsonWidget } from "../../shared/orbit-shell-contract.js";
 import { appendActivityEvent } from "./activity";
 import { getGalaxyConfig } from "./galaxy-api";
 import {
@@ -58,6 +64,7 @@ import {
   pendingProposals,
   renderProposalTable,
   revokeProposal,
+  targetId,
   templateShape,
   validateProposal,
   type Drift,
@@ -235,6 +242,8 @@ export type ProposeResult =
       ok: true;
       proposal: Proposal;
       table: string;
+      /** Resolved server version of the target at proposal time. */
+      resolvedVersion: string;
       /** Slots given a collection that the run maps over, one job per element. */
       mappedOver: string[];
       /** Inputs whose format couldn't be checked, and why. */
@@ -393,6 +402,7 @@ export async function propose(
     ok: true,
     proposal,
     table: renderProposalTable(proposal, { resolvedVersion: snapshot.version, shape }),
+    resolvedVersion: snapshot.version,
     mappedOver: mappedOverSlots(proposal, shape),
     formatsUnchecked: formats.unchecked,
   };
@@ -407,6 +417,8 @@ export interface CommandReply {
   message: string;
   /** Set by /approve when it recorded a new live approval: the proposal to submit now. */
   approved?: string;
+  /** Live proposal-card status update for rendered shell cards. */
+  statusUpdate?: ProposalStatusUpdate;
 }
 
 const PROPOSAL_ARG = /^\s*(\S+)\s*$/;
@@ -592,6 +604,12 @@ export async function approveCommand(
   return {
     level: "info",
     approved: id,
+    statusUpdate: {
+      proposalId: id,
+      status: "approved",
+      specRevision: result.specRevision,
+      attemptId: result.attemptId,
+    },
     message:
       `Approved ${id} (attempt ${result.attemptId}, spec_revision ${result.specRevision.slice(0, 12)}).\n\n` +
       renderProposalTable(proposal, {
@@ -641,6 +659,10 @@ export async function revokeCommand(deps: ProposalDeps, args: string): Promise<C
   if (nb) void clearEchoes(nb, [id]);
   return {
     level: "info",
+    statusUpdate: {
+      proposalId: id,
+      status: "revoked",
+    },
     message: `Revoked the approval of ${id}. /approve it again to re-approve.`,
   };
 }
@@ -836,13 +858,43 @@ element, on a multiple input it takes them all in one job.`,
           ? `\n\nFormats not checked (Galaxy will say at submission if they're wrong):\n- ` +
             result.formatsUnchecked.join("\n- ")
           : "";
+      const mappedSet = new Set(result.mappedOver);
+      const cardDetails: ProposalCardDetails = {
+        kind: PROPOSAL_CARD_KIND,
+        proposalId: id,
+        contentDigest: sha256Hex(canonicalJson(result.proposal)),
+        stepAnchor: result.proposal.stepAnchor,
+        ...(result.proposal.label ? { label: result.proposal.label } : {}),
+        target: {
+          kind: result.proposal.target.kind,
+          id: targetId(result.proposal.target) ?? "unknown",
+          version: result.proposal.target.version,
+          resolvedVersion: result.resolvedVersion,
+        },
+        historyId: result.proposal.historyId,
+        inputs: result.proposal.inputs.map((inp) => ({
+          slot: inp.slot,
+          src: inp.src,
+          id: inp.id,
+          ...(mappedSet.has(inp.slot) ? { mappedOver: true } : {}),
+        })),
+        overrides: result.proposal.overrides.map((ov) => ({
+          param: ov.param,
+          value: canonicalJson(ov.value),
+          rationale: ov.rationale,
+        })),
+        predicate: describePredicate(result.proposal.predicate),
+        ...(result.formatsUnchecked.length > 0
+          ? { formatsUnchecked: [...result.formatsUnchecked] }
+          : {}),
+        status: "pending",
+      };
       return toolText(
         `Proposed ${id}. Show the user this table and ask them to type /approve ${id} ` +
           `(or say what to change). Do not submit this run until they have approved it.` +
           `${mapped}\n\n${result.table}${unchecked}`,
         {
-          proposalId: id,
-          predicate: describePredicate(result.proposal.predicate),
+          ...cardDetails,
           ...(result.mappedOver.length > 0 ? { mappedOver: result.mappedOver } : {}),
         },
       );
@@ -854,6 +906,13 @@ element, on a multiple input it takes them all in one job.`,
       ctx.ui.notify(r.message, r.level);
     } catch {
       // headless or stale context; the activity log has the record
+    }
+    if (r.statusUpdate) {
+      try {
+        ctx.ui.setWidget(OrbitWidgetKey.ProposalStatus, encodeJsonWidget(r.statusUpdate));
+      } catch {
+        // headless or shell without widget support
+      }
     }
   };
 
