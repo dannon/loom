@@ -40,7 +40,7 @@ function main() {
     JSON.parse(readFileSync(resolve(submissionsPath!), "utf8")),
   );
   const submissions = verifiedOnly
-    ? allSubmissions.filter((s) => s.verified !== false)
+    ? allSubmissions.filter((s) => s.verified === true)
     : allSubmissions;
 
   const summary = buildCohortSummary(lesson, submissions);

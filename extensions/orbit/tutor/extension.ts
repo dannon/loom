@@ -183,11 +183,26 @@ export function registerTutorExtension(
     currentRunFailedTools: new Set(),
     streamBuffers: new Map(),
     updateLinks(nextLinks: Record<string, StepLink>, linkGeneration?: number) {
+      if (
+        linkGeneration !== undefined &&
+        state.linkGeneration !== undefined &&
+        linkGeneration < state.linkGeneration
+      ) {
+        return;
+      }
       state.links = { ...nextLinks };
       if (linkGeneration !== undefined) {
         state.linkGeneration = linkGeneration;
       }
     },
+  };
+
+  const emitVerified = (snapshot: VerifiedVerdictsSnapshot) => {
+    try {
+      config.onVerifiedVerdicts?.(snapshot);
+    } catch {
+      // Never let a host notification error abort prompt construction or tool completion.
+    }
   };
 
   // Clear per-turn provenance unconditionally at the start of every agent run and re-verify
@@ -198,9 +213,12 @@ export function registerTutorExtension(
     state.streamBuffers.clear();
     state.verdicts = {};
 
+    const frozenLinks: Record<string, StepLink> = { ...state.links };
+    const frozenGeneration = state.linkGeneration;
+
     if (config.lesson) {
       const linkMap: Record<string, string> = {};
-      for (const [sid, link] of Object.entries(state.links)) {
+      for (const [sid, link] of Object.entries(frozenLinks)) {
         if (link?.datasetId) linkMap[sid] = link.datasetId;
       }
       const verified: Record<string, StepVerdict> = {};
@@ -208,7 +226,7 @@ export function registerTutorExtension(
       const deadline = Date.now() + budgetMs;
 
       for (const step of config.lesson.steps) {
-        const link = state.links[step.id];
+        const link = frozenLinks[step.id];
         const dsId = linkMap[step.id];
         if (!dsId) continue;
         const remainingMs = deadline - Date.now();
@@ -241,12 +259,15 @@ export function registerTutorExtension(
           );
         }
       }
-      state.verdicts = verified;
-      config.onVerifiedVerdicts?.({
-        lessonId: config.lesson.id,
-        linkGeneration: state.linkGeneration,
-        verdicts: { ...verified },
-      });
+      // Only commit and publish verdicts if links/generation did not advance during verification.
+      if (state.linkGeneration === frozenGeneration) {
+        state.verdicts = verified;
+        emitVerified({
+          lessonId: config.lesson.id,
+          linkGeneration: frozenGeneration,
+          verdicts: { ...verified },
+        });
+      }
     }
 
     return {
@@ -254,7 +275,7 @@ export function registerTutorExtension(
         scaffoldingLevel: config.scaffoldingLevel,
         historyId: config.historyId,
         lesson: config.lesson,
-        links: state.links,
+        links: frozenLinks,
         verdicts: state.verdicts,
         gtnSearchAvailable: Boolean(config.searchGtn),
       }),
@@ -393,7 +414,9 @@ export function registerTutorExtension(
         ),
       }),
       async execute(_toolCallId, params) {
-        const linkedId = state.links[params.step_id]?.datasetId;
+        const frozenLinks: Record<string, StepLink> = { ...state.links };
+        const frozenGeneration = state.linkGeneration;
+        const linkedId = frozenLinks[params.step_id]?.datasetId;
         const datasetId = params.dataset_id ?? linkedId;
         if (!datasetId) {
           return {
@@ -412,7 +435,7 @@ export function registerTutorExtension(
         }
 
         const linkMap: Record<string, string> = {};
-        for (const [sid, link] of Object.entries(state.links)) {
+        for (const [sid, link] of Object.entries(frozenLinks)) {
           linkMap[sid] = link.datasetId;
         }
         linkMap[params.step_id] = datasetId;
@@ -424,12 +447,17 @@ export function registerTutorExtension(
           datasetId,
           linkMap,
         );
-        // Only update authoritative linked-step verdict state when checking the learner's linked dataset.
-        if (linkedId && datasetId === linkedId) {
+        // Only update authoritative linked-step verdict state when checking the current generation's linked dataset.
+        if (
+          linkedId &&
+          datasetId === linkedId &&
+          state.linkGeneration === frozenGeneration &&
+          state.links[params.step_id]?.datasetId === linkedId
+        ) {
           state.verdicts[params.step_id] = verdict;
-          config.onVerifiedVerdicts?.({
+          emitVerified({
             lessonId: lesson.id,
-            linkGeneration: state.linkGeneration,
+            linkGeneration: frozenGeneration,
             verdicts: { ...state.verdicts },
           });
         }
@@ -530,27 +558,42 @@ function sanitizeAssistantMessageObject(
   return { ...msg, content: nextContent };
 }
 
-function harvestSourcesFromEntry(
+function harvestTurnContextFromEntry(
   entry: Record<string, unknown>,
-  target: Map<string, TutorGtnResult>,
+  sources: Map<string, TutorGtnResult>,
+  failedTools: Set<string>,
 ): void {
   const model = entry.model;
   if (!Array.isArray(model)) return;
   for (const m of model) {
     if (!m || typeof m !== "object") continue;
-    const rec = m as { details?: { tutorSources?: unknown } };
-    const sources = rec.details?.tutorSources;
-    if (!Array.isArray(sources)) continue;
-    for (const item of sources) {
-      if (
-        item &&
-        typeof item === "object" &&
-        typeof (item as { id?: unknown }).id === "string" &&
-        typeof (item as { title?: unknown }).title === "string" &&
-        typeof (item as { url?: unknown }).url === "string"
-      ) {
-        const src = item as TutorGtnResult;
-        target.set(src.id, src);
+    const rec = m as {
+      toolName?: unknown;
+      content?: unknown;
+      details?: { tutorSources?: unknown; tutorVerdict?: { status?: unknown; toolId?: unknown } };
+    };
+    const tutorSources = rec.details?.tutorSources;
+    if (Array.isArray(tutorSources)) {
+      for (const item of tutorSources) {
+        if (
+          item &&
+          typeof item === "object" &&
+          typeof (item as { id?: unknown }).id === "string" &&
+          typeof (item as { title?: unknown }).title === "string" &&
+          typeof (item as { url?: unknown }).url === "string"
+        ) {
+          const src = item as TutorGtnResult;
+          sources.set(src.id, src);
+        }
+      }
+    }
+    const verdict = rec.details?.tutorVerdict;
+    if (verdict?.status === "failed_job" && typeof verdict.toolId === "string") {
+      recordFailedTool(failedTools, verdict.toolId);
+    }
+    if (typeof rec.toolName === "string") {
+      for (const toolId of extractFailedToolsFromToolResult(rec.toolName, rec.content)) {
+        recordFailedTool(failedTools, toolId);
       }
     }
   }
@@ -570,10 +613,26 @@ function sanitizeEntryObject(
   return { ...entry, model: nextModel };
 }
 
+function seedStreamBuffersFromMessage(
+  msg: Record<string, unknown>,
+  buffers: Map<number, string>,
+): void {
+  buffers.clear();
+  if (msg.role !== "assistant" || !Array.isArray(msg.content)) return;
+  msg.content.forEach((part, idx) => {
+    if (part && typeof part === "object" && (part as { type?: unknown }).type === "text") {
+      const t = (part as { text?: unknown }).text;
+      if (typeof t === "string") buffers.set(idx, t);
+    }
+  });
+}
+
 /**
  * Canonical fail-closed tutor event sanitizer at the worker transport boundary.
- * Covers all five assistant-carrying `pi-durable` event shapes:
- * - `snapshot` (historical entries + in-flight generation message on boot/reconnect)
+ * Covers all five assistant-carrying `pi-durable` event shapes with a single
+ * per-turn citation authorization policy (reset at every user turn in snapshots,
+ * matching live `message_end` semantics):
+ * - `snapshot` (historical entries + seeded in-flight generation message on boot/reconnect)
  * - `message_start` (initial assistant stream message)
  * - `message_update` (streaming text deltas, holding back incomplete citation/URL fragments)
  * - `message_end` & `entry_appended` (finalized `pi.assistant` entries)
@@ -587,31 +646,36 @@ export function renderTutorEventBatch<T>(batch: readonly T[], state: TutorRuntim
 
     if (evType === "snapshot") {
       state.streamBuffers.clear();
-      const snapshotSources = new Map<string, TutorGtnResult>(state.knownGtnSources);
-      for (const [id, src] of state.currentRunGtnSources) {
-        snapshotSources.set(id, src);
-      }
+      // Replay per-turn authorization so historical snapshots match live message_end semantics exactly.
+      const turnSources = new Map<string, TutorGtnResult>();
+      const turnFailedTools = new Set<string>();
       const rawEntries = Array.isArray(record.entries) ? record.entries : [];
       const nextEntries = rawEntries.map((entry) => {
         if (!entry || typeof entry !== "object") return entry;
         const entryObj = entry as Record<string, unknown>;
-        harvestSourcesFromEntry(entryObj, snapshotSources);
-        harvestSourcesFromEntry(entryObj, state.knownGtnSources);
-        return sanitizeEntryObject(entryObj, snapshotSources, []);
+        if (entryObj.kind === "pi.user") {
+          turnSources.clear();
+          turnFailedTools.clear();
+          return entry;
+        }
+        harvestTurnContextFromEntry(entryObj, turnSources, turnFailedTools);
+        return sanitizeEntryObject(entryObj, turnSources, [...turnFailedTools]);
       });
+
       const generation = record.generation as { message?: Record<string, unknown> } | undefined;
-      const nextGeneration =
-        generation?.message && typeof generation.message === "object"
-          ? {
-              ...generation,
-              message: sanitizeAssistantMessageObject(
-                generation.message,
-                state.currentRunGtnSources.size > 0 ? state.currentRunGtnSources : snapshotSources,
-                failedTools,
-                true,
-              ),
-            }
-          : generation;
+      let nextGeneration = generation;
+      if (generation?.message && typeof generation.message === "object") {
+        // Seed streamBuffers with the raw partial generation text BEFORE sanitizing so
+        // subsequent streaming text_delta events append to the intact prefix.
+        seedStreamBuffersFromMessage(generation.message, state.streamBuffers);
+        const genSources =
+          state.currentRunGtnSources.size > 0 ? state.currentRunGtnSources : turnSources;
+        const genFailed = failedTools.length > 0 ? failedTools : [...turnFailedTools];
+        nextGeneration = {
+          ...generation,
+          message: sanitizeAssistantMessageObject(generation.message, genSources, genFailed, true),
+        };
+      }
       return {
         ...record,
         entries: nextEntries,
@@ -623,14 +687,7 @@ export function renderTutorEventBatch<T>(batch: readonly T[], state: TutorRuntim
       state.streamBuffers.clear();
       const msg = record.message as Record<string, unknown> | undefined;
       if (!msg || typeof msg !== "object" || msg.role !== "assistant") return ev;
-      if (Array.isArray(msg.content)) {
-        msg.content.forEach((part, idx) => {
-          if (part && typeof part === "object" && (part as { type?: unknown }).type === "text") {
-            const t = (part as { text?: unknown }).text;
-            if (typeof t === "string") state.streamBuffers.set(idx, t);
-          }
-        });
-      }
+      seedStreamBuffersFromMessage(msg, state.streamBuffers);
       return {
         ...record,
         message: sanitizeAssistantMessageObject(msg, state.currentRunGtnSources, failedTools, true),
@@ -711,7 +768,7 @@ export function renderTutorEventBatch<T>(batch: readonly T[], state: TutorRuntim
       typeof record.entry === "object"
     ) {
       const entryObj = record.entry as Record<string, unknown>;
-      harvestSourcesFromEntry(entryObj, state.knownGtnSources);
+      harvestTurnContextFromEntry(entryObj, state.knownGtnSources, new Set());
       if (entryObj.kind !== "pi.assistant") return ev;
       state.streamBuffers.clear();
       return {

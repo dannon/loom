@@ -144,7 +144,7 @@ describe("citations", () => {
     expect(second.ok).toBe(true);
     expect(second.text).toBe(first.text);
 
-    // Every bypass shape (protocol-relative, scheme-less, percent-encoded, github.io, gxy.io, relative path, malformed marker, fenced marker) must be stripped.
+    // Every bypass shape (protocol-relative, scheme-less, percent-encoded, HTML-entity, trailing DNS dot, github.io, gxy.io, relative path, malformed marker, fenced marker) must be stripped.
     const hostile = [
       "1. //training.galaxyproject.org/training-material/topics/fake/tutorial.html",
       "2. training.galaxyproject.org/training-material/topics/fake/tutorial.html",
@@ -153,6 +153,9 @@ describe("citations", () => {
       "5. https://gxy.io/GTN:T00044",
       "6. topics/sequence-analysis/tutorials/fake/tutorial.html",
       "7. [[tutorial:x]]",
+      "8. [entity](https://training&#46;galaxyproject&#46;org/training-material/topics/fake/tutorial.html)",
+      "9. https://training.galaxyproject.org./training-material/topics/fake/tutorial.html",
+      "10. Issue https://github.com/galaxyproject/training-material/issues/1 stays intact.",
       "```",
       "[[tutorial:abc123def456]]",
       "```",
@@ -163,11 +166,32 @@ describe("citations", () => {
     expect(cleaned.ok).toBe(false);
     expect(cleaned.text).not.toContain("topics/fake");
     expect(cleaned.text).not.toContain("training%2Egalaxyproject");
+    expect(cleaned.text).not.toContain("training&#46;galaxyproject");
+    expect(cleaned.text).not.toContain("galaxyproject.org.");
     expect(cleaned.text).not.toContain("galaxyproject.github.io");
     expect(cleaned.text).not.toContain("gxy.io/GTN");
     expect(cleaned.text).not.toContain("[[tutorial:");
+    // Non-GTN GitHub repository link must not be mangled by relative path stripping.
+    expect(cleaned.text).toContain("https://github.com/galaxyproject/training-material/issues/1");
     // The valid standalone marker outside the code fence survives as a rendered link.
     expect(cleaned.text).toContain("[Quality Control](<https://training.galaxyproject.org/");
+
+    // Titles containing `]` must remain strictly idempotent across repeated sanitization passes.
+    const bracketSources = new Map<string, TutorGtnResult>([
+      [
+        "brack123",
+        {
+          id: "brack123",
+          title: "QC [hands-on]",
+          url: "https://training.galaxyproject.org/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.html",
+          excerpt: "Bracket title test.",
+        },
+      ],
+    ]);
+    const b1 = sanitizeTutorReplyFailClosed("[[tutorial:brack123]]", bracketSources);
+    const b2 = sanitizeTutorReplyFailClosed(b1.text, bracketSources);
+    expect(b2.ok).toBe(true);
+    expect(b2.text).toBe(b1.text);
   });
 
   it("holds back split streaming deltas and sanitizes reconnect snapshots in renderTutorEventBatch", async () => {
@@ -251,6 +275,54 @@ describe("citations", () => {
     const snapGen = (snap[0].generation as { message: { content: Array<{ text: string }> } })
       .message.content[0].text;
     expect(snapGen).not.toContain("training.galaxyproject.org/bad");
+
+    // Mid-stream reconnect snapshot must seed streamBuffers so the next delta keeps preceding text,
+    // and pi.user resets per-turn snapshot citation sources just like live turns.
+    const reconnect = renderTutorEventBatch(
+      [
+        {
+          type: "snapshot",
+          entries: [
+            { kind: "pi.user", model: [{ role: "user", content: "Turn 1" }] },
+            {
+              kind: "pi.toolResult",
+              model: [{ details: { tutorSources: [sources.get("abc123def456")!] } }],
+            },
+            { kind: "pi.user", model: [{ role: "user", content: "Turn 2 without GTN search" }] },
+            {
+              kind: "pi.assistant",
+              model: [
+                {
+                  role: "assistant",
+                  content: [{ type: "text", text: "Again:\n\n[[tutorial:abc123def456]]" }],
+                },
+              ],
+            },
+          ],
+          generation: {
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "First paragraph done.\nSecond para" }],
+            },
+          },
+        },
+        {
+          type: "message_update",
+          changes: [{ type: "text_delta", contentIndex: 0, delta: " continues here.\n" }],
+        },
+      ],
+      state,
+    );
+    const turn2Replay = (
+      reconnect[0] as { entries: Array<{ model: Array<{ content: Array<{ text: string }> }> }> }
+    ).entries[3].model[0].content[0].text;
+    // Turn 2 had no GTN search, so Turn 1's source must NOT retroactively authorize Turn 2 on replay.
+    expect(turn2Replay).not.toContain("training.galaxyproject.org");
+    const resumedDelta = (
+      reconnect[1] as unknown as { changes: Array<{ block: { text: string } }> }
+    ).changes[0].block.text;
+    expect(resumedDelta).toContain("First paragraph done.");
+    expect(resumedDelta).toContain("Second para continues here.");
   });
 });
 

@@ -394,10 +394,24 @@ describe("buildCohortSummary and formatCohortSummaryMarkdown", () => {
         studentLabel: "sparse-student",
         links: {
           "step-01-fastqc": { dataset_id: "d-real" },
+          "step-03-kraken2": { dataset_id: "d-k2" },
         },
         verdicts: {
           "step-01-fastqc": { status: "not_a_real_status", datasetId: "d-real" },
           "step-02-cutadapt": { status: "matched", datasetId: "d-unlinked" },
+          // Verdict with omitted datasetId must be rejected as not_checkable, never matched.
+          "step-03-kraken2": { status: "matched" },
+        },
+      },
+      {
+        // Duplicate student_id for u-1 (older preview conversation) must deduplicate in favor of verified u-1.
+        conversation_id: "conv-1-older",
+        cohort_submission: {
+          student_id: "u-1",
+          student_label: "Alex <script>",
+          verified: false,
+          links: {},
+          verdicts: {},
         },
       },
     ];
@@ -406,13 +420,17 @@ describe("buildCohortSummary and formatCohortSummaryMarkdown", () => {
     const summary = buildCohortSummary(SAMPLE_LESSON, normalized);
 
     expect(summary.totalStudents).toBe(3);
-    expect(summary.verifiedStudents).toBe(2);
+    // Omitted `verified` defaults to false, so only u-1 (explicitly verified: true) counts as verified.
+    expect(summary.verifiedStudents).toBe(1);
     // Both distinct students named "Alex <script>" must be counted in divergence frequency.
     const step2 = summary.steps[1]!;
     expect(step2.topDivergences[0]?.count).toBe(2);
     // Unlinked step with stray verdict stays unlinked (never inflates linkedCount or matched).
     expect(step2.counts.unlinked).toBe(1);
     expect(step2.counts.matched).toBe(0);
+    // Verdict with empty datasetId is rejected as not_checkable.
+    expect(summary.steps[2]!.counts.matched).toBe(0);
+    expect(summary.steps[2]!.counts.not_checkable).toBe(1);
     // Unknown status normalized to not_checkable, never NaN, and counts sum to 3.
     const step1 = summary.steps[0]!;
     expect(step1.counts.not_checkable).toBe(1);

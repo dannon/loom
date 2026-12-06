@@ -5,10 +5,12 @@
  * Guarantees enforced in code:
  *   - Model emits only `[[tutorial:ID]]` markers from current-run GTN search results.
  *   - Authored GTN URLs (including scheme-less, protocol-relative, percent-encoded,
- *     github.io mirrors, gxy.io/GTN shortlinks, and relative topic/tutorial paths),
- *     unknown/malformed markers, and markers inside code fences are rejected and stripped.
+ *     HTML-entity-encoded, trailing-DNS-dot, github.io mirrors, gxy.io/GTN shortlinks,
+ *     and relative topic/tutorial paths), unknown/malformed markers, and markers inside
+ *     code fences are rejected and stripped.
  *   - Already-rendered Markdown links pointing to authorized source URLs in `sourcesById`
- *     are recognized so repeated sanitization passes are strictly idempotent.
+ *     are recognized (including titles with escaped brackets) so repeated sanitization
+ *     passes are strictly idempotent.
  *   - For a failed job inspected in this turn, tutorials whose title/objectives/questions/
  *     key points do not name the failing tool are rejected.
  */
@@ -17,21 +19,26 @@ import type { TutorGtnResult } from "./types";
 
 const REFERENCE_RE = /\[\[tutorial:([a-zA-Z0-9_-]{4,64})\]\]/g;
 const REFERENCE_LINE_RE = /^\[\[tutorial:([a-zA-Z0-9_-]{4,64})\]\][ \t]*$/gm;
+const FAIL_CLOSED_STANDALONE_RE =
+  /^[ \t]*(?:[-*][ \t]+)?\[\[tutorial:([a-zA-Z0-9_-]{4,64})\]\][ \t]*$/;
 const ANY_TUTORIAL_MARKER_RE = /\[\[tutorial[^\]]*(?:\]\]|$)/gi;
 const CODE_SPANS_RE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/g;
-const MARKDOWN_LINK_RE = /\[([^\]]*)\]\(\s*<?([^)\s>]+)>?\s*\)/g;
+// Supports escaped brackets inside rendered link labels (e.g. `[QC \[hands-on\]](<url>)`).
+const MARKDOWN_LINK_RE = /\[((?:\\.|[^\]\\])*)\]\(\s*<?([^)\s>]+)>?\s*\)/g;
 
 /**
- * Matches any forbidden GTN URL or relative GTN tutorial path in either raw or
- * percent-decoded text:
- * - training.galaxyproject.org (with https://, http://, //, or scheme-less path,
- *   including percent-encoded dots like training%2Egalaxyproject.org)
- * - galaxyproject.github.io/training-material/...
- * - gxy.io/GTN:...
- * - relative training-material/... or topics/<slug>/tutorials/<slug>...
+ * Matches any forbidden GTN URL or relative GTN tutorial path in raw or canonicalized text:
+ * - training.galaxyproject.org (with https://, http://, //, or scheme-less, optional trailing DNS dot,
+ *   or percent-encoded dots)
+ * - galaxyproject.github.io/training-material/... (optional trailing DNS dot)
+ * - gxy.io/GTN:... (optional trailing DNS dot)
+ * - relative training-material/... or topics/<slug>/tutorials/<slug>... (not part of github.com/.../training-material/)
  */
 const FORBIDDEN_GTN_URL_RE =
-  /(?:(?:https?:)?\/\/)?(?:training(?:\.|%2e)galaxyproject(?:\.|%2e)org(?:\/[^\s<>`"'[\]()]*)?|galaxyproject(?:\.|%2e)github(?:\.|%2e)io\/training-material(?:\/[^\s<>`"'[\]()]*)?|gxy(?:\.|%2e)io\/GTN:[^\s<>`"'[\]()]+)|(?<![a-zA-Z0-9_-])(?:training-material\/[^\s<>`"'[\]()]*|topics\/[\w-]+\/tutorials\/[^\s<>`"'[\]()]*)/gi;
+  /(?:(?:https?:)?\/\/)?(?:training(?:\.|%2e)galaxyproject(?:\.|%2e)org\.?(?:\/[^\s<>`"'[\]()]*)?|galaxyproject(?:\.|%2e)github(?:\.|%2e)io\.?\/training-material(?:\/[^\s<>`"'[\]()]*)?|gxy(?:\.|%2e)io\.?\/GTN:[^\s<>`"'[\]()]+)|(?<![a-zA-Z0-9_./-])(?:training-material\/[^\s<>`"'[\]()]*|topics\/[\w-]+\/tutorials\/[^\s<>`"'[\]()]*)/gi;
+
+const BARE_GTN_HOST_ONLY_RE =
+  /^(?:(?:https?:)?\/\/)?training(?:\.|%2e)galaxyproject(?:\.|%2e)org\.?\/?$/i;
 
 const HTML_EMPHASIS: Record<string, string> = {
   i: "*",
@@ -41,6 +48,17 @@ const HTML_EMPHASIS: Record<string, string> = {
   code: "`",
   kbd: "`",
 };
+
+const NAMED_ENTITIES: Record<string, string> = {
+  period: ".",
+  sol: "/",
+  colon: ":",
+  amp: "&",
+};
+
+function normalizeLineEndings(content: string): string {
+  return content.replace(/\r\n?/g, "\n");
+}
 
 /** Rewrite inline HTML emphasis/line-break tags to Markdown outside code spans. */
 export function htmlToMarkdown(content: string): string {
@@ -66,8 +84,25 @@ function escapePlainMarkdown(value: string): string {
     .replace(/([\\`*_{}[\]()#+\-.!|>~])/g, "\\$1");
 }
 
+function decodeHtmlEntities(content: string): string {
+  return content
+    .replace(/&#x([0-9a-fA-F]{1,6});/g, (full, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
+    })
+    .replace(/&#([0-9]{1,7});/g, (full, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
+    })
+    .replace(/&([a-zA-Z]+);/g, (full, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? full);
+}
+
 function decodeForLinkCheck(content: string): string {
-  const unescaped = content.replace(/\\([\W_])/g, "$1");
+  const unescaped = decodeHtmlEntities(content).replace(/\\([\W_])/g, "$1");
   // Decode valid percent-escapes piecemeal so one stray `%` never disables decoding the rest.
   return unescaped.replace(/%[0-9a-fA-F]{2}/g, (hex) => {
     try {
@@ -78,13 +113,34 @@ function decodeForLinkCheck(content: string): string {
   });
 }
 
+/**
+ * Canonicalize a URL for authorized-link equality: lowercase only scheme and host
+ * (and strip trailing DNS dot on host), preserving case-sensitive path segments.
+ */
 function normalizeUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/^<|>$/g, "");
-  return decodeForLinkCheck(trimmed).replace(/\/+$/, "").toLowerCase();
+  const trimmed = decodeForLinkCheck(raw.trim().replace(/^<|>$/g, "")).replace(/\/+$/, "");
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.host.toLowerCase().replace(/\.$/, "");
+    return `${parsed.protocol.toLowerCase()}//${host}${parsed.pathname}${parsed.search}${parsed.hash}`.replace(
+      /\/+$/,
+      "",
+    );
+  } catch {
+    return trimmed;
+  }
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function makeUniquePlaceholderPrefix(content: string): string {
+  let token = "\uE000GTNPH";
+  while (content.includes(token)) {
+    token += "_";
+  }
+  return token;
 }
 
 function isOnTopicForFailedTools(src: TutorGtnResult, failedJobTools: readonly string[]): boolean {
@@ -100,8 +156,7 @@ function isForbiddenGtnTarget(raw: string): boolean {
   for (const text of candidates) {
     for (const m of text.matchAll(FORBIDDEN_GTN_URL_RE)) {
       const matched = m[0] ?? "";
-      // Bare host "training.galaxyproject.org" with no path is harmless prose; any path or shortlink is a URL.
-      if (/^(?:(?:https?:)?\/\/)?training(?:\.|%2e)galaxyproject(?:\.|%2e)org\/?$/i.test(matched)) {
+      if (BARE_GTN_HOST_ONLY_RE.test(matched)) {
         continue;
       }
       return true;
@@ -112,13 +167,14 @@ function isForbiddenGtnTarget(raw: string): boolean {
 
 /**
  * Temporarily replace already-rendered authorized Markdown links (`[Title](<allowedUrl>)`)
- * outside fenced code blocks with opaque placeholders so sanitization is strictly idempotent.
+ * outside fenced code blocks with collision-free placeholders so sanitization is strictly idempotent.
  */
 function protectAuthorizedLinks(
   content: string,
   sourcesById: ReadonlyMap<string, TutorGtnResult>,
   failedJobTools: readonly string[],
-): { text: string; placeholders: Map<string, string>; allowedIds: string[] } {
+): { text: string; placeholders: Map<string, string>; allowedIds: string[]; prefix: string } {
+  const prefix = makeUniquePlaceholderPrefix(content);
   const sourceByUrl = new Map<string, TutorGtnResult>();
   for (const src of sourcesById.values()) {
     if (src.url && isOnTopicForFailedTools(src, failedJobTools)) {
@@ -128,11 +184,11 @@ function protectAuthorizedLinks(
   const placeholders = new Map<string, string>();
   const allowedIds: string[] = [];
   if (sourceByUrl.size === 0) {
-    return { text: content, placeholders, allowedIds };
+    return { text: content, placeholders, allowedIds, prefix };
   }
 
   let counter = 0;
-  const lines = content.split(/\r?\n/);
+  const lines = content.split("\n");
   let fence = "";
   const outLines = lines.map((line) => {
     const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
@@ -149,14 +205,14 @@ function protectAuthorizedLinks(
     return line.replace(MARKDOWN_LINK_RE, (full, _label: string, url: string) => {
       const matchedSource = sourceByUrl.get(normalizeUrl(url));
       if (!matchedSource) return full;
-      const key = `\uE000GTN_OK_${++counter}\uE001`;
+      const key = `${prefix}_OK_${++counter}\uE001`;
       placeholders.set(key, full);
       allowedIds.push(matchedSource.id);
       return key;
     });
   });
 
-  return { text: outLines.join("\n"), placeholders, allowedIds };
+  return { text: outLines.join("\n"), placeholders, allowedIds, prefix };
 }
 
 function restoreAuthorizedLinks(
@@ -171,24 +227,20 @@ function restoreAuthorizedLinks(
 }
 
 function stripForbiddenUrlsInText(text: string): string {
-  // First strip Markdown links targeting forbidden GTN URLs (keep safe link label text).
+  // First strip Markdown links targeting forbidden GTN URLs (including entity- or percent-encoded destinations).
   let out = text.replace(MARKDOWN_LINK_RE, (full, label: string, url: string) => {
     if (!isForbiddenGtnTarget(url)) return full;
     const cleanLabel = isForbiddenGtnTarget(label) ? "" : label.trim();
     return cleanLabel;
   });
 
-  // Then strip bare/scheme-less/encoded forbidden GTN URLs and relative tutorial paths.
   const stripBare = (input: string): string =>
-    input.replace(FORBIDDEN_GTN_URL_RE, (match) => {
-      if (/^(?:(?:https?:)?\/\/)?training(?:\.|%2e)galaxyproject(?:\.|%2e)org\/?$/i.test(match)) {
-        return match;
-      }
-      return "";
-    });
+    input.replace(FORBIDDEN_GTN_URL_RE, (match) =>
+      BARE_GTN_HOST_ONLY_RE.test(match) ? match : "",
+    );
 
   out = stripBare(out);
-  // Also catch percent-encoded variants (e.g., training%2Egalaxyproject.org/...) that survived raw scan.
+  // Catch percent-encoded or HTML-entity-encoded bare URLs that survived the raw scan.
   if (isForbiddenGtnTarget(out)) {
     out = stripBare(decodeForLinkCheck(out));
   }
@@ -210,10 +262,11 @@ export type CitationValidationResult =
  * Idempotent on replies that already contain rendered authorized links from `sourcesById`.
  */
 export function validateAndRenderTutorCitations(
-  content: string,
+  rawContent: string,
   sourcesById: ReadonlyMap<string, TutorGtnResult>,
   failedJobTools: readonly string[] = [],
 ): CitationValidationResult {
+  const content = normalizeLineEndings(rawContent);
   const {
     text: protectedText,
     placeholders,
@@ -228,7 +281,7 @@ export function validateAndRenderTutorCitations(
 
   // Reject markers inside fenced code blocks.
   let fence = "";
-  for (const line of protectedText.split(/\r?\n/)) {
+  for (const line of protectedText.split("\n")) {
     const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fenceMatch) {
       const [, marker, suffix] = fenceMatch;
@@ -297,24 +350,25 @@ export function validateAndRenderTutorCitations(
  *   while preserving valid standalone markers and already-rendered authorized links.
  */
 export function sanitizeTutorReplyFailClosed(
-  content: string,
+  rawContent: string,
   sourcesById: ReadonlyMap<string, TutorGtnResult>,
   failedJobTools: readonly string[] = [],
 ): { text: string; ok: boolean; reason?: "invalid_reference" | "off_topic_job_citation" } {
+  const content = normalizeLineEndings(rawContent);
   const checked = validateAndRenderTutorCitations(content, sourcesById, failedJobTools);
   if (checked.ok) {
     return { text: checked.rendered, ok: true };
   }
 
-  const { text: protectedText, placeholders } = protectAuthorizedLinks(
-    content,
-    sourcesById,
-    failedJobTools,
-  );
+  const {
+    text: protectedText,
+    placeholders,
+    prefix,
+  } = protectAuthorizedLinks(content, sourcesById, failedJobTools);
 
   // Process line-by-line so markers inside fenced code blocks are stripped rather than rendered.
   let fence = "";
-  const cleanedLines = protectedText.split(/\r?\n/).map((line) => {
+  const cleanedLines = protectedText.split("\n").map((line) => {
     const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fenceMatch) {
       const [, marker, suffix] = fenceMatch;
@@ -333,8 +387,8 @@ export function sanitizeTutorReplyFailClosed(
       return next;
     }
 
-    // Only render valid standalone markers on their own line; strip inline or malformed markers.
-    const standalone = next.match(/^\[\[tutorial:([a-zA-Z0-9_-]{4,64})\]\][ \t]*$/);
+    // Render valid standalone markers (including indented or simple bulleted lines); strip inline/malformed ones.
+    const standalone = next.match(FAIL_CLOSED_STANDALONE_RE);
     if (standalone) {
       const id = standalone[1]!;
       const src = sourcesById.get(id);
@@ -342,7 +396,7 @@ export function sanitizeTutorReplyFailClosed(
         const title = escapePlainMarkdown(src.title);
         const excerpt = src.excerpt ? escapePlainMarkdown(src.excerpt) : "";
         const renderedLink = `[${title}](<${src.url}>)`;
-        const key = `\uE000GTN_NEW_${placeholders.size + 1}\uE001`;
+        const key = `${prefix}_NEW_${placeholders.size + 1}\uE001`;
         placeholders.set(key, renderedLink);
         return `\n\n${key}` + (excerpt ? `\n\n> ${excerpt}` : "") + "\n\n";
       }
@@ -372,7 +426,7 @@ export function sanitizeTutorReplyFailClosed(
  * or a forbidden GTN URL across streaming text deltas.
  */
 const STREAM_HOLD_RE =
-  /\[\[?(?:t(?:u(?:t(?:o(?:r(?:i(?:a(?:l)?)?)?)?)?)?)?)?|https?:|\/\/|training(?:%2e|\.)|galaxyproject(?:%2e|\.)|gxy(?:%2e|\.)|training-material|topics\//i;
+  /\[\[?(?:t(?:u(?:t(?:o(?:r(?:i(?:a(?:l)?)?)?)?)?)?)?)?|https?:|\/\/|training(?:%2e|&#|\.)|galaxyproject(?:%2e|&#|\.)|gxy(?:%2e|&#|\.)|training-material|topics\//i;
 
 /**
  * Compute a safe learner-visible streaming prefix from accumulated raw assistant text.
@@ -386,12 +440,11 @@ export function sanitizeTutorStreamingText(
   failedJobTools: readonly string[] = [],
 ): string {
   if (!accumulatedRaw) return "";
-  const lastNewline = accumulatedRaw.lastIndexOf("\n");
-  const completedPart = lastNewline >= 0 ? accumulatedRaw.slice(0, lastNewline + 1) : "";
-  const trailingLine = lastNewline >= 0 ? accumulatedRaw.slice(lastNewline + 1) : accumulatedRaw;
+  const normalized = normalizeLineEndings(accumulatedRaw);
+  const lastNewline = normalized.lastIndexOf("\n");
+  const completedPart = lastNewline >= 0 ? normalized.slice(0, lastNewline + 1) : "";
+  const trailingLine = lastNewline >= 0 ? normalized.slice(lastNewline + 1) : normalized;
 
-  // Hold back the trailing partial line if it contains a potential marker, link, or GTN host fragment,
-  // or if it ends with a partial bracket/URL prefix (`[`, `ht`, `http`, `/`, `tr`, `ga`, `gx`, `to`).
   const suspiciousTail =
     STREAM_HOLD_RE.test(trailingLine) ||
     /\[[^\]]*$/.test(trailingLine) ||
@@ -399,7 +452,7 @@ export function sanitizeTutorStreamingText(
       trailingLine,
     );
 
-  const safeRaw = suspiciousTail ? completedPart : accumulatedRaw;
+  const safeRaw = suspiciousTail ? completedPart : normalized;
   if (!safeRaw) return "";
   return sanitizeTutorReplyFailClosed(safeRaw, sourcesById, failedJobTools).text;
 }

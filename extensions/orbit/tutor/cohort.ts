@@ -265,10 +265,8 @@ export function normalizeStudentSubmissions(raw: unknown): StudentLessonSubmissi
         : typeof nested.history_id === "string"
           ? nested.history_id
           : undefined;
-    const verified =
-      typeof nested.verified === "boolean"
-        ? nested.verified
-        : Boolean(asRecord(nested.verified_verdicts)) || !asRecord(nested.lesson_state);
+    // Never default unattested payloads to verified: require explicit `verified: true`.
+    const verified = nested.verified === true;
 
     return {
       studentId,
@@ -285,7 +283,9 @@ function computeDistribution(values: number[]): NumericDistribution | undefined 
   const finite = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
   if (finite.length === 0) return undefined;
   const mid = Math.floor(finite.length / 2);
-  const median = finite.length % 2 === 1 ? finite[mid]! : (finite[mid - 1]! + finite[mid]!) / 2;
+  const lo = finite[mid - 1]!;
+  const hi = finite[mid]!;
+  const median = finite.length % 2 === 1 ? hi : lo + (hi - lo) / 2;
   return {
     count: finite.length,
     min: finite[0]!,
@@ -296,8 +296,8 @@ function computeDistribution(values: number[]): NumericDistribution | undefined 
 
 /**
  * Resolve a step's authoritative status and matching verdict.
- * A verdict is accepted ONLY when the step has a current link AND (if the verdict
- * specifies a `datasetId`) it matches the linked `datasetId`.
+ * A verdict is accepted ONLY when the step has a current link AND the verdict
+ * specifies a non-empty matching `datasetId` (and matching `stepId` if set).
  */
 function resolveBoundStep(
   submission: StudentLessonSubmission,
@@ -311,7 +311,10 @@ function resolveBoundStep(
   if (!rawVerdict) {
     return { linked: true, status: "not_checkable" };
   }
-  if (rawVerdict.datasetId && rawVerdict.datasetId !== link.datasetId) {
+  if (!rawVerdict.datasetId || rawVerdict.datasetId !== link.datasetId) {
+    return { linked: true, status: "not_checkable" };
+  }
+  if (rawVerdict.stepId && rawVerdict.stepId !== stepId) {
     return { linked: true, status: "not_checkable" };
   }
   const status = normalizeStatus(rawVerdict.status);
@@ -324,7 +327,7 @@ function resolveBoundStep(
 /** Context-safe Markdown escaping for inline text and table cells (neutralizes pipes, backticks, HTML, links). */
 function escapeMdSafe(text: string): string {
   return text
-    .replace(/\r?\n+/g, " ")
+    .replace(/\r\n?|\n/g, " ")
     .replace(/\\/g, "\\\\")
     .replace(/\|/g, "\\|")
     .replace(/`/g, "\\`")
@@ -333,6 +336,16 @@ function escapeMdSafe(text: string): string {
     .replace(/\[/g, "\\[")
     .replace(/\]/g, "\\]")
     .trim();
+}
+
+/** Render a safe Markdown inline code span using a delimiter longer than any backtick run in `text`. */
+function formatCodeSpan(text: string): string {
+  const singleLine = text.replace(/\r\n?|\n/g, " ").trim();
+  const runs = singleLine.match(/`+/g);
+  const maxRun = runs ? Math.max(...runs.map((r) => r.length)) : 0;
+  const delim = "`".repeat(maxRun + 1);
+  const needsPad = singleLine.startsWith("`") || singleLine.endsWith("`");
+  return needsPad ? `${delim} ${singleLine} ${delim}` : `${delim}${singleLine}${delim}`;
 }
 
 function formatNumber(n: number): string {
@@ -384,12 +397,47 @@ export function buildCohortSummary(
   lesson: LessonSpec,
   submissions: StudentLessonSubmission[],
 ): CohortSummary {
-  const keyedSubmissions = submissions.map((sub, idx) => ({
-    studentId: sub.studentId?.trim() || `submission-${idx + 1}`,
-    studentLabel: sub.studentLabel?.trim() || sub.studentId?.trim() || `submission-${idx + 1}`,
-    verified: sub.verified !== false,
-    sub,
-  }));
+  const explicitIds = new Set(
+    submissions.map((s) => s.studentId?.trim()).filter((id): id is string => Boolean(id)),
+  );
+  let autoCounter = 0;
+  const nextAutoId = (): string => {
+    let candidate = `submission-${++autoCounter}`;
+    while (explicitIds.has(candidate)) {
+      candidate = `submission-${++autoCounter}`;
+    }
+    explicitIds.add(candidate);
+    return candidate;
+  };
+
+  // Deduplicate repeated submissions for the same studentId so totals, step counts,
+  // metrics, and divergences always describe the exact same student population.
+  // Policy: prefer verified over unverified, then more linked steps, then later entry.
+  const dedupedById = new Map<
+    string,
+    {
+      studentId: string;
+      studentLabel: string;
+      verified: boolean;
+      linkedCount: number;
+      sub: StudentLessonSubmission;
+    }
+  >();
+  for (const sub of submissions) {
+    const studentId = sub.studentId?.trim() || nextAutoId();
+    const studentLabel = sub.studentLabel?.trim() || studentId;
+    const verified = sub.verified === true;
+    const linkedCount = lesson.steps.filter((s) => Boolean(sub.links?.[s.id]?.datasetId)).length;
+    const existing = dedupedById.get(studentId);
+    const shouldReplace =
+      !existing ||
+      (verified && !existing.verified) ||
+      (verified === existing.verified && linkedCount >= existing.linkedCount);
+    if (shouldReplace) {
+      dedupedById.set(studentId, { studentId, studentLabel, verified, linkedCount, sub });
+    }
+  }
+  const keyedSubmissions = [...dedupedById.values()];
 
   const students: CohortStudentSummary[] = keyedSubmissions.map(
     ({ studentId, studentLabel, verified, sub }) => {
@@ -563,7 +611,7 @@ export function buildCohortSummary(
   return {
     lessonId: lesson.id,
     lessonTitle: lesson.title,
-    totalStudents: submissions.length,
+    totalStudents: keyedSubmissions.length,
     verifiedStudents: students.filter((s) => s.verified).length,
     totalSteps: lesson.steps.length,
     students,
@@ -581,7 +629,7 @@ export function formatCohortSummaryMarkdown(summary: CohortSummary): string {
   const lines: string[] = [
     `# Cohort Condensed Report: ${escapeMdSafe(summary.lessonTitle)}`,
     "",
-    `- **Lesson ID:** \`${escapeMdSafe(summary.lessonId)}\``,
+    `- **Lesson ID:** ${formatCodeSpan(summary.lessonId)}`,
     `- **Students:** ${summary.totalStudents} (${completedAll.length} matched all ${summary.totalSteps} steps; ${needsAttention.length} flagged for triage${unverifiedCount > 0 ? `; ${unverifiedCount} unverified preview(s)` : ""})`,
     "",
     "## Step Overview",
@@ -606,7 +654,7 @@ export function formatCohortSummaryMarkdown(summary: CohortSummary): string {
       for (const div of step.topDivergences) {
         const detail =
           div.expected !== undefined && div.actual !== undefined
-            ? `expected \`${escapeMdSafe(div.expected)}\`, ran \`${escapeMdSafe(div.actual)}\``
+            ? `expected ${formatCodeSpan(div.expected)}, ran ${formatCodeSpan(div.actual)}`
             : "differs from lesson";
         lines.push(
           `- **${escapeMdSafe(div.label)}** (${div.count}/${summary.totalStudents}): ${detail} -- ${div.students.map(escapeMdSafe).join(", ")}`,
