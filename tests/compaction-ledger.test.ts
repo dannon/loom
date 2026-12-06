@@ -355,6 +355,38 @@ describe("compaction-ledger (Review Focus #6)", () => {
     });
     expect(ledger.failedCaveats).toHaveLength(1);
     expect(isLedgerEmpty(ledger)).toBe(false);
+
+    const predicateFailed = makeAttempt("01J00000000000000000000010", {
+      reservation: { dispatch_id: "d10", reserved_at: NOW, state: "submitted" },
+      submission: {
+        job_id: "job-pred-fail",
+        submitted_at: NOW,
+        submitted_by: "harness",
+        server_verified: true,
+        check: { outcome: "conformant_by_construction", mode: "deny" },
+        request_digest: "b".repeat(64),
+        dispatch_recheck: { template_digest_ok: true, definition_digest_ok: true, at: NOW },
+      },
+      evaluation: {
+        execution: "success",
+        conformity: "conformant",
+        predicate_result: "fail",
+        assertions: { min_reads: "fail" },
+        integrity: "ok",
+        authority: "established",
+        evaluated_at: NOW,
+      },
+      handoff_eligible: false,
+    });
+    const predLedger = buildCompactionLedger({
+      serverUrl: SERVER,
+      currentHistoryId: HISTORY,
+      notebookContent: "",
+      registry: makeRegistry([predicateFailed]),
+    });
+    expect(isLedgerEmpty(predLedger)).toBe(false);
+    expect(predLedger.failedCaveats[0].summary).toContain("predicate=fail");
+    expect(predLedger.failedCaveats[0].summary).toContain("assertions=fail");
   });
 
   it("prioritizes submission_unknown and live approvals ahead of large plans, preserves surrogate pairs, and enforces atomic safety header", () => {

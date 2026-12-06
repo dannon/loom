@@ -312,6 +312,10 @@ export function buildCompactionLedger(input: CompactionLedgerInput): CompactionL
     const caveats: string[] = [];
     if (a.evaluation?.execution === "failed") caveats.push("execution=failed");
     if (a.evaluation?.conformity === "nonconformant") caveats.push("conformity=nonconformant");
+    if (a.evaluation?.predicate_result === "fail") caveats.push("predicate=fail");
+    if (Object.values(a.evaluation?.assertions ?? {}).includes("fail")) {
+      caveats.push("assertions=fail");
+    }
     if (a.evaluation?.integrity === "effective_contradiction") {
       caveats.push("integrity=effective_contradiction");
     }

@@ -1456,6 +1456,7 @@ export function createPiHost(options: PiHostOptions): PiHost {
         hook(GenerationTask, {
           beforeRequest: async (request, api, chord) => {
             if (otherConversation(api)) return undefined;
+            if (bound) bound.branch = await branchOf(bound);
             return { messages: await emitContext(request.messages, chord.abortSignal) };
           },
           afterResponse: async (message, api, chord) => {
