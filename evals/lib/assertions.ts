@@ -43,6 +43,16 @@ export function evaluate(run: ScenarioRun): ScenarioFailure[] {
     });
   }
 
+  const incomplete = run.events.filter((e) => e.type === "stream_incomplete");
+  if (incomplete.length > 0) {
+    const reasons = [...new Set(incomplete.map((e) => String(e.reason ?? "unknown")))].join(", ");
+    failures.push({
+      assertion: "run.streamIncomplete",
+      detail: `event stream ended incomplete (${incomplete.length} marker(s): ${reasons})`,
+      dimension: "other",
+    });
+  }
+
   if (a.exitCode !== undefined && run.exitCode !== a.exitCode) {
     failures.push({
       assertion: "exitCode",

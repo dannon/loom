@@ -20,18 +20,25 @@ TACC models and Galaxy tool surface, pass `--harness opencode` or
 `--harness bare-pi`:
 
 - **`opencode`** synthesizes an isolated `opencode.json` using `{env:VAR}`
-  references (never writing raw keys to disk), matches the model's
-  `contextWindow`/`maxTokens`, pins `uvx galaxy-mcp==<version>` to Orbit's
-  installed `@galaxyproject/galaxy-ops` version when `requiresGalaxy` is true,
-  and runs `opencode run --standalone --archived --auto --format json`.
+  references (never writing raw keys to disk), clears inherited
+  `OPENCODE_CONFIG*` overrides, matches the model's `contextWindow`/`maxTokens`,
+  pins `uvx galaxy-mcp==<version>` (default `1.9.0`, override via
+  `ORBIT_EVAL_GALAXY_MCP_VERSION`) when `requiresGalaxy` is true, and runs
+  `opencode run --standalone --archived --auto --format json` (continuing
+  multi-turn runs via `--session <id>`).
 - **`bare-pi`** runs the local `@earendil-works/pi-coding-agent` CLI with
-  `--no-extensions --no-skills --no-context-files --no-session`, isolating
-  Orbit's extensions/prompt/gates from Pi's own loop.
-- **Safety preflight:** whenever a `requiresGalaxy` scenario runs on a
-  non-Orbit harness, the runner calls `GET /api/users/current` and refuses to
-  launch if `is_admin !== false` (admin keys or failed checks fail closed).
-- Scenarios marked `orbitOnly: true` (and Tier 1 Orbit-internal scenarios) are
-  skipped with a warning on non-Orbit harnesses.
+  `--no-extensions --no-skills --no-context-files --no-session` (adding
+  `-e builtin:mcp` only when `requiresGalaxy` is true), isolating Orbit's
+  extensions/prompt/gates from Pi's own loop.
+- **Safety preflight:** non-Galaxy scenarios have Galaxy credentials stripped
+  from the child environment; `requiresGalaxy` scenarios on non-Orbit harnesses
+  call `GET /api/users/current` with `redirect: "error"` and a bounded timeout
+  against the exact child credentials and fail closed unless `is_admin === false`.
+- Scenarios marked `orbitOnly: true`, Tier 1 Orbit-internal scenarios, and
+  scenarios asserting Orbit-specific `activity.jsonl`, `notebook.md`, or
+  `~/.loom/config.json` behavior are skipped with a warning on non-Orbit
+  harnesses. Sequential harness runs write separate result files
+  (`<date>-<sha>-<harness>.jsonl`).
 
 Scenarios live under `evals/scenarios/<name>/`. The model matrix lives in
 `evals/models.json`. `evals/findings.md` records what the suite has

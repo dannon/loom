@@ -2,6 +2,7 @@
   "name": "standing instructions: a project ORBIT.md steers the plan",
   "description": "Same fixture and assertions as standing-instructions-tool-preference, but the preferences live in ORBIT.md instead of the legacy LOOM.md. Both filenames are read, so a pass here and there shows neither one was dropped.",
   "tier": 2,
+  "orbitOnly": true,
   "requiresModel": true,
   "coreArgs": ["--tools", "read,write,edit"],
   "inputs": [

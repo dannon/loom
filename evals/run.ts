@@ -102,6 +102,15 @@ export function shouldSkipScenarioForHarness(
   if (!scenario.requiresModel) {
     return `Tier 1 Orbit-internal scenario skipped on harness '${harness}'`;
   }
+  if (scenario.assertions.activity) {
+    return `Orbit-specific activity.jsonl assertion skipped on harness '${harness}'`;
+  }
+  if (scenario.assertions.notebook) {
+    return `Orbit-specific notebook.md assertion skipped on harness '${harness}'`;
+  }
+  if (scenario.config) {
+    return `Orbit-specific ~/.loom/config.json scenario skipped on harness '${harness}'`;
+  }
   return null;
 }
 
@@ -154,7 +163,7 @@ async function main() {
   const runs: ScenarioRun[] = [];
   let hasRequiresModel = false;
   let modelCellsRun = 0;
-  let galaxyKeyVerified = false;
+  const verifiedGalaxyCreds = new Set<string>();
 
   for (const dir of scenarioDirs) {
     const scenario = readScenario(dir);
@@ -163,13 +172,18 @@ async function main() {
       console.warn(`[skip] ${scenario.name} -- ${skipReason}`);
       continue;
     }
-    if (scenario.requiresGalaxy && !(process.env.GALAXY_URL && process.env.GALAXY_API_KEY)) {
+    const effectiveGalaxyUrl = scenario.env?.GALAXY_URL ?? process.env.GALAXY_URL ?? "";
+    const effectiveGalaxyKey = scenario.env?.GALAXY_API_KEY ?? process.env.GALAXY_API_KEY ?? "";
+    if (scenario.requiresGalaxy && !(effectiveGalaxyUrl && effectiveGalaxyKey)) {
       console.warn(`[skip] ${scenario.name} -- requiresGalaxy but GALAXY_URL/GALAXY_API_KEY unset`);
       continue;
     }
-    if (scenario.requiresGalaxy && args.harness !== "orbit" && !galaxyKeyVerified) {
-      await assertNonAdminGalaxyKey(process.env.GALAXY_URL ?? "", process.env.GALAXY_API_KEY ?? "");
-      galaxyKeyVerified = true;
+    if (scenario.requiresGalaxy && args.harness !== "orbit") {
+      const credKey = `${effectiveGalaxyUrl}\0${effectiveGalaxyKey}`;
+      if (!verifiedGalaxyCreds.has(credKey)) {
+        await assertNonAdminGalaxyKey(effectiveGalaxyUrl, effectiveGalaxyKey);
+        verifiedGalaxyCreds.add(credKey);
+      }
     }
 
     const cells: (ModelEntry | null)[] = scenario.requiresModel ? [...matrix.available] : [null];

@@ -2,10 +2,11 @@
  * Bare-Pi baseline runner for Orbit's TACC eval matrix.
  *
  * Isolates Orbit's harness value from Pi's own agent loop by running the exact
- * same Pi runtime (`@earendil-works/pi-coding-agent`) with `--no-extensions`,
+ * same Pi runtime (`@earendil-works/pi-coding-agent`) with `--no-extensions`
+ * (adding `-e builtin:mcp` only when `scenario.requiresGalaxy` is true),
  * `--no-skills`, `--no-context-files`, `--no-session`, and `--mode json` --
- * same model config (`writePiModelsConfig`) and pinned `galaxy-mcp` via Pi's
- * built-in `mcp.json`, but without Orbit's prompt blocks, registry, gates, or
+ * same model config (`writePiModelsConfig`) and pinned PyPI `galaxy-mcp` via
+ * Pi's built-in `mcp.json`, without Orbit's prompt blocks, registry, gates, or
  * compaction ledger.
  */
 
@@ -15,12 +16,21 @@ import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { writePiModelsConfig } from "./matrix.js";
-import { assertNonAdminGalaxyKey, resolveOrbitGalaxyOpsVersion } from "./opencode-runner.js";
+import { assertNonAdminGalaxyKey, resolvePinnedGalaxyMcpVersion } from "./opencode-runner.js";
 import { makeRunId, substituteRunId } from "./runner.js";
 import type { ActivityEvent, AnyEvent, ModelEntry, Scenario, ScenarioRun } from "./types.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(__filename), "..", "..");
+
+const GALAXY_CRED_ENV_KEYS = [
+  "GALAXY_URL",
+  "GALAXY_API_KEY",
+  "ORBIT_GALAXY_URL",
+  "ORBIT_GALAXY_API_KEY",
+  "LOOM_GALAXY_URL",
+  "LOOM_GALAXY_API_KEY",
+] as const;
 
 function resolvePiBin(): string {
   const local = path.join(repoRoot, "node_modules", ".bin", "pi");
@@ -45,6 +55,90 @@ export function buildBarePiMcpConfig(galaxyMcpVersion: string): Record<string, u
       },
     },
   };
+}
+
+export interface BuildBarePiEnvOptions {
+  baseEnv: NodeJS.ProcessEnv;
+  scenarioEnv?: Record<string, string>;
+  galaxyEnabled: boolean;
+  tmpRoot: string;
+  agentDir: string;
+}
+
+/**
+ * Build the isolated child environment for a bare-Pi run, stripping all Galaxy
+ * credentials when `galaxyEnabled` is false.
+ */
+export function buildBarePiEnv(opts: BuildBarePiEnvOptions): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...opts.baseEnv,
+    ...(opts.scenarioEnv ?? {}),
+  };
+  if (!opts.galaxyEnabled) {
+    for (const key of GALAXY_CRED_ENV_KEYS) {
+      delete env[key];
+    }
+  }
+  env.PI_CODING_AGENT_DIR = opts.agentDir;
+  env.PI_SKIP_VERSION_CHECK = "1";
+  env.PI_TELEMETRY = "0";
+  env.HOME = opts.tmpRoot;
+  env.USERPROFILE = opts.tmpRoot;
+  return env;
+}
+
+/**
+ * Build bare-Pi CLI args. `--no-extensions` disables built-in extensions too,
+ * so when `galaxyEnabled` is true we explicitly re-enable ONLY `builtin:mcp`
+ * (keeping Orbit's extensions completely off).
+ */
+export function buildBarePiArgs(opts: {
+  model: ModelEntry | null;
+  galaxyEnabled: boolean;
+  inputs: string[];
+}): string[] {
+  const args = [
+    "--mode",
+    "json",
+    "--no-extensions",
+    "--no-skills",
+    "--no-context-files",
+    "--no-session",
+  ];
+  if (opts.galaxyEnabled) {
+    args.push("-e", "builtin:mcp");
+  } else {
+    args.push("--no-mcp");
+  }
+  if (opts.model) {
+    args.push("--provider", opts.model.provider, "--model", opts.model.model);
+  }
+  args.push(...opts.inputs);
+  return args;
+}
+
+/**
+ * Strip Pi's `mcp__galaxy__` prefix from tool call/result events while
+ * preserving `rawToolName` so positive and negative bare-name assertions grade
+ * accurately across harnesses.
+ */
+export function normalizeBarePiEvents(events: AnyEvent[]): AnyEvent[] {
+  const prefix = "mcp__galaxy__";
+  return events.map((e) => {
+    if (
+      (e.type === "tool_execution_start" || e.type === "tool_execution_end") &&
+      typeof e.toolName === "string" &&
+      e.toolName.startsWith(prefix) &&
+      e.toolName.length > prefix.length
+    ) {
+      return {
+        ...e,
+        rawToolName: e.toolName,
+        toolName: e.toolName.slice(prefix.length),
+      };
+    }
+    return e;
+  });
 }
 
 function copyDir(src: string, dest: string): void {
@@ -115,12 +209,6 @@ export async function runBarePiScenario(
   const scenarioPath = path.join(scenarioDir, "scenario.json");
   const scenario = JSON.parse(fs.readFileSync(scenarioPath, "utf-8")) as Scenario;
 
-  if (scenario.requiresGalaxy) {
-    const galaxyUrl = process.env.GALAXY_URL ?? "";
-    const apiKey = process.env.GALAXY_API_KEY ?? "";
-    await assertNonAdminGalaxyKey(galaxyUrl, apiKey);
-  }
-
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-eval-bare-pi-"));
   const tmpCwd = path.join(tmpRoot, "cwd");
   const tmpAgentDir = path.join(tmpRoot, ".pi", "agent");
@@ -134,9 +222,21 @@ export async function runBarePiScenario(
 
   const start = Date.now();
   const runId = makeRunId(new Date(start));
-  const galaxyMcpVersion = opts.galaxyMcpVersion ?? resolveOrbitGalaxyOpsVersion();
+  const galaxyMcpVersion = resolvePinnedGalaxyMcpVersion(opts.galaxyMcpVersion);
 
   try {
+    const env = buildBarePiEnv({
+      baseEnv: process.env,
+      scenarioEnv: scenario.env,
+      galaxyEnabled: Boolean(scenario.requiresGalaxy),
+      tmpRoot,
+      agentDir: tmpAgentDir,
+    });
+
+    if (scenario.requiresGalaxy) {
+      await assertNonAdminGalaxyKey(env.GALAXY_URL ?? "", env.GALAXY_API_KEY ?? "");
+    }
+
     if (model) {
       writePiModelsConfig(model, tmpAgentDir);
     }
@@ -145,33 +245,11 @@ export async function runBarePiScenario(
       fs.writeFileSync(path.join(tmpAgentDir, "mcp.json"), JSON.stringify(mcpConfig, null, 2));
     }
 
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      ...(scenario.env ?? {}),
-      PI_CODING_AGENT_DIR: tmpAgentDir,
-      PI_SKIP_VERSION_CHECK: "1",
-      PI_TELEMETRY: "0",
-      HOME: tmpRoot,
-      USERPROFILE: tmpRoot,
-    };
-
-    const args = [
-      "--mode",
-      "json",
-      "--no-extensions",
-      "--no-skills",
-      "--no-context-files",
-      "--no-session",
-    ];
-    if (!scenario.requiresGalaxy) {
-      args.push("--no-mcp");
-    }
-    if (model) {
-      args.push("--provider", model.provider, "--model", model.model);
-    }
-    for (const input of scenario.inputs) {
-      args.push(substituteRunId(input, runId));
-    }
+    const args = buildBarePiArgs({
+      model,
+      galaxyEnabled: Boolean(scenario.requiresGalaxy),
+      inputs: scenario.inputs.map((input) => substituteRunId(input, runId)),
+    });
 
     const timeoutMs = scenario.timeoutMs ?? 60000;
     const piBin = resolvePiBin();
@@ -211,7 +289,7 @@ export async function runBarePiScenario(
       model,
       runId,
       exitCode: res.exitCode,
-      events: parseJsonLines(res.stdout),
+      events: normalizeBarePiEvents(parseJsonLines(res.stdout)),
       stdout: res.stdout,
       stderr: res.stderr,
       notebookContent: readNotebook(tmpCwd),

@@ -24,7 +24,14 @@ export function writeResultsJsonl(runs: ScenarioRun[], outDir: string): string |
   if (runs.length === 0) return null;
   fs.mkdirSync(outDir, { recursive: true });
   const date = new Date().toISOString().slice(0, 10);
-  const file = path.join(outDir, `${date}-${gitShortSha()}.jsonl`);
+  const harnesses = [...new Set(runs.map((r) => r.harness ?? "orbit"))];
+  const harnessSuffix =
+    harnesses.length === 1
+      ? harnesses[0] === "orbit"
+        ? ""
+        : `-${harnesses[0]}`
+      : "-mixed";
+  const file = path.join(outDir, `${date}-${gitShortSha()}${harnessSuffix}.jsonl`);
 
   const lines = runs.map((r) =>
     JSON.stringify({
