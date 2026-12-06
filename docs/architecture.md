@@ -177,9 +177,10 @@ The notebook is the durable, human-readable record and the only file the agent e
 Approvals, run identity and evaluations live in a harness-owned registry under
 `.loom/state/` ([`docs/registry.md`](registry.md)), signed by the session that wrote it,
 rendered into the notebook's typed blocks, and reconciled against Galaxy on every session
-start and Page pull. Gated submissions will be made by the harness from the approved
-specification through `loom_submit` (not built yet; today the model submits with the
-ordinary tools and capture records it). The registry is authoritative for whether an
+start and Page pull. Gated submissions are made by the harness from the approved
+specification through `loom_submit` (returning a deterministic run receipt and promoting
+ambiguous outcomes to `submission_unknown` for `/attribute`; `trustedRecord` schema-digest
+pinning and Galaxy 27.0 `act`-tier wiring are follow-ups). The registry is authoritative for whether an
 attempt is eligible to hand off -- the evidence gate reads `handoff_eligible` from it for any
 step whose run it knows about; the notebook is authoritative for what the analysis says;
 Galaxy is authoritative for what ran. Anything not signed by the current session is

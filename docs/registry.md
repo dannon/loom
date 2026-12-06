@@ -1,13 +1,13 @@
 # Approval and attempt registry
 
 Engineer-facing design reference for the registry behind #476. The code lives in
-`extensions/orbit/registry*.ts` (the trusted core), `proposal-commands.ts` (the tool and
-commands that drive it), `registry-evaluator.ts` (the evaluation writer) and
+`extensions/orbit/registry*.ts` (the trusted core), `proposal-commands.ts` and
+`submit-commands.ts` (the tools and commands that drive it), `galaxy-submitter.ts`
+(the Galaxy submission adapter), `registry-evaluator.ts` (the evaluation writer) and
 `registry-page-carrier.ts` (the Page carrier); where this document and the code disagree,
-the code is right and this document is stale. Proposing, approving, evaluating and the
-evidence gate's registry path are wired in; submitting through the approval is not yet, so
-parts of what follows describe where it is going. The status table at the end says which
-parts are built.
+the code is right and this document is stale. Proposing, approving, submitting through
+`loom_submit`, evaluating and the evidence gate's registry path are wired in. The status
+table at the end says which follow-ups remain.
 
 ## Why it exists
 
@@ -380,14 +380,14 @@ real import graph to hold that line.
 | Writer lock with fencing                                                                  | built (#548)                                                                |
 | Import rule, server quarantine                                                            | built (#548)                                                                |
 | `computeHandoffEligible`                                                                  | built (#548, rules settled in #558; `conformant_by_reconcile` in slice 4)   |
-| `Submitter` port                                                                          | built (#548); galaxy-ops adapter not yet                                    |
-| `loom_propose`, `orbit-proposal` block, `/approve`, `/revoke`, `/pending`                 | built (#561); Orbit proposal card not yet                                   |
-| `loom_submit`, reservation, `submission_unknown`, `/attribute`, ungated auto-registration | next (slice 3)                                                              |
-| Evaluation writer, block rendering, `active_at_shutdown`                                  | built (slice 4)                                                             |
-| `conformant_by_reconcile` for imported attempts                                           | built for tools (slice 4); workflows, collections, UDTs stay `unverified`   |
-| Evidence gate reads `handoff_eligible`; `/override` as a registry exception               | built (slice 4); default `deny` since the 2026-10-10 audit                  |
-| Desktop floors                                                                            | built (slice 4)                                                             |
-| `trustedRecord` allowlist                                                                 | built, opt-in (slice 4); schema-digest pinning and enabling wait on slice 3 |
+| `Submitter` port and `galaxy-submitter.ts` adapter                                        | built (#548 + slice 3)                                                                      |
+| `loom_propose`, `orbit-proposal` block, `/approve`, `/revoke`, `/pending`                 | built (#561); Orbit proposal card not yet                                                   |
+| `loom_submit`, reservation, `submission_unknown`, `/attribute`, `/receipt`, ungated opt-in| built (slice 3); ungated capture opts in via `TRUSTED_RECORD=1` / `evidenceGate.recordUngated` |
+| Evaluation writer, plural `job_ids` evaluation, block rendering, `active_at_shutdown`     | built (slice 4 + slice 3)                                                                   |
+| `conformant_by_reconcile` for imported attempts                                           | built for tools (slice 4); workflows, collections, UDTs stay `unverified`                   |
+| Evidence gate reads `handoff_eligible`; `/override` as a registry exception               | built (slice 4); default `deny` since the 2026-10-10 audit                                  |
+| Desktop floors                                                                            | built (slice 4)                                                                             |
+| `trustedRecord` allowlist                                                                 | built, opt-in (slice 4); schema-digest pinning and Galaxy 27.0 `act`-tier wiring are follow-ups |
 | Page carrier, reconcile after pull and resume                                             | built (slice 4); cap not measured against usegalaxy.eu                      |
 | `/attest`                                                                                 | not built; a manual predicate can only be attested by a hand-made exception |
 

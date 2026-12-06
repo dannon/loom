@@ -111,8 +111,14 @@ function hasToolPrefix(toolName: string, prefix: string): boolean {
 
 // Allowed tool names that don't share one of the prefixes above.
 // The MCP output reader only inspects brc-analytics' spilled output from this session.
-// `loom_propose` is the model's one registry write, validated before it lands.
-const ALLOWED_EXACT = new Set(["skills_fetch", "ena_runs", "mcp_read_output", "loom_propose"]);
+// `loom_propose` and `loom_submit` are the model's governed registry tools.
+const ALLOWED_EXACT = new Set([
+  "skills_fetch",
+  "ena_runs",
+  "mcp_read_output",
+  "loom_propose",
+  "loom_submit",
+]);
 
 // Brain tools that share an allowed name but must not run remotely. The
 // local-file uploaders resolve whatever absolute path they are handed and send
@@ -136,10 +142,8 @@ const DENIED_EXACT = new Set(["galaxy_upload_local_file", "upload_file"]);
  * constraints in `TRUSTED_RECORD_CONSTRAINTS`, and everything else -- a new
  * tool, a renamed one, another MCP server, a proxy -- is denied.
  *
- * Opt-in (`LOOM_TRUSTED_RECORD=1`), and off by default for now: with the raw
- * submission tools denied, nothing can run a tool or a workflow until
- * `loom_submit` (registry slice 3) exists. The schema-digest pinning v3 asks
- * for comes with enabling it.
+ * Opt-in (`LOOM_TRUSTED_RECORD=1` / `ORBIT_TRUSTED_RECORD=1`), and off by
+ * default until schema-digest pinning and Galaxy 27.0 `act`-tier wiring land.
  */
 export const TRUSTED_RECORD_ALLOWED: ReadonlySet<string> = new Set([
   // Orbit-native, reviewed with the registry.

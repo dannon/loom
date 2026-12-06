@@ -4,11 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approveCommand,
   approvedRunPrompt,
+  noteProposalBinding,
   propose,
   registerProposalCommands,
   revokeCommand,
   type ProposeParams,
 } from "../extensions/orbit/proposal-commands";
+import {
+  handleSubmissionResult,
+  resetSubmissionCapture,
+} from "../extensions/orbit/galaxy-submission-capture";
+import { evaluateAttempt } from "../extensions/orbit/registry-evaluation";
+import { setNotebookPath } from "../extensions/orbit/state";
 import {
   attributeCommand,
   executeLoomSubmit,
@@ -577,5 +584,150 @@ describe("version mismatch, bounded released retry, and /approve handoff", () =>
     expect(sent[0]).toContain("loom_submit");
     expect(sent[0]).toContain(prop.proposal.proposalId);
     expect(sent[0]).toContain(live.approval!.spec_revision);
+  });
+});
+
+describe("ungated submission capture, dedupe, and noteProposalBinding guard", () => {
+  let savedTrustedRecord: string | undefined;
+  let savedGalaxyUrl: string | undefined;
+  let savedGalaxyKey: string | undefined;
+
+  beforeEach(() => {
+    savedTrustedRecord = process.env.LOOM_TRUSTED_RECORD;
+    savedGalaxyUrl = process.env.GALAXY_URL;
+    savedGalaxyKey = process.env.GALAXY_API_KEY;
+    delete process.env.LOOM_TRUSTED_RECORD;
+    delete process.env.ORBIT_TRUSTED_RECORD;
+    process.env.GALAXY_URL = SERVER;
+    process.env.GALAXY_API_KEY = "test-key";
+    resetSubmissionCapture();
+    setNotebookPath(nb);
+  });
+
+  afterEach(() => {
+    resetSubmissionCapture();
+    setNotebookPath(null);
+    if (savedTrustedRecord === undefined) delete process.env.LOOM_TRUSTED_RECORD;
+    else process.env.LOOM_TRUSTED_RECORD = savedTrustedRecord;
+    if (savedGalaxyUrl === undefined) delete process.env.GALAXY_URL;
+    else process.env.GALAXY_URL = savedGalaxyUrl;
+    if (savedGalaxyKey === undefined) delete process.env.GALAXY_API_KEY;
+    else process.env.GALAXY_API_KEY = savedGalaxyKey;
+  });
+
+  function rawRunToolResult(jobId: string) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            data: {
+              jobs: [
+                {
+                  id: jobId,
+                  tool_id: TOOL_ID,
+                  tool_version: TOOL_SNAPSHOT.version,
+                  state: "new",
+                  history_id: "df8fe5ddadbf3ab1",
+                },
+              ],
+              outputs: [{ id: "out-ungated-1", name: "out" }],
+            },
+          }),
+        },
+      ],
+    };
+  }
+
+  it("does NOT record raw Desktop run_tool into the registry when TRUSTED_RECORD is off", async () => {
+    await handleSubmissionResult("tc-raw-desktop", "run_tool", rawRunToolResult("job-raw-1"), false, {
+      args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
+      stepAnchor: "plan-a-step-1",
+    });
+
+    expect(Object.keys(session!.store.snapshot().attempts)).toHaveLength(0);
+    expect(findJobBlocks(fs.readFileSync(nb, "utf-8")).map((b) => b.jobId)).toEqual(["job-raw-1"]);
+  });
+
+  it("records ungated raw run_tool when LOOM_TRUSTED_RECORD=1 and evaluateAttempt tolerates approval-less attempts", async () => {
+    process.env.LOOM_TRUSTED_RECORD = "1";
+    await handleSubmissionResult("tc-raw-strict", "run_tool", rawRunToolResult("job-strict-1"), false, {
+      args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
+      stepAnchor: "plan-a-step-1",
+    });
+
+    const attempts = Object.values(session!.store.snapshot().attempts);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].approval).toBeUndefined();
+    expect(attempts[0].submission?.job_id).toBe("job-strict-1");
+    expect(attempts[0].submission?.submitted_by).toBe("agent");
+    expect(attempts[0].submission?.check.outcome).toBe("unchecked");
+    expect(attempts[0].handoff_eligible).toBe(false);
+
+    // evaluateAttempt must tolerate an approval-less attempt without throwing
+    const evalResult = evaluateAttempt(
+      attempts[0],
+      {
+        kind: "job",
+        run_id: "job-strict-1",
+        verified: true,
+        state: "success",
+        history_id: "df8fe5ddadbf3ab1",
+        jobs: [{ job_id: "job-strict-1", tool_id: TOOL_ID, state: "ok" }],
+        source: "galaxy",
+      },
+      [],
+      { now: "2026-12-05T22:10:00.000Z", factsRef: ".loom/state/templates/x.json" },
+    );
+    expect(evalResult.evaluation.execution).toBe("success");
+    expect(evalResult.evaluation.conformity).toBe("unverified");
+    expect(evalResult.evaluation.predicate_result).toBe("unevaluable");
+  });
+
+  it("never creates a duplicate or overwrites a loom_submit attempt when capturing the same job_id", async () => {
+    process.env.LOOM_TRUSTED_RECORD = "1";
+    const submit = vi.fn(async (spec, tmpl): Promise<SubmitOutcome> => ({
+      kind: "accepted",
+      job_ids: ["job-dedupe-1"],
+      output_ids: ["out-dedupe-1"],
+      ran_version: TOOL_SNAPSHOT.version,
+      request_digest: buildWireRequest(spec, tmpl).requestDigest,
+    }));
+    const deps = makeDeps({ fetchTemplate: async () => snapshot, submit });
+    const { proposalId, specRevision, attemptId } = await proposeAndApprove(deps);
+    await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+
+    await handleSubmissionResult("tc-dup", "run_tool", rawRunToolResult("job-dedupe-1"), false, {
+      args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
+      stepAnchor: "plan-a-step-1",
+    });
+
+    const attempts = Object.values(session!.store.snapshot().attempts);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].attempt_id).toBe(attemptId);
+    expect(attempts[0].submission?.submitted_by).toBe("harness");
+    expect(attempts[0].submission?.check.outcome).toBe("conformant_by_construction");
+  });
+
+  it("rejects noteProposalBinding on a proposal already submitted by loom_submit", async () => {
+    const submit = vi.fn(async (spec, tmpl): Promise<SubmitOutcome> => ({
+      kind: "accepted",
+      job_ids: ["job-bound-1"],
+      output_ids: ["out-bound-1"],
+      ran_version: TOOL_SNAPSHOT.version,
+      request_digest: buildWireRequest(spec, tmpl).requestDigest,
+    }));
+    const deps = makeDeps({ fetchTemplate: async () => snapshot, submit });
+    const { proposalId, specRevision } = await proposeAndApprove(deps);
+    await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+
+    const bound = await noteProposalBinding(deps, {
+      proposalId,
+      notebookAnchor: "plan-a-step-1",
+      run: { kind: "job", id: "job-bound-1" },
+    });
+    expect(bound.bound).toBe(false);
+    if (!bound.bound) expect(bound.reason).toContain("loom_submit");
   });
 });

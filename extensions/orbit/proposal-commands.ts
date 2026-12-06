@@ -729,9 +729,22 @@ export async function noteProposalBinding(
   const session = deps.registry();
   if (!session) return { bound: false, reason: "the approval registry isn't open in this session" };
   await checkProposalDriftNow(deps);
-  const live = liveApproval(sessionView(session), args.proposalId);
+  const view = sessionView(session);
+  const live = liveApproval(view, args.proposalId);
   if (!live) {
     return { bound: false, reason: `${args.proposalId} has no live approval in this session` };
+  }
+  const alreadySubmitted = Object.values(view.attempts).find(
+    (a) =>
+      a.approval?.proposal_id === args.proposalId &&
+      a.approval.status === "live" &&
+      (a.submission !== undefined || a.reservation?.state === "submitted"),
+  );
+  if (alreadySubmitted) {
+    return {
+      bound: false,
+      reason: `${args.proposalId} was already submitted through loom_submit (attempt ${alreadySubmitted.attempt_id}); manual binding is not needed`,
+    };
   }
   if (live.binding.step_anchor !== args.notebookAnchor) {
     return {

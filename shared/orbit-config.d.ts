@@ -163,6 +163,8 @@ export interface OrbitConfig {
    */
   evidenceGate?: {
     mode?: "off" | "warn" | "deny";
+    /** Opt in to recording ungated raw Galaxy submissions into the approval registry. */
+    recordUngated?: boolean;
   };
   /**
    * Local-execution safety gate (exec-guard). Secure by default: the gate is

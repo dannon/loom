@@ -200,8 +200,27 @@ describe("shouldBlockTool", () => {
     "notebook_push_to_galaxy",
     "skills_fetch",
     "mcp_read_output",
+    "loom_propose",
+    "loom_submit",
   ])("permits curated remote-surface tool %s", (toolName) => {
     expect(shouldBlockTool(toolName, { foo: "bar" }, allowlist, cwd)).toBeUndefined();
+  });
+
+  it("permits loom_submit under trustedRecord while denying raw Galaxy submission tools", () => {
+    expect(
+      shouldBlockTool(
+        "loom_submit",
+        { proposal_id: "prop-1", spec_revision: "a".repeat(64) },
+        allowlist,
+        cwd,
+        "trustedRecord",
+      ),
+    ).toBeUndefined();
+    for (const rawTool of ["run_tool", "invoke_workflow", "run_user_tool"]) {
+      expect(
+        shouldBlockTool(rawTool, {}, allowlist, cwd, "trustedRecord"),
+      ).toMatchObject({ block: true });
+    }
   });
 
   // Egress, experiments, and unknown/future tools are denied by default --
