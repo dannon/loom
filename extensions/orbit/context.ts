@@ -7,9 +7,17 @@
  * guidance for the new markdown-and-invocation-block model.
  */
 
+import * as path from "path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getState, getNotebookPath, getCurrentHistoryId, setCurrentHistoryId } from "./state";
 import { recordStore } from "./record-store";
+import {
+  buildCompactionLedger,
+  isLedgerEmpty,
+  renderCompactionLedger,
+} from "./compaction-ledger";
+import { listAttemptRecords } from "./galaxy-provenance";
+import { getSessionRegistry, sessionView } from "./registry-runtime";
 import { isTeamDispatchEnabled } from "./teams/is-enabled";
 import { isSessionIndexEnabled } from "./session-index/is-enabled";
 import { loadConfig } from "./config";
@@ -86,41 +94,44 @@ operating policies above.`;
 /** customType for the per-turn live notebook context message (E1/E2 cache fix). */
 const ORBIT_NOTEBOOK_CONTEXT_TYPE = "loom-notebook-context";
 
+/** customType for the post-compaction / middle-elided authoritative analysis ledger. */
+export const ORBIT_LEDGER_CONTEXT_TYPE = "loom-analysis-ledger";
+
 /** customType for workspace LOOM.md content. Kept out of the system prompt on
  *  purpose -- see buildWorkspaceInstructionsContext. */
 const ORBIT_WORKSPACE_INSTRUCTIONS_TYPE = "loom-workspace-instructions";
 
-/**
- * Read the user-curated notebook from the record and return a head + tail
- * excerpt for context injection. Head gives project intent + early plans;
- * tail gives the most recent activity.
- */
-async function buildNotebookExcerptBlock(): Promise<string> {
-  const nbPath = getNotebookPath();
-  if (!nbPath) return "";
-  const store = recordStore(nbPath);
-  let content: string;
-  try {
-    ({ content } = await store.read());
-  } catch {
-    return "";
-  }
-  if (store.kind === "page") return pageNotebookExcerpt(store, content);
+interface LiveNotebookSnapshot {
+  nbPath: string | null;
+  content: string;
+  elided: boolean;
+  liveContext: string;
+}
+
+function formatNotebookExcerptBlock(
+  label: string,
+  content: string,
+): { block: string; elided: boolean } {
   if (!content.trim()) {
-    return `
+    return {
+      elided: false,
+      block: `
 ## Notebook (project log)
 
-\`${store.label}\` — empty. The session just started; you'll be writing project
+\`${label}\` -- empty. The session just started; you'll be writing project
 context, plans, and progress notes into this file via Edit/Write.
-`;
+`,
+    };
   }
 
   const { text: excerpt, elided: truncated } = excerptHeadTail(content);
 
-  return `
+  return {
+    elided: truncated,
+    block: `
 ## Notebook (project log)
 
-\`${store.label}\` — the durable project record. **Markdown the user (and you)
+\`${label}\` -- the durable project record. **Markdown the user (and you)
 maintain via Edit/Write tools.** It accumulates over the project's lifetime:
 ad-hoc exploration notes, plan sections, executed steps, interpretations,
 new plans, and so on.
@@ -130,35 +141,45 @@ ${NOTEBOOK_DATA_NOTICE}
 ${truncated ? "_(showing head + tail; middle elided)_\n\n" : ""}\`\`\`markdown
 ${excerpt}
 \`\`\`
-`;
+`,
+  };
 }
 
 /** The notebook block under a page record: which page it is and the one tool that writes it. */
 function pageNotebookExcerpt(
   store: { key: string; label: string; pageId?: string; unavailable?: string },
   content: string,
-): string {
+): { block: string; elided: boolean } {
   const update = galaxyToolFamily().tool("update_page");
   if (store.pageId === undefined) {
     // A read-only launch isn't given update_page and keeps no record.
     if (galaxyReadOnly()) {
-      return "\n## Notebook (project log)\n\nThis read-only conversation keeps no notebook page.\n";
+      return {
+        elided: false,
+        block: "\n## Notebook (project log)\n\nThis read-only conversation keeps no notebook page.\n",
+      };
     }
     if (store.unavailable) {
-      return `
+      return {
+        elided: false,
+        block: `
 ## Notebook (project log)
 
 This conversation has no notebook page, and none can be made: ${store.unavailable.replace(/\.?$/, ".")}
 Nothing can be written to the notebook, so keep findings in your replies.
-`;
+`,
+      };
     }
-    return `
+    return {
+      elided: false,
+      block: `
 ## Notebook (project log)
 
 This conversation has no notebook page yet. Write to it with \`${update}\`, and
 leave \`page_id\` out: the first such call makes the page, on this conversation's history, and
 writes there. Project context, plans and progress notes go there.
-`;
+`,
+    };
   }
   const url = galaxyArtifactUrl(galaxyCredentials().url, "page", store.pageId);
   const page = url
@@ -166,17 +187,22 @@ writes there. Project context, plans and progress notes go there.
     : `Galaxy page \`${store.pageId}\``;
   const writeIt = `Write to it with \`${update}\`: leave \`page_id\` out, or give \`page_id: "${store.pageId}"\`.`;
   if (!content.trim()) {
-    return `
+    return {
+      elided: false,
+      block: `
 ## Notebook (project log)
 
 This conversation's notebook is ${page}, attached to its history -- empty so far. ${writeIt}
 Project context, plans and progress notes go there.
-`;
+`,
+    };
   }
 
   const { text: excerpt, elided: truncated } = excerptHeadTail(content);
 
-  return `
+  return {
+    elided: truncated,
+    block: `
 ## Notebook (project log)
 
 This conversation's notebook is ${page}, attached to its history -- the durable project
@@ -189,22 +215,11 @@ ${NOTEBOOK_DATA_NOTICE}
 ${truncated ? "_(showing head + tail; middle elided)_\n\n" : ""}\`\`\`markdown
 ${excerpt}
 \`\`\`
-`;
+`,
+  };
 }
 
-/**
- * Surface the loom-galaxy-page binding to the agent at session start so it
- * knows which page push/pull would touch and which tool fits which direction.
- */
-export async function buildGalaxyPageBindingBlock(): Promise<string> {
-  const nbPath = getNotebookPath();
-  if (!nbPath) return "";
-  let content: string;
-  try {
-    ({ content } = await recordStore(nbPath).read());
-  } catch {
-    return "";
-  }
+function formatGalaxyPageBinding(content: string): string {
   const binding = findGalaxyPageBlocks(content)[0];
   if (!binding) return "";
   const link = (kind: GalaxyArtifactKind, value: string | null) => {
@@ -228,6 +243,22 @@ asks for it, since pull discards local edits since the last sync.
 
 ${galaxyPageMarkdownGuidance(galaxyToolFamily())}
 `;
+}
+
+/**
+ * Surface the loom-galaxy-page binding to the agent at session start so it
+ * knows which page push/pull would touch and which tool fits which direction.
+ */
+export async function buildGalaxyPageBindingBlock(): Promise<string> {
+  const nbPath = getNotebookPath();
+  if (!nbPath) return "";
+  let content: string;
+  try {
+    ({ content } = await recordStore(nbPath).read());
+  } catch {
+    return "";
+  }
+  return formatGalaxyPageBinding(content);
 }
 
 /** How long a turn waits for the listing before it goes without one. */
@@ -263,20 +294,30 @@ export async function buildHistoryBindingBlock(): Promise<string> {
 }
 
 /**
- * The live, per-turn project context: the current history, the notebook excerpt and the Galaxy
- * page binding. Injected as a transient `context`-event message rather than
- * baked into the cached system prompt, so the agent's own notebook edits don't
- * re-tokenize the ~8K cached system prefix every turn. The data-not-instructions
- * security boundary lives inside buildNotebookExcerptBlock and travels with it.
+ * Read the live notebook once per turn and produce both the transient
+ * history+notebook+binding context message and the metadata needed to decide
+ * whether the compaction ledger must be injected.
  */
-async function buildLiveNotebookContext(): Promise<string> {
-  return [
-    await buildHistoryBindingBlock(),
-    await buildNotebookExcerptBlock(),
-    await buildGalaxyPageBindingBlock(),
-  ]
-    .filter(Boolean)
-    .join("\n");
+async function readLiveNotebookSnapshot(): Promise<LiveNotebookSnapshot> {
+  const historyBlock = await buildHistoryBindingBlock();
+  const nbPath = getNotebookPath();
+  if (!nbPath) {
+    return { nbPath: null, content: "", elided: false, liveContext: historyBlock };
+  }
+  const store = recordStore(nbPath);
+  let content: string;
+  try {
+    ({ content } = await store.read());
+  } catch {
+    return { nbPath, content: "", elided: false, liveContext: historyBlock };
+  }
+  const { block: excerptBlock, elided } =
+    store.kind === "page"
+      ? pageNotebookExcerpt(store, content)
+      : formatNotebookExcerptBlock(store.label, content);
+  const bindingBlock = formatGalaxyPageBinding(content);
+  const liveContext = [historyBlock, excerptBlock, bindingBlock].filter(Boolean).join("\n");
+  return { nbPath, content, elided, liveContext };
 }
 
 /**
@@ -1025,6 +1066,38 @@ function lastUserText(messages: readonly { role: string; content?: unknown }[]):
   return "";
 }
 
+function branchHasCompaction(ctx: ExtensionContext): boolean {
+  return branchOf(ctx).some((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    return (entry as { type?: unknown }).type === "compaction";
+  });
+}
+
+async function buildLiveCompactionLedger(snapshot: LiveNotebookSnapshot): Promise<string> {
+  const session = getSessionRegistry();
+  const registry = session ? sessionView(session) : null;
+  const analysisDir =
+    session?.analysisDir ?? (snapshot.nbPath ? path.dirname(snapshot.nbPath) : null);
+  let provenanceRecords: Awaited<ReturnType<typeof listAttemptRecords>> = [];
+  if (analysisDir) {
+    try {
+      provenanceRecords = await listAttemptRecords(analysisDir);
+    } catch {
+      provenanceRecords = [];
+    }
+  }
+  const serverUrl = galaxyCredentials().url || registry?.server_url || null;
+  const ledger = buildCompactionLedger({
+    serverUrl,
+    currentHistoryId: getState().currentHistoryId,
+    notebookContent: snapshot.content,
+    registry,
+    provenanceRecords,
+  });
+  if (isLedgerEmpty(ledger)) return "";
+  return renderCompactionLedger(ledger);
+}
+
 export function setupContextInjection(pi: ExtensionAPI): void {
   pi.on("before_agent_start", async (_event, ctx) => {
     // Orbit resumes the newest session on first launch, so an upgrading user's first session is
@@ -1086,12 +1159,13 @@ export function setupContextInjection(pi: ExtensionAPI): void {
   // message rebuilt before every LLM call. Keeps it current without busting the
   // cached system prompt; convertToLlm renders a role:"custom" message as a user
   // text message, so the model still sees current project state each turn.
-  pi.on("context", async (event) => {
+  pi.on("context", async (event, ctx) => {
     const messages = event.messages.filter(
       (m) =>
         !(
           m.role === "custom" &&
           (m.customType === ORBIT_NOTEBOOK_CONTEXT_TYPE ||
+            m.customType === ORBIT_LEDGER_CONTEXT_TYPE ||
             m.customType === ORBIT_WORKSPACE_INSTRUCTIONS_TYPE ||
             m.customType === ORBIT_LESSONS_CONTEXT_TYPE)
         ),
@@ -1132,8 +1206,16 @@ export function setupContextInjection(pi: ExtensionAPI): void {
     const workspace = buildWorkspaceInstructionsContext();
     if (workspace) insert(ORBIT_WORKSPACE_INSTRUCTIONS_TYPE, workspace);
 
-    const live = await buildLiveNotebookContext();
-    if (live) insert(ORBIT_NOTEBOOK_CONTEXT_TYPE, live);
+    const snapshot = await readLiveNotebookSnapshot();
+
+    // Inject the authoritative compaction ledger only when the active branch
+    // has compacted or the notebook middle was elided -- zero cost otherwise.
+    if (branchHasCompaction(ctx) || snapshot.elided) {
+      const ledgerText = await buildLiveCompactionLedger(snapshot);
+      if (ledgerText) insert(ORBIT_LEDGER_CONTEXT_TYPE, ledgerText);
+    }
+
+    if (snapshot.liveContext) insert(ORBIT_NOTEBOOK_CONTEXT_TYPE, snapshot.liveContext);
 
     return { messages };
   });
