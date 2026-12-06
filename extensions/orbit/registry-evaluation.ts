@@ -311,17 +311,51 @@ export function evaluateAttempt(
 ): EvaluationResult {
   const submission = attempt.submission;
   if (!submission) throw new Error(`attempt ${attempt.attempt_id} has no submission`);
-  const execution: NonNullable<Attempt["evaluation"]>["execution"] =
-    facts.state === "success" ? "success" : facts.state === "failed" ? "failed" : "unknown";
+  const hasPartialErrors = (submission.partial_errors?.length ?? 0) > 0;
+  const execution: NonNullable<Attempt["evaluation"]>["execution"] = hasPartialErrors
+    ? facts.state === "running"
+      ? "unknown"
+      : "failed"
+    : facts.state === "success"
+      ? "success"
+      : facts.state === "failed"
+        ? "failed"
+        : "unknown";
 
   // Fixture answers are not a server's word: they exercise the path in Tier-1
   // without ever counting as established.
   const established = facts.source === "galaxy" && facts.verified;
 
-  let check = { ...submission.check };
-  delete check.diff;
+  // Preserve witnessed submit-time check & diff while the job is still running,
+  // and never downgrade an already-witnessed mismatch to conformant or unverified.
+  const priorMismatchDiff =
+    submission.check.outcome === "mismatch" && submission.check.diff
+      ? submission.check.diff.map((d) => ({ ...d }))
+      : undefined;
+  let check: NonNullable<Attempt["submission"]>["check"] = {
+    outcome: submission.check.outcome,
+    mode: submission.check.mode,
+    ...(submission.check.diff ? { diff: submission.check.diff.map((d) => ({ ...d })) } : {}),
+  };
   const spec = attempt.approval?.spec_snapshot;
-  if (check.outcome !== "conformant_by_construction" && spec && execution !== "unknown") {
+  if (check.outcome === "mismatch" && spec && execution !== "unknown") {
+    const c = checkConformity(spec, facts);
+    const merged: Diff[] = [...(priorMismatchDiff ?? [])];
+    const seenPaths = new Set(merged.map((d) => d.path));
+    if (c.outcome === "mismatch") {
+      for (const d of c.diff) {
+        if (!seenPaths.has(d.path)) {
+          merged.push(d);
+          seenPaths.add(d.path);
+        }
+      }
+    }
+    check = {
+      outcome: "mismatch",
+      mode: check.mode,
+      ...(merged.length > 0 ? { diff: merged } : {}),
+    };
+  } else if (check.outcome !== "conformant_by_construction" && spec && execution !== "unknown") {
     const c = checkConformity(spec, facts);
     const attemptHistory =
       facts.history_id !== undefined && facts.history_id !== attempt.history_id
@@ -347,6 +381,8 @@ export function evaluateAttempt(
     const c = checkConformity(spec, facts);
     if (c.outcome === "mismatch") {
       check = { outcome: "conformant_by_construction", mode: check.mode, diff: c.diff };
+    } else {
+      check = { outcome: "conformant_by_construction", mode: check.mode };
     }
   }
   const effectiveContradiction =

@@ -843,9 +843,10 @@ export function executingAStep({
 parameter you set with a rationale. It checks them against the tool's or
 workflow's template and returns a table: show it, and ask the user to type
 \`/approve <proposal-id>\`. You can't approve a proposal, and editing its
-block afterwards revokes the approval. Once approved, submit exactly what
-was proposed with the usual Galaxy tools, and pass \`proposalId\` when you
-record the run.`,
+block afterwards revokes the approval. Once approved, submit it with
+\`loom_submit({ proposal_id, spec_revision })\` using the \`spec_revision\`
+recorded by \`/approve\`. Do not submit an approved proposal through the raw
+Galaxy tools.`,
   recording = `**The harness records the run; you name the step it belongs to.** Orbit
 writes the notebook block itself the moment a Galaxy submission answers,
 reading the id out of Galaxy's own response, so the poller is already

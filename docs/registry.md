@@ -34,7 +34,7 @@ chose; they say whether those checks held, not whether the science is right.
   session vouches only for approvals it recorded itself, which the session signature below
   already enforces. It also depends on the registry not being writable by the model in the
   guaranteed profile; that is the `trustedRecord` allowlist, built and opt-in until
-  `loom_submit` exists.
+  schema-digest pinning and Galaxy 27.0 `act`-tier wiring land.
 - **The desktop guarantee is scoped.** The desktop floors protect the registry and the
   provenance from the file tools, from shell redirects and the other write shapes the
   exec-guard's classifier models, and from a download tool handed a local path, and they
@@ -47,7 +47,7 @@ chose; they say whether those checks held, not whether the science is right.
   cannot be made exactly-once; the attempt becomes `submission_unknown` and only the user
   can attribute it. (A user-defined tool can't change under the harness: Galaxy has no
   route to update one, and every create mints a new UUID, so the UUID pins the definition.
-  `loom_submit` will still re-check the frozen `definition_digest` at dispatch, in case that
+  `loom_submit` re-checks the frozen `definition_digest` at dispatch, in case that
   ever changes.)
 
 ## Files

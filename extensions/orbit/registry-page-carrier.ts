@@ -19,6 +19,7 @@ import {
   extractRegistryCarrier,
 } from "./registry-carrier";
 import { getSessionRegistry } from "./registry-runtime";
+import { promoteStrandedReservations } from "./registry-submit";
 
 export type CarrierSource = "page_pull" | "page_resume";
 
@@ -82,6 +83,13 @@ export function ingestPulledCarrier(content: string, source: CarrierSource): Pul
   }
   if (!session || session.unavailable) return { body: extracted.body };
   const outcome = session.store.ingestText(extracted.registryText);
+  if (outcome.kind === "imported" && session.store.mode === "writer") {
+    try {
+      promoteStrandedReservations(session.store);
+    } catch {
+      // Best-effort promotion; openSessionRegistry also promotes on startup.
+    }
+  }
   record(session.analysisDir, "registry.carrier_ingested", {
     source,
     outcome: outcome.kind,

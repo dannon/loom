@@ -1003,6 +1003,8 @@ describe("Orbit on pi-host", () => {
     ledger.phase = "command";
     expect(await host.command("notebook", "")).toBe(true);
     expect(await host.command("status", "")).toBe(true);
+    expect(await host.command("receipt", "")).toBe(true);
+    expect(await host.command("attribute", "")).toBe(true);
     // Reads the writer registry the session opened over the in-memory fs. The command answers
     // without a registry too, so the mode is checked outright, and a fallback to read-only would
     // have reached the page as a warning.

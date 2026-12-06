@@ -19,11 +19,30 @@ import {
   type Registry,
   type Spec,
 } from "./registry";
-import { mappedOverSlots, templateShape, type Proposal } from "./registry-proposal";
+import {
+  attemptsForProposal,
+  formatKeyValueTable,
+  mappedOverSlots,
+  templateShape,
+  type Proposal,
+} from "./registry-proposal";
 import type { SubmitOutcome } from "./registry-submitter";
 
 /** Maximum automatic retries after explicit Galaxy refusal (`released`) per approval lineage. */
 export const MAX_RELEASED_RETRIES = 1;
+
+/** Max length and character safety for Galaxy run IDs stored in registry/notebook blocks. */
+const MAX_ID_TOKEN_LEN = 512;
+const BAD_ID_CHAR = /[\s\u0000-\u001f\u007f-\u009f]/;
+
+export function isValidRunIdToken(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MAX_ID_TOKEN_LEN &&
+    !BAD_ID_CHAR.test(value)
+  );
+}
 
 export type SubmitRefusalReason =
   | "no_such_proposal"
@@ -99,10 +118,16 @@ export function buildWireRequest(spec: Spec, template: unknown): BuiltWireReques
       }
       inputs[ov.param] = ov.value;
     }
+    if (!/^\d+$/.test(spec.target.version)) {
+      throw new Error(
+        `workflow Spec has non-numeric target.version "${spec.target.version}"; Galaxy expects an integer workflow version`,
+      );
+    }
     const endpoint = `/api/workflows/${encodeURIComponent(workflowId)}/invocations`;
     const body: Record<string, unknown> = {
       history: `hist_id=${spec.history_id}`,
       inputs_by: "step_index",
+      version: Number(spec.target.version),
       inputs,
       parameters: {},
       parameters_normalized: false,
@@ -176,27 +201,48 @@ export function buildWireRequest(spec: Spec, template: unknown): BuiltWireReques
   };
 }
 
-function lineageForProposal(registry: Registry, proposalId: string): Attempt[] {
-  return Object.values(registry.attempts)
-    .filter((a) => a.approval?.proposal_id === proposalId)
-    .sort((a, b) => a.attempt_id.localeCompare(b.attempt_id));
-}
+export type LineageResolution =
+  | { ok: true; tip: Attempt; createSibling: boolean }
+  | { ok: false; reason: SubmitRefusalReason; message: string };
 
-function resolveLineage(
+/**
+ * Resolve a proposal's approval lineage and enforce lineage-wide exclusivity.
+ * Scans ALL attempts for `proposalId` (including revoked and restored ones)
+ * for unresolved `reserved` or `submission_unknown` reservations BEFORE
+ * selecting the authorizing live approval, so `/revoke` -> `/approve` cannot
+ * double-submit while an earlier dispatch is unresolved.
+ */
+export function resolveLineage(
   registry: Registry,
   serverUrl: string,
   proposalId: string,
   specRevision: string,
-):
-  | { ok: true; tip: Attempt; createSibling: boolean }
-  | { ok: false; reason: SubmitRefusalReason; message: string } {
-  const all = lineageForProposal(registry, proposalId);
+): LineageResolution {
+  const all = attemptsForProposal(registry, proposalId);
   if (all.length === 0) {
     return {
       ok: false,
       reason: "no_such_proposal",
       message: `No approved attempt exists for ${proposalId}. Ask the user to run /approve ${proposalId}.`,
     };
+  }
+
+  for (const a of all) {
+    const state = a.reservation?.state;
+    if (state === "reserved") {
+      return {
+        ok: false,
+        reason: "already_reserved",
+        message: `${proposalId} (${a.attempt_id}) is already reserved for dispatch.`,
+      };
+    }
+    if (state === "submission_unknown") {
+      return {
+        ok: false,
+        reason: "submission_unknown",
+        message: `${proposalId} (${a.attempt_id}) has an unknown submission outcome. Inspect Galaxy and run /attribute ${a.attempt_id} <job|invocation|none> <reason>.`,
+      };
+    }
   }
 
   const live = all.filter((a) => a.approval?.status === "live" && a.approval.by === "user");
@@ -219,8 +265,8 @@ function resolveLineage(
   }
 
   // Lineage-wide exclusivity: block if ANY attempt in this approval lineage is
-  // reserved, unknown, or already submitted (including a failed run, which
-  // requires a fresh user go-ahead rather than silent auto-retry).
+  // already submitted (including a failed run, which requires a fresh user
+  // go-ahead rather than silent auto-retry).
   for (const a of matching) {
     if (normalizeServerUrl(a.server_url) !== serverUrl) {
       return {
@@ -229,22 +275,7 @@ function resolveLineage(
         message: `${proposalId} was approved for ${a.server_url}, not ${serverUrl}.`,
       };
     }
-    const state = a.reservation?.state;
-    if (state === "reserved") {
-      return {
-        ok: false,
-        reason: "already_reserved",
-        message: `${proposalId} (${a.attempt_id}) is already reserved for dispatch.`,
-      };
-    }
-    if (state === "submission_unknown") {
-      return {
-        ok: false,
-        reason: "submission_unknown",
-        message: `${proposalId} (${a.attempt_id}) has an unknown submission outcome. Inspect Galaxy and run /attribute ${a.attempt_id} <job|invocation|none> ...`,
-      };
-    }
-    if (state === "submitted" || a.submission !== undefined) {
+    if (a.reservation?.state === "submitted" || a.submission !== undefined) {
       return {
         ok: false,
         reason: "already_submitted",
@@ -253,7 +284,7 @@ function resolveLineage(
     }
   }
 
-  const tip = matching[matching.length - 1];
+  const tip = latestLineageAttempt(matching) ?? matching[matching.length - 1];
   if (!tip.reservation) {
     return { ok: true, tip, createSibling: false };
   }
@@ -268,6 +299,51 @@ function resolveLineage(
     };
   }
   return { ok: true, tip, createSibling: true };
+}
+
+/** Remaining automatic retries after `released` refusals for one live approval lineage. */
+export function remainingReleasedRetries(
+  registry: Registry,
+  proposalId: string,
+  specRevision: string,
+): number {
+  const releasedCount = attemptsForProposal(registry, proposalId).filter(
+    (a) =>
+      a.approval?.status === "live" &&
+      a.approval.by === "user" &&
+      a.approval.spec_revision === specRevision &&
+      a.reservation?.state === "released",
+  ).length;
+  return Math.max(0, MAX_RELEASED_RETRIES + 1 - releasedCount);
+}
+
+/**
+ * Pick the latest attempt across a set, respecting `rerun_of` parent->child
+ * topology even when two attempts are minted within the same millisecond
+ * (where ULID random bits are not monotonic).
+ */
+export function latestLineageAttempt(attempts: readonly Attempt[]): Attempt | undefined {
+  if (attempts.length === 0) return undefined;
+  const supersededByChild = new Set<string>();
+  for (const a of attempts) {
+    for (const parent of a.rerun_of ?? []) supersededByChild.add(parent);
+  }
+  const leaves = attempts.filter((a) => !supersededByChild.has(a.attempt_id));
+  const pool = leaves.length > 0 ? leaves : [...attempts];
+  const rank = (a: Attempt): number => {
+    if (a.submission || a.reservation?.state === "submitted") return 3;
+    if (a.reservation?.state === "submission_unknown" || a.reservation?.state === "reserved") return 2;
+    if (a.reservation?.state === "released") return 1;
+    return 0;
+  };
+  return [...pool].sort((a, b) => {
+    const tsA = a.attempt_id.slice(0, 10);
+    const tsB = b.attempt_id.slice(0, 10);
+    if (tsA !== tsB) return tsA < tsB ? -1 : 1;
+    const rDiff = rank(a) - rank(b);
+    if (rDiff !== 0) return rDiff;
+    return a.attempt_id < b.attempt_id ? -1 : a.attempt_id > b.attempt_id ? 1 : 0;
+  })[pool.length - 1];
 }
 
 /**
@@ -387,28 +463,36 @@ export function finalizeSubmission(
     attempt.reservation.state = "submitted";
     const approvedVersion = attempt.approval?.spec_snapshot.target.version;
     const ranVersion = opts.outcome.ran_version;
+    const partialErrors = opts.outcome.partial_errors?.filter((e) => e.trim().length > 0) ?? [];
     let checkOutcome: NonNullable<Attempt["submission"]>["check"]["outcome"];
-    let diff: Diff[] | undefined;
+    const diffs: Diff[] = [];
 
     if (ranVersion === null || approvedVersion === undefined) {
       checkOutcome = "unverified";
     } else if (ranVersion !== approvedVersion) {
       checkOutcome = "mismatch";
-      diff = [{ path: "target.version", approved: approvedVersion, observed: ranVersion }];
+      diffs.push({ path: "target.version", approved: approvedVersion, observed: ranVersion });
     } else {
       checkOutcome = "conformant_by_construction";
+    }
+
+    if (partialErrors.length > 0) {
+      checkOutcome = "mismatch";
+      diffs.push({ path: "submission.errors", approved: [], observed: partialErrors });
     }
 
     attempt.submission = {
       ...(opts.outcome.invocation_id ? { invocation_id: opts.outcome.invocation_id } : {}),
       ...(opts.outcome.job_ids[0] ? { job_id: opts.outcome.job_ids[0] } : {}),
+      ...(opts.outcome.job_ids.length > 0 ? { job_ids: [...opts.outcome.job_ids] } : {}),
       ...(opts.outcome.output_ids[0] ? { dataset_id: opts.outcome.output_ids[0] } : {}),
+      ...(partialErrors.length > 0 ? { partial_errors: partialErrors } : {}),
       submitted_at: opts.now,
       submitted_by: "harness",
       server_verified: true,
       check: {
         outcome: checkOutcome,
-        ...(diff ? { diff } : {}),
+        ...(diffs.length > 0 ? { diff: diffs } : {}),
         mode: opts.mode,
       },
       request_digest: opts.outcome.request_digest,
@@ -442,17 +526,36 @@ export function promoteStrandedReservations(store: RegistryStore): AttemptId[] {
   return stranded;
 }
 
+function ownedJobIds(sub: NonNullable<Attempt["submission"]>): Set<string> {
+  const ids = new Set<string>();
+  if (sub.job_id) ids.add(sub.job_id);
+  for (const jid of sub.job_ids ?? []) ids.add(jid);
+  return ids;
+}
+
 function findRunOwner(
   registry: Registry,
   serverUrl: string,
-  run: { invocation_id?: string; job_id?: string; dataset_id?: string },
+  run: { invocation_id?: string; job_id?: string; job_ids?: readonly string[]; dataset_id?: string },
 ): Attempt | undefined {
   const norm = normalizeServerUrl(serverUrl);
+  const queryJobs = new Set<string>();
+  if (run.job_id) queryJobs.add(run.job_id);
+  for (const jid of run.job_ids ?? []) queryJobs.add(jid);
+
   return Object.values(registry.attempts).find((a) => {
     if (normalizeServerUrl(a.server_url) !== norm || !a.submission) return false;
     if (run.invocation_id && a.submission.invocation_id === run.invocation_id) return true;
-    if (run.job_id && a.submission.job_id === run.job_id) return true;
-    if (run.dataset_id && !run.invocation_id && !run.job_id && a.submission.dataset_id === run.dataset_id) {
+    if (queryJobs.size > 0) {
+      const owned = ownedJobIds(a.submission);
+      for (const q of queryJobs) if (owned.has(q)) return true;
+    }
+    if (
+      run.dataset_id &&
+      !run.invocation_id &&
+      queryJobs.size === 0 &&
+      a.submission.dataset_id === run.dataset_id
+    ) {
       return true;
     }
     return false;
@@ -507,10 +610,25 @@ export function attributeUnknownAttempt(
       return;
     }
 
+    if (!isValidRunIdToken(opts.resolution.runId)) {
+      throw new Error(`Invalid run id "${opts.resolution.runId}" for /attribute.`);
+    }
+    const expectsInvocation = attempt.kind === "workflow";
+    if (expectsInvocation && opts.resolution.kind !== "invocation") {
+      throw new Error(
+        `Attempt ${attempt.attempt_id} has kind "workflow" and must be attributed to an invocation, not a job.`,
+      );
+    }
+    if (!expectsInvocation && opts.resolution.kind !== "job") {
+      throw new Error(
+        `Attempt ${attempt.attempt_id} has kind "${attempt.kind}" and must be attributed to a job, not an invocation.`,
+      );
+    }
+
     const runRef =
       opts.resolution.kind === "invocation"
         ? { invocation_id: opts.resolution.runId }
-        : { job_id: opts.resolution.runId };
+        : { job_id: opts.resolution.runId, job_ids: [opts.resolution.runId] };
     const existing = findRunOwner(draft, store.serverUrl, runRef);
     if (existing && existing.attempt_id !== attempt.attempt_id) {
       throw new Error(
@@ -552,7 +670,7 @@ export function recordUngatedAttempt(
     kind: AttemptKind;
     stepAnchor: string;
     historyId: string;
-    run: { invocation_id?: string; job_id?: string; dataset_id?: string };
+    run: { invocation_id?: string; job_id?: string; job_ids?: readonly string[]; dataset_id?: string };
     requestDigest: string;
     now: string;
   },
@@ -565,6 +683,11 @@ export function recordUngatedAttempt(
 
   let created = false;
   let winnerId = opts.attemptId;
+  const jobIds = opts.run.job_ids && opts.run.job_ids.length > 0
+    ? [...opts.run.job_ids]
+    : opts.run.job_id
+      ? [opts.run.job_id]
+      : undefined;
 
   store.update((draft) => {
     if (draft.attempts[opts.attemptId]) {
@@ -584,7 +707,8 @@ export function recordUngatedAttempt(
       history_id: opts.historyId,
       submission: {
         ...(opts.run.invocation_id ? { invocation_id: opts.run.invocation_id } : {}),
-        ...(opts.run.job_id ? { job_id: opts.run.job_id } : {}),
+        ...(opts.run.job_id ? { job_id: opts.run.job_id } : jobIds?.[0] ? { job_id: jobIds[0] } : {}),
+        ...(jobIds ? { job_ids: jobIds } : {}),
         ...(opts.run.dataset_id ? { dataset_id: opts.run.dataset_id } : {}),
         submitted_at: opts.now,
         submitted_by: "agent",
@@ -605,29 +729,34 @@ export function recordUngatedAttempt(
   return { attempt: store.snapshot().attempts[winnerId], created };
 }
 
-function cell(v: string): string {
-  return v.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
-}
-
 /** Deterministic factual run receipt -- no LLM prose, missing fields print `unknown`. */
 export function formatRunReceipt(
   attempt: Attempt,
   opts: { plain?: boolean; jobIds?: readonly string[]; outputIds?: readonly string[] } = {},
 ): string {
   const spec = attempt.approval?.spec_snapshot;
+  const unverifiedSuffix =
+    attempt.submission?.check.outcome === "unverified" ? " (version unverified)" : "";
   const targetStr = spec
-    ? `${spec.target.tool_id ?? spec.target.workflow_id ?? spec.target.tool_uuid ?? "unknown"} @ ${spec.target.version}`
+    ? `${spec.target.tool_id ?? spec.target.workflow_id ?? spec.target.tool_uuid ?? "unknown"} @ ${spec.target.version}${unverifiedSuffix}`
     : `${attempt.kind} (unapproved)`;
-  const jobs =
+  const jobList =
     opts.jobIds && opts.jobIds.length > 0
-      ? opts.jobIds.join(", ")
-      : attempt.submission?.job_id ?? undefined;
+      ? opts.jobIds
+      : attempt.submission?.job_ids && attempt.submission.job_ids.length > 0
+        ? attempt.submission.job_ids
+        : attempt.submission?.job_id
+          ? [attempt.submission.job_id]
+          : [];
+  const jobs = jobList.length > 0 ? jobList.join(", ") : undefined;
   const outputs =
     opts.outputIds && opts.outputIds.length > 0
       ? opts.outputIds.join(", ")
       : attempt.submission?.dataset_id ?? undefined;
   const runSummary =
-    attempt.submission?.invocation_id ?? jobs ?? (attempt.reservation?.state === "submission_unknown" ? "unknown (submission_unknown)" : "unknown");
+    attempt.submission?.invocation_id ??
+    jobs ??
+    (attempt.reservation?.state === "submission_unknown" ? "unknown (submission_unknown)" : "unknown");
 
   const rows: Array<[string, string]> = [
     ["Attempt", attempt.attempt_id],
@@ -669,9 +798,5 @@ export function formatRunReceipt(
   const reqDigest = attempt.submission?.request_digest ?? attempt.reservation?.request_digest;
   rows.push(["request_digest", reqDigest ? reqDigest.slice(0, 12) : "unknown"]);
 
-  if (opts.plain) {
-    const width = Math.max(...rows.map(([k]) => k.length));
-    return rows.map(([k, v]) => `${k.padEnd(width)}  ${v.replace(/[\r\n]+/g, " ")}`).join("\n");
-  }
-  return ["| | |", "|---|---|", ...rows.map(([k, v]) => `| ${cell(k)} | ${cell(v)} |`)].join("\n");
+  return formatKeyValueTable(rows, opts.plain === true);
 }

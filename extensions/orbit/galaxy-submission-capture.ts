@@ -812,14 +812,19 @@ async function recordAttempt(
 
 function shouldRecordUngated(): boolean {
   if (readEnv("TRUSTED_RECORD") === "1") return true;
-  const cfg = loadConfig() as { evidenceGate?: { recordUngated?: boolean } };
-  return cfg.evidenceGate?.recordUngated === true;
+  return loadConfig().evidenceGate?.recordUngated === true;
 }
+
+const UPLOAD_SUBMISSION_TOOLS = new Set([
+  "upload_file_from_url",
+  "upload_file",
+  "galaxy_upload_local_file",
+]);
 
 /**
  * Record a raw Galaxy submission (`run_tool`, `invoke_workflow`, `run_user_tool`)
  * into the approval registry when strict ungated recording is enabled,
- * deduplicated by `(server_url, job_id | invocation_id)` so a `loom_submit`
+ * deduplicated by `(server_url, invocation_id | job_ids)` so a `loom_submit`
  * attempt is never duplicated or overwritten.
  */
 function recordUngatedInRegistry(
@@ -837,19 +842,13 @@ function recordUngatedInRegistry(
   if (galaxyUrl && normalizeServerUrl(galaxyUrl) !== session.store.serverUrl) return;
 
   try {
-    const snap = session.store.snapshot();
-    // Skip if ANY written job or invocation is already owned on this server.
-    for (const a of Object.values(snap.attempts)) {
-      if (normalizeServerUrl(a.server_url) !== session.store.serverUrl || !a.submission) continue;
-      if (written.wroteInvocation && a.submission.invocation_id === written.wroteInvocation) return;
-      if (a.submission.job_id && written.wroteJobs.includes(a.submission.job_id)) return;
-    }
-
     const kind: RegistryAttemptKind = written.wroteInvocation
       ? "workflow"
       : toolName === "run_user_tool"
         ? "udt"
-        : "tool";
+        : UPLOAD_SUBMISSION_TOOLS.has(toolName)
+          ? "upload"
+          : "tool";
     const historyId =
       submission.historyId ??
       submission.jobs?.find((j) => j.historyId)?.historyId ??
@@ -862,7 +861,7 @@ function recordUngatedInRegistry(
       historyId,
       run: written.wroteInvocation
         ? { invocation_id: written.wroteInvocation }
-        : { job_id: written.wroteJobs[0] },
+        : { job_id: written.wroteJobs[0], job_ids: written.wroteJobs },
       requestDigest: sha256Hex(canonicalJson({ tool: toolName, args: dispatch.args })),
       now: dispatch.submittedAt,
     });

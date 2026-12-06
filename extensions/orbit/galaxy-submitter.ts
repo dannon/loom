@@ -13,7 +13,7 @@
 import type { GalaxyContext } from "@galaxyproject/galaxy-ops";
 import { GalaxyApiError, galaxyOpsContext } from "./galaxy-api";
 import { normalizeServerUrl, type Spec } from "./registry";
-import { buildWireRequest } from "./registry-submit";
+import { buildWireRequest, isValidRunIdToken } from "./registry-submit";
 import type { SubmitOutcome, Submitter, TemplateSnapshot } from "./registry-submitter";
 import { fetchTemplateWith, type TemplateFetcher } from "./registry-templates";
 
@@ -50,6 +50,16 @@ function stringifyError(err: unknown): string {
   return String(err);
 }
 
+function classifyHttpStatus(
+  status: number,
+  message: string,
+): { kind: "refused"; reason: string } | { kind: "unknown"; detail: string } {
+  if (REFUSAL_STATUSES.has(status)) {
+    return { kind: "refused", reason: `Galaxy HTTP ${status}: ${message}` };
+  }
+  return { kind: "unknown", detail: `Galaxy HTTP ${status}: ${message}` };
+}
+
 /**
  * Classify a submission error. Only explicit pre-execution 4xx rejections count
  * as `refused`; 429, 5xx, network drops, timeouts, and unknown shapes fail
@@ -59,20 +69,25 @@ export function classifySubmitError(
   err: unknown,
 ): { kind: "refused"; reason: string } | { kind: "unknown"; detail: string } {
   if (err instanceof GalaxyApiError) {
-    if (REFUSAL_STATUSES.has(err.status)) {
-      return { kind: "refused", reason: `Galaxy HTTP ${err.status}: ${err.message}` };
-    }
-    return { kind: "unknown", detail: `Galaxy HTTP ${err.status}: ${err.message}` };
+    return classifyHttpStatus(err.status, err.message);
   }
   if (isRecord(err) && typeof err.status === "number") {
-    const status = err.status;
-    const msg = stringifyError(err.body ?? err.message ?? err);
-    if (REFUSAL_STATUSES.has(status)) {
-      return { kind: "refused", reason: `Galaxy HTTP ${status}: ${msg}` };
-    }
-    return { kind: "unknown", detail: `Galaxy HTTP ${status}: ${msg}` };
+    return classifyHttpStatus(err.status, stringifyError(err.body ?? err.message ?? err));
   }
   return { kind: "unknown", detail: stringifyError(err) };
+}
+
+function extractPartialErrors(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((e) => stringifyError(e).trim()).filter(Boolean);
+  }
+  if (isRecord(raw) && Object.keys(raw).length > 0) {
+    return [stringifyError(raw)];
+  }
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return [raw.trim()];
+  }
+  return [];
 }
 
 function resolveToolRanVersion(jobs: unknown[], expected: string): string | null {
@@ -107,11 +122,11 @@ function parseAcceptedResponse(
   }
 
   if (kind === "workflow") {
-    const id = typeof data.id === "string" && data.id !== "" ? data.id : undefined;
+    const id = isValidRunIdToken(data.id) ? data.id : undefined;
     if (!id) {
       return {
         kind: "unknown",
-        detail: "Galaxy 2xx workflow invocation response did not contain an invocation id.",
+        detail: "Galaxy 2xx workflow invocation response did not contain a valid invocation id.",
       };
     }
     // Galaxy's POST /api/workflows/{id}/invocations reply does not report the
@@ -127,19 +142,33 @@ function parseAcceptedResponse(
   }
 
   const rawJobs = Array.isArray(data.jobs) ? data.jobs : [];
-  const jobIds = rawJobs
-    .map((j) => (isRecord(j) && typeof j.id === "string" && j.id !== "" ? j.id : null))
-    .filter((id): id is string => id !== null);
+  const jobIds: string[] = [];
+  let malformedJobs = 0;
+  for (const j of rawJobs) {
+    if (isRecord(j) && isValidRunIdToken(j.id)) {
+      jobIds.push(j.id);
+    } else {
+      malformedJobs++;
+    }
+  }
   if (jobIds.length === 0) {
     return {
       kind: "unknown",
-      detail: "Galaxy 2xx tool response contained no job ids.",
+      detail:
+        malformedJobs > 0
+          ? "Galaxy 2xx tool response contained only malformed job ids."
+          : "Galaxy 2xx tool response contained no job ids.",
     };
   }
   const rawOutputs = Array.isArray(data.outputs) ? data.outputs : [];
   const outputIds = rawOutputs
-    .map((o) => (isRecord(o) && typeof o.id === "string" && o.id !== "" ? o.id : null))
+    .map((o) => (isRecord(o) && isValidRunIdToken(o.id) ? o.id : null))
     .filter((id): id is string => id !== null);
+
+  const partialErrors = extractPartialErrors(data.errors);
+  if (malformedJobs > 0) {
+    partialErrors.push(`${malformedJobs} job entry(s) in Galaxy response lacked a valid job id`);
+  }
 
   return {
     kind: "accepted",
@@ -147,6 +176,7 @@ function parseAcceptedResponse(
     output_ids: outputIds,
     ran_version: resolveToolRanVersion(rawJobs, expectedVersion),
     request_digest: requestDigest,
+    ...(partialErrors.length > 0 ? { partial_errors: partialErrors } : {}),
   };
 }
 

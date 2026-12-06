@@ -182,6 +182,7 @@ describe("createGalaxySubmitter", () => {
       expect(req.method).toBe("POST");
       expect(req.body.history).toBe(`hist_id=${HISTORY}`);
       expect(req.body.inputs_by).toBe("step_index");
+      expect(req.body.version).toBe(3);
       return jsonResponse({ id: "inv-abc123", state: "new" });
     });
 
@@ -294,5 +295,83 @@ describe("createGalaxySubmitter", () => {
     const out = await submitter.submit(toolSpec(), TOOL_TEMPLATE);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(out.kind).toBe("refused");
+  });
+
+  it("classifies HTTP 400/403/404/422 responses from real createGalaxyContext as refused with single call", async () => {
+    for (const status of [400, 403, 404, 422]) {
+      const fetchMock = vi.fn(async () => jsonResponse({ err_msg: `bad ${status}` }, status));
+      const submitter = createGalaxySubmitter({
+        context: () =>
+          createGalaxyContext({
+            baseUrl: SERVER,
+            apiKey: "k",
+            fetchImpl: fetchMock as unknown as typeof fetch,
+          }),
+      });
+      const out = await submitter.submit(toolSpec(), TOOL_TEMPLATE);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(out.kind).toBe("refused");
+      if (out.kind === "refused") expect(out.reason).toContain(`HTTP ${status}`);
+    }
+  });
+
+  it("surfaces partial_errors on HTTP 200 with data.errors or malformed jobs, and rejects control-char IDs", async () => {
+    const fetchPartial = vi.fn(async () =>
+      jsonResponse({
+        jobs: [{ id: "job-ok-1", tool_version: TOOL_TEMPLATE.version }],
+        outputs: [{ id: "out-1" }],
+        errors: ["element 2 failed"],
+      }),
+    );
+    const sPartial = createGalaxySubmitter({
+      context: () =>
+        createGalaxyContext({
+          baseUrl: SERVER,
+          apiKey: "k",
+          fetchImpl: fetchPartial as unknown as typeof fetch,
+        }),
+    });
+    const outPartial = await sPartial.submit(toolSpec(), TOOL_TEMPLATE);
+    expect(outPartial.kind).toBe("accepted");
+    if (outPartial.kind === "accepted") {
+      expect(outPartial.job_ids).toEqual(["job-ok-1"]);
+      expect(outPartial.partial_errors).toEqual(["element 2 failed"]);
+    }
+
+    const fetchMalformed = vi.fn(async () =>
+      jsonResponse({
+        jobs: [{ id: "job-ok-1", tool_version: TOOL_TEMPLATE.version }, { state: "error" }],
+        outputs: [],
+      }),
+    );
+    const sMalformed = createGalaxySubmitter({
+      context: () =>
+        createGalaxyContext({
+          baseUrl: SERVER,
+          apiKey: "k",
+          fetchImpl: fetchMalformed as unknown as typeof fetch,
+        }),
+    });
+    const outMalformed = await sMalformed.submit(toolSpec(), TOOL_TEMPLATE);
+    expect(outMalformed.kind).toBe("accepted");
+    if (outMalformed.kind === "accepted") {
+      expect(outMalformed.partial_errors?.length).toBeGreaterThan(0);
+    }
+
+    const fetchBadId = vi.fn(async () =>
+      jsonResponse({
+        jobs: [{ id: "bad\nid", tool_version: TOOL_TEMPLATE.version }],
+        outputs: [],
+      }),
+    );
+    const sBadId = createGalaxySubmitter({
+      context: () =>
+        createGalaxyContext({
+          baseUrl: SERVER,
+          apiKey: "k",
+          fetchImpl: fetchBadId as unknown as typeof fetch,
+        }),
+    });
+    expect((await sBadId.submit(toolSpec(), TOOL_TEMPLATE)).kind).toBe("unknown");
   });
 });

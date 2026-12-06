@@ -53,6 +53,7 @@ describe("trusted-record profile", () => {
   it("lets the reviewed tools through", () => {
     for (const tool of [
       "loom_propose",
+      "loom_submit",
       "galaxy_job_record",
       "notebook_pull_from_galaxy",
       "get_tool_details",

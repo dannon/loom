@@ -201,6 +201,37 @@ function otherOwnerRefusal(historyId: string, family: GalaxyToolFamily) {
   };
 }
 
+/**
+ * Shared history-guard check usable outside the raw tool_call hook (e.g.
+ * `loom_submit`, whose arguments only name `(proposal_id, spec_revision)`).
+ * Returns a refusal message if the target history belongs to another user or
+ * any input dataset lives in a different history, or null when allowed.
+ */
+export async function checkHistoryAccess(opts: {
+  historyId: string;
+  inputs?: unknown;
+  signal?: AbortSignal;
+}): Promise<string | null> {
+  if (!opts.historyId) return null;
+  const [another, foreign] = await Promise.all([
+    ownedByAnother(opts.historyId, opts.signal),
+    opts.inputs ? foreignInputs(opts.inputs, opts.historyId, opts.signal) : Promise.resolve([]),
+  ]);
+  if (another) {
+    return (
+      `Refused: history ${opts.historyId} belongs to another Galaxy user, not to ` +
+      "the account this session is signed in as. Use a history of the user's own."
+    );
+  }
+  if (foreign.length > 0) {
+    return (
+      `Refused: these inputs are in another history, not in history ${opts.historyId} ` +
+      `where this run executes: ${JSON.stringify(foreign)}. Copy them into the target history first.`
+    );
+  }
+  return null;
+}
+
 export function registerGalaxyHistoryGuard(pi: ExtensionAPI, family: GalaxyToolFamily): void {
   pi.on("session_start", () => {
     resetGalaxyCurrentUser();

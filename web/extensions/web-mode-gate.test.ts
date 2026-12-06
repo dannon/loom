@@ -388,6 +388,21 @@ describe("web-mode-gate registration (default export)", () => {
     ).toMatchObject({ block: true });
     // curated remote surface passes through
     expect(await handler({ toolName: "run_tool", input: {} })).toBeUndefined();
+    expect(await handler({ toolName: "loom_submit", input: {} })).toBeUndefined();
+  });
+
+  it("enforces trustedRecord profile when ORBIT_TRUSTED_RECORD=1 is set", async () => {
+    const saved = process.env.ORBIT_TRUSTED_RECORD;
+    process.env.ORBIT_TRUSTED_RECORD = "1";
+    try {
+      const handler = loadHandler();
+      expect(await handler({ toolName: "loom_submit", input: {} })).toBeUndefined();
+      expect(await handler({ toolName: "run_tool", input: {} })).toMatchObject({ block: true });
+      expect(await handler({ toolName: "invoke_workflow", input: {} })).toMatchObject({ block: true });
+    } finally {
+      if (saved === undefined) delete process.env.ORBIT_TRUSTED_RECORD;
+      else process.env.ORBIT_TRUSTED_RECORD = saved;
+    }
   });
 });
 

@@ -1112,13 +1112,24 @@ export function approveProposal(store: RegistryStore, req: ApproveRequest): Appr
   const revision = specRevision(spec);
 
   const current = store.snapshot();
-  const live = attemptsForProposal(current, proposal.proposalId).filter(
-    (a) => a.approval?.status === "live",
+  const lineage = attemptsForProposal(current, proposal.proposalId);
+  const unresolved = lineage.find(
+    (a) => a.reservation?.state === "reserved" || a.reservation?.state === "submission_unknown",
   );
-  // The same proposal against the same template is the same approval, even
-  // though a fresh `fetched_at` makes a fresh Spec hash: compare against each
-  // live approval with its own frozen template reference put back.
+  if (unresolved) {
+    return {
+      ok: false,
+      problems: [
+        `${proposal.proposalId} has an unresolved submission (${unresolved.attempt_id}, state ${unresolved.reservation?.state}); resolve it with /attribute before re-approving`,
+      ],
+    };
+  }
+  const live = lineage.filter((a) => a.approval?.status === "live");
+  // The same proposal against the same template is the same approval ONLY when
+  // it has not yet been reserved or submitted. Once exhausted or submitted,
+  // re-approving supersedes the old attempt into a fresh approval.
   const same = live.find((a) => {
+    if (a.reservation || a.submission) return false;
     const old = a.approval?.spec_snapshot;
     if (!old || a.binding.step_anchor !== proposal.stepAnchor) return false;
     if (old.template_ref.digest !== spec.template_ref.digest) return false;
@@ -1303,6 +1314,19 @@ function cell(v: string): string {
   return v.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
 }
 
+export function formatKeyValueTable(
+  rows: ReadonlyArray<readonly [string, string]>,
+  plain = false,
+): string {
+  if (plain) {
+    // For notices and dialogs, which show text as-is: aligned columns read
+    // better there than markdown pipes.
+    const width = Math.max(0, ...rows.map(([k]) => k.length));
+    return rows.map(([k, v]) => `${k.padEnd(width)}  ${v.replace(/[\r\n]+/g, " ")}`).join("\n");
+  }
+  return ["| | |", "|---|---|", ...rows.map(([k, v]) => `| ${cell(k)} | ${cell(v)} |`)].join("\n");
+}
+
 /** A value as JSON, so `4` and `"4"` don't look alike; shortened only when asked. */
 function showValue(v: unknown, compact: boolean): string {
   const s = canonicalJson(v);
@@ -1367,11 +1391,5 @@ export function renderProposalTable(
   }
   rows.push(["Done when", describePredicate(proposal.predicate)]);
   if (opts.specRevision) rows.push(["spec_revision", opts.specRevision.slice(0, 12)]);
-  if (opts.plain) {
-    // For notices and dialogs, which show text as-is: aligned columns read
-    // better there than markdown pipes.
-    const width = Math.max(...rows.map(([k]) => k.length));
-    return rows.map(([k, v]) => `${k.padEnd(width)}  ${v.replace(/[\r\n]+/g, " ")}`).join("\n");
-  }
-  return ["| | |", "|---|---|", ...rows.map(([k, v]) => `| ${cell(k)} | ${cell(v)} |`)].join("\n");
+  return formatKeyValueTable(rows, opts.plain === true);
 }

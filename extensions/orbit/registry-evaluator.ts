@@ -57,6 +57,7 @@ import { attemptOwns, listAttemptRecords, type AttemptRecord } from "./galaxy-pr
 import {
   canonicalJson,
   computeHandoffEligible,
+  normalizeServerUrl,
   sha256Hex,
   type Attempt,
   type AttemptId,
@@ -107,11 +108,33 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
+function recordMatchesServer(record: AttemptRecord, serverUrl?: string): boolean {
+  if (!serverUrl) return true;
+  if (!record.galaxy_server_url) return false;
+  return normalizeServerUrl(record.galaxy_server_url) === normalizeServerUrl(serverUrl);
+}
+
 /** The submission-time version capture recorded for a job, when it was Galaxy's word. */
-function seededVersion(records: readonly AttemptRecord[], jobId: string): string | undefined {
-  for (const r of records) {
-    if (r.origin === "notebook" || r.fixture) continue;
-    if (!attemptOwns(r, "job", jobId) && !(r.ids.invocation_id && r.jobs[jobId])) continue;
+function seededVersion(
+  records: readonly AttemptRecord[],
+  jobId: string,
+  opts?: { attemptId?: string; serverUrl?: string },
+): string | undefined {
+  const candidates = records.filter(
+    (r) =>
+      r.origin !== "notebook" &&
+      !r.fixture &&
+      recordMatchesServer(r, opts?.serverUrl) &&
+      (attemptOwns(r, "job", jobId) || Boolean(r.ids.invocation_id && r.jobs[jobId])),
+  );
+  // Prefer the exact matching attempt record when available.
+  const ordered = opts?.attemptId
+    ? [
+        ...candidates.filter((r) => r.attempt_id === opts.attemptId),
+        ...candidates.filter((r) => r.attempt_id !== opts.attemptId),
+      ]
+    : candidates;
+  for (const r of ordered) {
     const v = r.seeds?.[jobId]?.tool_version;
     if (v) return v;
   }
@@ -140,6 +163,7 @@ async function jobFacts(
   jobId: string,
   records: readonly AttemptRecord[],
   stepVersion?: string,
+  scope?: { attemptId?: string; serverUrl?: string },
 ): Promise<RunJob & { history_id?: string }> {
   let details: GalaxyJobDetailsResponse;
   try {
@@ -157,7 +181,7 @@ async function jobFacts(
   const datasets = await datasetsFor(deps, hdas);
   const toolId = str(details.tool_id);
   const toolVersion =
-    seededVersion(records, jobId) ??
+    seededVersion(records, jobId, scope) ??
     stepVersion ??
     (toolId ? versionFromToolId(toolId) : undefined);
   const params =
@@ -205,6 +229,7 @@ export async function gatherRunFacts(
   deps: EvaluatorDeps,
   submission: NonNullable<Attempt["submission"]>,
   analysisDir: string,
+  scope?: { attemptId?: string; serverUrl?: string },
 ): Promise<RunFacts | null> {
   const source = isGalaxyFetchOverridden() ? "fixture" : "galaxy";
   const records = await deps.records(analysisDir).catch(() => [] as AttemptRecord[]);
@@ -238,7 +263,7 @@ export async function gatherRunFacts(
       const steps = await walkInvocationJobs(inv, deps.getInvocation);
       const jobs: RunJob[] = [];
       for (const s of steps) {
-        const { history_id: _h, ...job } = await jobFacts(deps, s.jobId, records, s.toolVersion);
+        const { history_id: _h, ...job } = await jobFacts(deps, s.jobId, records, s.toolVersion, scope);
         jobs.push(job);
       }
       const done = INVOCATION_SCHEDULING_DONE.has(inv.state);
@@ -271,23 +296,34 @@ export async function gatherRunFacts(
         source,
       };
     }
-    const id = submission.job_id;
+    const id = submission.job_id ?? submission.job_ids?.[0];
     if (!id) return null;
-    // A mapped-over tool run records its primary job_id in the registry and
-    // the full plural job_ids list in the attempt's provenance record.
-    const ownedRecord = records.find(
-      (r) =>
-        r.origin !== "notebook" &&
-        !r.fixture &&
-        attemptOwns(r, "job", id) &&
-        Array.isArray(r.ids.job_ids) &&
-        r.ids.job_ids.length > 1,
-    );
-    const jobIds = ownedRecord?.ids.job_ids ?? [id];
+    // Prefer the authoritative plural job_ids persisted atomically on the
+    // registry submission; fall back to server- and attempt-scoped provenance
+    // only for older attempts recorded before submission.job_ids existed.
+    let jobIds: string[];
+    if (submission.job_ids && submission.job_ids.length > 0) {
+      jobIds = [...submission.job_ids];
+    } else {
+      const serverRecords = records.filter(
+        (r) =>
+          r.origin !== "notebook" &&
+          !r.fixture &&
+          recordMatchesServer(r, scope?.serverUrl) &&
+          attemptOwns(r, "job", id) &&
+          Array.isArray(r.ids.job_ids) &&
+          r.ids.job_ids.length > 1,
+      );
+      const ownedRecord =
+        (scope?.attemptId
+          ? serverRecords.find((r) => r.attempt_id === scope.attemptId)
+          : undefined) ?? serverRecords[0];
+      jobIds = ownedRecord?.ids.job_ids ?? [id];
+    }
     const jobs: RunJob[] = [];
     const histories = new Set<string>();
     for (const jid of jobIds) {
-      const { history_id: h, ...job } = await jobFacts(deps, jid, records);
+      const { history_id: h, ...job } = await jobFacts(deps, jid, records, undefined, scope);
       if (h) histories.add(h);
       jobs.push(job);
     }
@@ -372,7 +408,10 @@ async function runPass(trigger: EvaluationTrigger, deps: EvaluatorDeps): Promise
     .slice(0, MAX_ATTEMPTS_PER_PASS);
 
   for (const attempt of due) {
-    const facts = await gatherRunFacts(deps, attempt.submission!, session.analysisDir);
+    const facts = await gatherRunFacts(deps, attempt.submission!, session.analysisDir, {
+      attemptId: attempt.attempt_id,
+      serverUrl: attempt.server_url,
+    });
     if (!facts) {
       out.unreachable.push(attempt.attempt_id);
       continue;

@@ -77,9 +77,9 @@ export function registerExecutionCommands(pi: ExtensionAPI): void {
         `This is an execution request, not a request for another plan draft or status-only response. For each step:\n` +
         `1. Decide local vs Galaxy per the plan's routing tag (see [local|hybrid|remote] in the section header).\n` +
         `2. **Galaxy steps run in the BACKGROUND — this is the default.** Propose the run with loom_propose ` +
-        `and wait for the user's /approve, then invoke exactly that with the Galaxy tools and call ` +
-        `galaxy_invocation_record({ invocationId, notebookAnchor, label, proposalId }) — or, for a single tool run, ` +
-        `galaxy_job_record({ jobId, notebookAnchor, label, proposalId }). Continue other ready, authorized work. ` +
+        `and wait for the user's /approve, then submit it with loom_submit({ proposal_id, spec_revision }) ` +
+        `using the spec_revision from /approve (Orbit records the notebook block and receipt automatically). ` +
+        `Continue other ready, authorized work. ` +
         `If no work is ready because a prerequisite is still running, report that and yield; ` +
         `the background poller queues automatic follow-up by default. Do NOT sit in this turn polling the invocation to completion. ` +
         `Leave unverified steps unchecked. Respect an explicit automatic-follow-up opt-out and report it honestly.\n` +

@@ -76,7 +76,11 @@ export interface Attempt {
   submission?: {
     invocation_id?: string;
     job_id?: string;
+    /** Full plural job cohort for mapped-over tool runs, persisted atomically at finalization. */
+    job_ids?: string[];
     dataset_id?: string;
+    /** Non-empty when Galaxy reported partial batch/mapping errors alongside started jobs. */
+    partial_errors?: string[];
     submitted_at: string;
     submitted_by: "harness" | "agent" | "unknown" | "pre-existing";
     server_verified: boolean;
@@ -550,6 +554,16 @@ function parseAttempt(v: unknown, path: string): Attempt {
         at: str(d.at, `${p}.dispatch_recheck.at`),
       },
     };
+    if (s.job_ids !== undefined) {
+      attempt.submission.job_ids = arr(s.job_ids, `${p}.job_ids`).map((x, i) =>
+        str(x, `${p}.job_ids[${i}]`),
+      );
+    }
+    if (s.partial_errors !== undefined) {
+      attempt.submission.partial_errors = arr(s.partial_errors, `${p}.partial_errors`).map((x, i) =>
+        str(x, `${p}.partial_errors[${i}]`),
+      );
+    }
     for (const k of ["invocation_id", "job_id", "dataset_id"] as const) {
       if (attempt.submission[k] === undefined) delete attempt.submission[k];
     }

@@ -188,6 +188,7 @@ describe("buildWireRequest", () => {
     expect(wire.body).toEqual({
       history: `hist_id=${HISTORY}`,
       inputs_by: "step_index",
+      version: 3,
       inputs: {
         "0": { src: "hdca", id: HDCA_1 },
         "1": 30,
@@ -724,5 +725,150 @@ describe("recordUngatedAttempt & formatRunReceipt", () => {
     expect(receipt).toContain("conformant_by_construction");
     expect(receipt).toContain(approved.specRevision.slice(0, 12));
     expect(receipt).toContain(reqDigest.slice(0, 12));
+  });
+});
+
+describe("self-review regression guards", () => {
+  it("persists plural job_ids and partial_errors atomically in submission and dedupes secondary job_ids", () => {
+    const store = makeStore();
+    const approved = approveInStore(store, makeProposal({ proposalId: "prop-partial" }));
+    const reqDigest = "d".repeat(64);
+    const res = reserveApprovedAttempt(store, {
+      proposalId: "prop-partial",
+      specRevision: approved.specRevision,
+      dispatchId: "d-p1",
+      requestDigest: reqDigest,
+      now: NOW,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const fin = finalizeSubmission(store, {
+      attemptId: res.attempt.attempt_id,
+      dispatchId: "d-p1",
+      outcome: {
+        kind: "accepted",
+        job_ids: ["job-p1", "job-p2"],
+        output_ids: ["out-p1"],
+        ran_version: TOOL_TEMPLATE.version,
+        request_digest: reqDigest,
+        partial_errors: ["element 3 failed validation"],
+      },
+      recheck: { template_digest_ok: true, definition_digest_ok: true },
+      mode: "deny",
+      now: NOW,
+    });
+
+    expect(fin.submission?.job_ids).toEqual(["job-p1", "job-p2"]);
+    expect(fin.submission?.partial_errors).toEqual(["element 3 failed validation"]);
+    expect(fin.submission?.check.outcome).toBe("mismatch");
+    expect(fin.handoff_eligible).toBe(false);
+
+    const dup = recordUngatedAttempt(store, {
+      attemptId: store.newAttemptId(),
+      kind: "tool",
+      stepAnchor: "step-1",
+      historyId: HISTORY,
+      run: { job_id: "job-p2", job_ids: ["job-p2"] },
+      requestDigest: "e".repeat(64),
+      now: NOW,
+    });
+    expect(dup.created).toBe(false);
+    expect(dup.attempt.attempt_id).toBe(fin.attempt_id);
+  });
+
+  it("blocks new reservations while a revoked prior attempt is still submission_unknown", () => {
+    const store = makeStore();
+    const approved = approveInStore(store, makeProposal({ proposalId: "prop-rev-unk" }));
+    const r1 = reserveApprovedAttempt(store, {
+      proposalId: "prop-rev-unk",
+      specRevision: approved.specRevision,
+      dispatchId: "d-unk",
+      requestDigest: "c".repeat(64),
+      now: NOW,
+    });
+    expect(r1.ok).toBe(true);
+    finalizeSubmission(store, {
+      attemptId: approved.attemptId,
+      dispatchId: "d-unk",
+      outcome: { kind: "unknown", detail: "timeout" },
+      recheck: { template_digest_ok: true, definition_digest_ok: true },
+      mode: "deny",
+      now: NOW,
+    });
+
+    store.update((draft) => {
+      draft.attempts[approved.attemptId].approval!.status = "revoked";
+      const freshId = store.newAttemptId();
+      draft.attempts[freshId] = {
+        ...structuredClone(draft.attempts[approved.attemptId]),
+        attempt_id: freshId,
+        approval: { ...structuredClone(draft.attempts[approved.attemptId].approval!), status: "live" },
+        reservation: undefined,
+      };
+    });
+
+    const blocked = reserveApprovedAttempt(store, {
+      proposalId: "prop-rev-unk",
+      specRevision: approved.specRevision,
+      dispatchId: "d-dup",
+      requestDigest: "c".repeat(64),
+      now: NOW,
+    });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe("submission_unknown");
+  });
+
+  it("rejects invalid runId tokens and kind mismatches in attributeUnknownAttempt, and refuses restored approvals", () => {
+    const store = makeStore();
+    const approved = approveInStore(store, makeProposal({ proposalId: "prop-attr-sec" }));
+    reserveApprovedAttempt(store, {
+      proposalId: "prop-attr-sec",
+      specRevision: approved.specRevision,
+      dispatchId: "d-sec",
+      requestDigest: "c".repeat(64),
+      now: NOW,
+    });
+    finalizeSubmission(store, {
+      attemptId: approved.attemptId,
+      dispatchId: "d-sec",
+      outcome: { kind: "unknown", detail: "timeout" },
+      recheck: { template_digest_ok: true, definition_digest_ok: true },
+      mode: "deny",
+      now: NOW,
+    });
+
+    expect(() =>
+      attributeUnknownAttempt(store, {
+        attemptId: approved.attemptId,
+        resolution: { kind: "job", runId: "bad\nid" },
+        reason: "newline injection",
+        now: NOW,
+      }),
+    ).toThrow(/invalid/i);
+
+    expect(() =>
+      attributeUnknownAttempt(store, {
+        attemptId: approved.attemptId,
+        resolution: { kind: "invocation", runId: "inv-wrong-kind" },
+        reason: "wrong kind for tool attempt",
+        now: NOW,
+      }),
+    ).toThrow(/kind/i);
+
+    const restored = approveInStore(store, makeProposal({ proposalId: "prop-restored" }));
+    store.update((draft) => {
+      draft.attempts[restored.attemptId].approval!.status = "restored";
+      draft.attempts[restored.attemptId].approval!.by = "restored";
+    });
+    const resRestored = reserveApprovedAttempt(store, {
+      proposalId: "prop-restored",
+      specRevision: restored.specRevision,
+      dispatchId: "d-r",
+      requestDigest: "a".repeat(64),
+      now: NOW,
+    });
+    expect(resRestored.ok).toBe(false);
+    if (!resRestored.ok) expect(resRestored.reason).toBe("not_live");
   });
 });

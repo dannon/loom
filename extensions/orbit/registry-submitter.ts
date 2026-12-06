@@ -43,6 +43,8 @@ export type SubmitOutcome =
       ran_version: string | null;
       /** sha256 of the canonical request the adapter sent. */
       request_digest: string;
+      /** Present when Galaxy returned partial errors or malformed job entries alongside started jobs. */
+      partial_errors?: string[];
     }
   | { kind: "refused"; reason: string }
   | { kind: "unknown"; detail: string };
