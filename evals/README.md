@@ -5,11 +5,33 @@ non-interactively against a fixture cwd, parses the JSON event stream,
 asserts on tool calls / chat text / final notebook state.
 
 ```bash
-npm run evals                          # all scenarios x all available models
-npm run evals -- <scenario>            # filter to one scenario directory
-npm run evals -- --model <id>          # filter to one model id (or comma list)
+npm run evals                                  # all scenarios x all available models (orbit)
+npm run evals -- <scenario>                    # filter to one scenario directory
+npm run evals -- --model <id>                  # filter to one model id (or comma list)
 npm run evals -- <scenario> --model <id>
+npm run evals -- --harness opencode --model <id>   # OpenCode + pinned galaxy-mcp baseline
+npm run evals -- --harness bare-pi --model <id>    # bare Pi (--no-extensions) baseline
 ```
+
+## Baseline harnesses (`--harness opencode | bare-pi`)
+
+To measure Orbit's harness value against generic coding agents on the exact same
+TACC models and Galaxy tool surface, pass `--harness opencode` or
+`--harness bare-pi`:
+
+- **`opencode`** synthesizes an isolated `opencode.json` using `{env:VAR}`
+  references (never writing raw keys to disk), matches the model's
+  `contextWindow`/`maxTokens`, pins `uvx galaxy-mcp==<version>` to Orbit's
+  installed `@galaxyproject/galaxy-ops` version when `requiresGalaxy` is true,
+  and runs `opencode run --standalone --archived --auto --format json`.
+- **`bare-pi`** runs the local `@earendil-works/pi-coding-agent` CLI with
+  `--no-extensions --no-skills --no-context-files --no-session`, isolating
+  Orbit's extensions/prompt/gates from Pi's own loop.
+- **Safety preflight:** whenever a `requiresGalaxy` scenario runs on a
+  non-Orbit harness, the runner calls `GET /api/users/current` and refuses to
+  launch if `is_admin !== false` (admin keys or failed checks fail closed).
+- Scenarios marked `orbitOnly: true` (and Tier 1 Orbit-internal scenarios) are
+  skipped with a warning on non-Orbit harnesses.
 
 Scenarios live under `evals/scenarios/<name>/`. The model matrix lives in
 `evals/models.json`. `evals/findings.md` records what the suite has

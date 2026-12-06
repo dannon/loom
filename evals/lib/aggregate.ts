@@ -47,7 +47,8 @@ function otherDeclared(a: Assertions): boolean {
 export function aggregateCells(runs: ScenarioRun[]): Cell[] {
   const byCell = new Map<string, ScenarioRun[]>();
   for (const r of runs) {
-    const key = `${r.scenario.name}::${r.model?.id ?? ""}`;
+    const harness = r.harness ?? "orbit";
+    const key = `${harness}::${r.scenario.name}::${r.model?.id ?? ""}`;
     const list = byCell.get(key) ?? [];
     list.push(r);
     byCell.set(key, list);
@@ -70,6 +71,7 @@ export function aggregateCells(runs: ScenarioRun[]): Cell[] {
     cells.push({
       scenarioName: scenario.name,
       modelId: list[0].model?.id ?? "(none)",
+      ...(list[0].harness && list[0].harness !== "orbit" ? { harness: list[0].harness } : {}),
       runs: total,
       dimensions,
     });

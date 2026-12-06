@@ -29,6 +29,7 @@ export function writeResultsJsonl(runs: ScenarioRun[], outDir: string): string |
   const lines = runs.map((r) =>
     JSON.stringify({
       scenario: r.scenario.name,
+      harness: r.harness ?? "orbit",
       modelId: r.model?.id ?? null,
       runIndex: r.runIndex ?? 0,
       exitCode: r.exitCode,
