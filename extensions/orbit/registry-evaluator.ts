@@ -273,17 +273,42 @@ export async function gatherRunFacts(
     }
     const id = submission.job_id;
     if (!id) return null;
-    const { history_id: history, ...job } = await jobFacts(deps, id, records);
-    if (job.unavailable) {
+    // A mapped-over tool run records its primary job_id in the registry and
+    // the full plural job_ids list in the attempt's provenance record.
+    const ownedRecord = records.find(
+      (r) =>
+        r.origin !== "notebook" &&
+        !r.fixture &&
+        attemptOwns(r, "job", id) &&
+        Array.isArray(r.ids.job_ids) &&
+        r.ids.job_ids.length > 1,
+    );
+    const jobIds = ownedRecord?.ids.job_ids ?? [id];
+    const jobs: RunJob[] = [];
+    const histories = new Set<string>();
+    for (const jid of jobIds) {
+      const { history_id: h, ...job } = await jobFacts(deps, jid, records);
+      if (h) histories.add(h);
+      jobs.push(job);
+    }
+    if (jobs.every((j) => j.unavailable)) {
       return { kind: "job", run_id: id, verified: false, state: "unknown", jobs: [], source };
     }
+    const states = jobs.map(jobRunState);
+    let state: RunFacts["state"];
+    if (states.includes("running")) state = "running";
+    else if (states.includes("failed")) state = "failed";
+    else if (states.includes("unknown")) state = "unknown";
+    else if (states.every((s) => s === "success")) state = "success";
+    else state = "unknown";
+    const history = histories.size === 1 ? [...histories][0] : undefined;
     return {
       kind: "job",
       run_id: id,
-      verified: true,
-      state: jobRunState(job),
+      verified: jobs.every((j) => !j.unavailable),
+      state,
       ...(history ? { history_id: history } : {}),
-      jobs: [job],
+      jobs,
       source,
     };
   } catch {

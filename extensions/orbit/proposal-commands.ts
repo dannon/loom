@@ -407,6 +407,8 @@ export interface CommandReply {
   message: string;
   /** Set by /approve when it recorded a new live approval: the proposal to submit now. */
   approved?: string;
+  /** Exact 64-hex spec_revision recorded with `approved`, passed straight to `loom_submit`. */
+  specRevision?: string;
 }
 
 const PROPOSAL_ARG = /^\s*(\S+)\s*$/;
@@ -592,6 +594,7 @@ export async function approveCommand(
   return {
     level: "info",
     approved: id,
+    specRevision: result.specRevision,
     message:
       `Approved ${id} (attempt ${result.attemptId}, spec_revision ${result.specRevision.slice(0, 12)}).\n\n` +
       renderProposalTable(proposal, {
@@ -605,11 +608,17 @@ export async function approveCommand(
 }
 
 /** The turn /approve starts so the approved run is submitted straight away. */
-export function approvedRunPrompt(id: string): string {
+export function approvedRunPrompt(id: string, specRevision?: string): string {
+  if (specRevision) {
+    return (
+      `[Orbit approval] The user approved ${id} (spec_revision "${specRevision}"). ` +
+      `Submit it now by calling loom_submit({ proposal_id: "${id}", spec_revision: "${specRevision}" }). ` +
+      `Do not call raw Galaxy submission tools for an approved proposal.`
+    );
+  }
   return (
-    `[Orbit approval] The user approved ${id}. Submit exactly that run now with the Galaxy tools, ` +
-    `then record it with galaxy_job_record (or galaxy_invocation_record for a workflow), passing ` +
-    `proposalId: "${id}".`
+    `[Orbit approval] The user approved ${id}. Submit it now by calling loom_submit for ` +
+    `proposal_id "${id}" using the approved spec_revision.`
   );
 }
 
@@ -871,7 +880,7 @@ element, on a multiple input it takes them all in one job.`,
       // session after the last one, so a turn started here either collides with
       // the next message or is cut off; there the next message has to say go.
       if (r.approved && ctx.mode !== "print" && ctx.mode !== "json") {
-        pi.sendUserMessage(approvedRunPrompt(r.approved), { deliverAs: "followUp" });
+        pi.sendUserMessage(approvedRunPrompt(r.approved, r.specRevision), { deliverAs: "followUp" });
       }
     },
   });

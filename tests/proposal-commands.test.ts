@@ -411,8 +411,11 @@ describe("edit after approve revokes, on the next read", () => {
     // An rpc shell without dialogs (the browser's) still gets the follow-up.
     const ctx = { mode: "rpc", hasUI: false, ui: { notify: () => {} } };
     await handler!(`${id} --yes`, ctx);
-    expect(sent).toEqual([approvedRunPrompt(id)]);
-    expect(sent[0]).toContain(`proposalId: "${id}"`);
+    const live = liveApproval(session!.store.snapshot(), id)!;
+    expect(sent).toEqual([approvedRunPrompt(id, live.approval!.spec_revision)]);
+    expect(sent[0]).toContain("loom_submit");
+    expect(sent[0]).toContain(id);
+    expect(sent[0]).toContain(live.approval!.spec_revision);
     await handler!(`${id} --yes`, ctx); // already approved: nothing new to submit
     await handler!("prop-nope --yes", ctx);
     expect(sent).toHaveLength(1);

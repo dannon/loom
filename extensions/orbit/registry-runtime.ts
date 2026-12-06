@@ -25,6 +25,7 @@ import {
   type RegistryFs,
 } from "./registry";
 import { revokeAttempts, type Drift } from "./registry-proposal";
+import { promoteStrandedReservations } from "./registry-submit";
 
 /** Well inside the lock's two-minute staleness limit. */
 const HEARTBEAT_MS = 30_000;
@@ -107,6 +108,15 @@ export function openSessionRegistry(opts: OpenOptions): {
     heartbeat.unref?.();
   }
 
+  let stranded: string[] = [];
+  if (store.mode === "writer") {
+    try {
+      stranded = promoteStrandedReservations(store);
+    } catch (err) {
+      console.error("[registry] stranded reservations not promoted:", err);
+    }
+  }
+
   const restored = Object.values(store.snapshot().attempts).filter(
     (a) => a.approval?.status === "restored",
   ).length;
@@ -119,16 +129,18 @@ export function openSessionRegistry(opts: OpenOptions): {
       outcome: outcome?.kind ?? "unavailable",
       ...(session.unavailable ? { error: session.unavailable } : {}),
       restored_approvals: restored,
+      ...(stranded.length > 0 ? { stranded_reservations: stranded } : {}),
       notices: [...store.notices],
     },
   });
-  return { session, outcome, notice: openNotice(session, outcome, restored) };
+  return { session, outcome, notice: openNotice(session, outcome, restored, stranded) };
 }
 
 function openNotice(
   session: SessionRegistry,
   outcome: LoadOutcome | null,
   restored: number,
+  stranded: readonly string[] = [],
 ): string | null {
   const { store } = session;
   if (session.unavailable) {
@@ -146,13 +158,20 @@ function openNotice(
   if (outcome?.kind === "rejected") {
     return `The approval registry on disk was unreadable (${outcome.reason}); it was set aside and this session starts a fresh one.`;
   }
-  if (restored > 0) {
-    return (
-      `${restored} approval(s) from an earlier session were restored, not live -- an approval ` +
-      `only counts in the session that recorded it. /pending lists them; /approve re-approves.`
+  const notes: string[] = [];
+  if (stranded.length > 0) {
+    notes.push(
+      `${stranded.length} submission(s) were stranded in-flight from an earlier session (${stranded.join(", ")}) ` +
+        `and moved to submission_unknown -- check Galaxy and resolve each with /attribute <attempt-id> <job|invocation|none> <reason>.`,
     );
   }
-  return null;
+  if (restored > 0) {
+    notes.push(
+      `${restored} approval(s) from an earlier session were restored, not live -- an approval ` +
+        `only counts in the session that recorded it. /pending lists them; /approve re-approves.`,
+    );
+  }
+  return notes.length > 0 ? notes.join("\n") : null;
 }
 
 function stopHeartbeat(): void {

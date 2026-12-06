@@ -47,6 +47,7 @@ import { registerGalaxyHistoryGuard } from "./galaxy-history-guard";
 import { registerEvidenceGate } from "./evidence-gate";
 import { registerEvidenceOverrideCommand } from "./evidence-override-command";
 import { registerProposalCommands } from "./proposal-commands";
+import { registerSubmitCommands } from "./submit-commands";
 import { registerExecGuard } from "./exec-guard";
 import { registerSandbox } from "./sandbox";
 import { isLocalExecDisabled } from "./local-exec";
@@ -250,9 +251,12 @@ export default function galaxyAnalystExtension(pi: ExtensionAPI): void {
   registerGalaxyHistoryGuard(pi, family);
   registerEvidenceOverrideCommand(pi);
   // ── Approval registry (#476): the model proposes with loom_propose; the user
-  // approves with /approve (or revokes, or lists with /pending). The registry
-  // itself is opened and closed by the session lifecycle.
+  // approves with /approve (or revokes, or lists with /pending); the model
+  // submits through loom_submit and the user resolves unknown runs with
+  // /attribute or inspects receipts with /receipt. The registry itself is
+  // opened and closed by the session lifecycle.
   registerProposalCommands(writerPi);
+  registerSubmitCommands(writerPi);
   // ── end approval registry
   if (isTeamDispatchEnabled()) {
     registerTeamTools(pi);
