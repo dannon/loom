@@ -286,6 +286,16 @@ type SessionMessageEntry = {
   timestamp: string;
   message: Message;
 };
+type SessionCompactionEntry = {
+  type: "compaction";
+  id: string;
+  parentId: string | null;
+  timestamp: string;
+  summary: string;
+  firstKeptEntryId: string;
+  tokensBefore: number;
+};
+type SessionBranchEntry = SessionMessageEntry | SessionCompactionEntry;
 type PiMessage = Message & { customType?: string; display?: boolean };
 
 interface Run {
@@ -316,7 +326,7 @@ interface Bound {
   busy: boolean;
   inbox: number;
   agentModel?: ModelRef;
-  branch: SessionMessageEntry[];
+  branch: SessionBranchEntry[];
   /** Where the run's messages start in the context, for agent_end. */
   contextLenAtRunStart: number;
   /** The run the stream has most recently reported started. */
@@ -1274,10 +1284,36 @@ export function createPiHost(options: PiHostOptions): PiHost {
     run.toolResults = [];
   }
 
-  const toSessionEntries = (entries: readonly EntryRecord[]): SessionMessageEntry[] => {
+  const extractSummaryText = (messages: readonly Message[] | undefined): string =>
+    (messages ?? [])
+      .map((m) => {
+        if (typeof m.content === "string") return m.content;
+        if (!Array.isArray(m.content)) return "";
+        return m.content
+          .filter((c): c is { type: "text"; text: string } => c.type === "text")
+          .map((c) => c.text)
+          .join("\n");
+      })
+      .filter(Boolean)
+      .join("\n");
+
+  const toSessionEntries = (entries: readonly EntryRecord[]): SessionBranchEntry[] => {
     let parentId: string | null = null;
-    return entries.flatMap((e) =>
-      (e.model ?? []).map((message) => {
+    return entries.flatMap((e): SessionBranchEntry[] => {
+      if (e.kind === "pi.compaction") {
+        const entry: SessionCompactionEntry = {
+          type: "compaction",
+          id: String(e.id),
+          parentId,
+          timestamp: new Date().toISOString(),
+          summary: extractSummaryText(e.model),
+          firstKeptEntryId: String(e.head ?? e.id),
+          tokensBefore: 0,
+        };
+        parentId = entry.id;
+        return [entry];
+      }
+      return (e.model ?? []).map((message) => {
         const entry: SessionMessageEntry = {
           type: "message",
           id: String(e.id),
@@ -1287,8 +1323,8 @@ export function createPiHost(options: PiHostOptions): PiHost {
         };
         parentId = entry.id;
         return entry;
-      }),
-    );
+      });
+    });
   };
 
   async function executionEnd(
@@ -1562,11 +1598,24 @@ export function createPiHost(options: PiHostOptions): PiHost {
 
   // ── host-driven seams ──────────────────────────────────────────────────────────────────────
 
-  const branchOf = async (b: Pick<Bound, "conversation" | "context">) => {
+  const branchOf = async (b: Pick<Bound, "conversation" | "context">): Promise<SessionBranchEntry[]> => {
     const view = await b.conversation.context(b.context);
     let parentId: string | null = null;
-    return view.entries.flatMap((e, i) =>
-      view.contributions[i].map((message) => {
+    return view.entries.flatMap((e, i): SessionBranchEntry[] => {
+      if (e.kind === "pi.compaction") {
+        const entry: SessionCompactionEntry = {
+          type: "compaction",
+          id: String(e.id),
+          parentId,
+          timestamp: new Date().toISOString(),
+          summary: extractSummaryText(view.contributions[i]),
+          firstKeptEntryId: String(e.head ?? e.id),
+          tokensBefore: 0,
+        };
+        parentId = entry.id;
+        return [entry];
+      }
+      return view.contributions[i].map((message) => {
         const entry: SessionMessageEntry = {
           type: "message",
           id: String(e.id),
@@ -1576,8 +1625,8 @@ export function createPiHost(options: PiHostOptions): PiHost {
         };
         parentId = entry.id;
         return entry;
-      }),
-    );
+      });
+    });
   };
 
   const started = (b: Bound, id: SubmissionId | undefined) => {

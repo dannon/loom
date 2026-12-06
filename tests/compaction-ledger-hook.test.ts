@@ -130,4 +130,29 @@ describe("compaction-ledger context hook (Review Focus #6)", () => {
     expect(ledger?.content).toContain("Big Analysis");
     expect(res.messages.at(-1)?.content).toBe("summarize");
   });
+
+  it("does not emit a stale approval if revocation happens while reading the notebook asynchronously", async () => {
+    const prop = toolProposal({ proposalId: "prop-a1b2c3" });
+    const approved = approveProposal(session.store, {
+      proposal: prop,
+      snapshot: TOOL_SNAPSHOT,
+      assertionDefinitions: new Map(),
+      now: "2026-12-06T12:00:00.000Z",
+    });
+    expect(approved.ok).toBe(true);
+
+    // Trigger context hook while revoking immediately on the same tick (before async read resolves)
+    const compactedCtx = makeCtx([
+      { type: "compaction", summary: "earlier turns" },
+      { type: "message", message: { role: "user", content: "continue" } },
+    ]);
+    const pending = contextHandler!(
+      { messages: [{ role: "user", content: "continue" }] },
+      compactedCtx,
+    );
+    revokeProposal(session.store, "prop-a1b2c3");
+    const res = await pending;
+    const ledger = res.messages.find((m) => m.customType === ORBIT_LEDGER_CONTEXT_TYPE);
+    expect(ledger?.content ?? "").not.toContain("prop-a1b2c3");
+  });
 });

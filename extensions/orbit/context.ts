@@ -7,7 +7,6 @@
  * guidance for the new markdown-and-invocation-block model.
  */
 
-import * as path from "path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getState, getNotebookPath, getCurrentHistoryId, setCurrentHistoryId } from "./state";
 import { recordStore } from "./record-store";
@@ -16,7 +15,6 @@ import {
   isLedgerEmpty,
   renderCompactionLedger,
 } from "./compaction-ledger";
-import { listAttemptRecords } from "./galaxy-provenance";
 import { getSessionRegistry, sessionView } from "./registry-runtime";
 import { isTeamDispatchEnabled } from "./teams/is-enabled";
 import { isSessionIndexEnabled } from "./session-index/is-enabled";
@@ -1073,26 +1071,28 @@ function branchHasCompaction(ctx: ExtensionContext): boolean {
   });
 }
 
-async function buildLiveCompactionLedger(snapshot: LiveNotebookSnapshot): Promise<string> {
+function buildLiveCompactionLedger(snapshot: LiveNotebookSnapshot): string {
+  // Verify the notebook identity did not switch while we awaited the read;
+  // then snapshot registry, evaluated RunFacts, and credentials synchronously
+  // in one turn so revocations or session switches cannot race mid-build.
+  if (getNotebookPath() !== snapshot.nbPath) return "";
   const session = getSessionRegistry();
   const registry = session ? sessionView(session) : null;
-  const analysisDir =
-    session?.analysisDir ?? (snapshot.nbPath ? path.dirname(snapshot.nbPath) : null);
-  let provenanceRecords: Awaited<ReturnType<typeof listAttemptRecords>> = [];
-  if (analysisDir) {
-    try {
-      provenanceRecords = await listAttemptRecords(analysisDir);
-    } catch {
-      provenanceRecords = [];
-    }
-  }
   const serverUrl = galaxyCredentials().url || registry?.server_url || null;
   const ledger = buildCompactionLedger({
     serverUrl,
     currentHistoryId: getState().currentHistoryId,
     notebookContent: snapshot.content,
     registry,
-    provenanceRecords,
+    readEvaluatedFacts: session
+      ? (digest) => {
+          try {
+            return session.store.getTemplate(digest);
+          } catch {
+            return undefined;
+          }
+        }
+      : undefined,
   });
   if (isLedgerEmpty(ledger)) return "";
   return renderCompactionLedger(ledger);
@@ -1211,7 +1211,7 @@ export function setupContextInjection(pi: ExtensionAPI): void {
     // Inject the authoritative compaction ledger only when the active branch
     // has compacted or the notebook middle was elided -- zero cost otherwise.
     if (branchHasCompaction(ctx) || snapshot.elided) {
-      const ledgerText = await buildLiveCompactionLedger(snapshot);
+      const ledgerText = buildLiveCompactionLedger(snapshot);
       if (ledgerText) insert(ORBIT_LEDGER_CONTEXT_TYPE, ledgerText);
     }
 
