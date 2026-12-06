@@ -1257,6 +1257,18 @@ export function updateProposalCardStatus(
     if (card.dataset.proposalId !== update.proposalId) continue;
     if (card.dataset.replay === "true") continue;
 
+    if (update.status === "approved" && update.details && card.parentNode) {
+      // Always apply authoritative approval details when provided (even if contentDigest
+      // matched, an unpinned proposal can resolve to a newer Galaxy version at /approve time).
+      const refreshed = renderProposalCard({
+        ...update.details,
+        status: "approved",
+        specRevision: update.specRevision ?? update.details.specRevision,
+      });
+      card.parentNode.replaceChild(refreshed, card);
+      continue;
+    }
+
     const digestMismatch =
       update.status === "approved" &&
       Boolean(update.contentDigest) &&
@@ -1264,15 +1276,6 @@ export function updateProposalCardStatus(
       card.dataset.contentDigest !== update.contentDigest;
 
     if (digestMismatch) {
-      if (update.details && card.parentNode) {
-        const refreshed = renderProposalCard({
-          ...update.details,
-          status: "approved",
-          specRevision: update.specRevision ?? update.details.specRevision,
-        });
-        card.parentNode.replaceChild(refreshed, card);
-        continue;
-      }
       // Never stamp "Approved" onto an outdated specification when refreshed details are absent.
       card.dataset.status = "revoked";
       const badge = card.querySelector<HTMLElement>(".proposal-status-badge");

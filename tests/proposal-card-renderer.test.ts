@@ -247,6 +247,29 @@ describe("renderProposalCard & ChatPanel proposal-card integration", () => {
     root.querySelector<HTMLButtonElement>(".proposal-revoke-btn")!.click();
     expect(events).toEqual([{ action: "revoke", proposalId: "prop-a1b2c3" }]);
 
+    // Unpinned proposal with same contentDigest but newer resolvedVersion at /approve time
+    const sameDigestNewerVersion = makeDetails({
+      contentDigest: "c".repeat(64),
+      historyId: "9999888877776666",
+      target: {
+        kind: "tool",
+        id: "toolshed.g2.bx.psu.edu/repos/iuc/fastp/fastp/0.23.4+galaxy0",
+        version: "unpinned",
+        resolvedVersion: "0.24.0+galaxy0",
+      },
+      status: "approved",
+      specRevision: "1".repeat(64),
+    });
+    updateProposalCardStatus(root, {
+      proposalId: "prop-a1b2c3",
+      status: "approved",
+      specRevision: "1".repeat(64),
+      contentDigest: "c".repeat(64),
+      details: sameDigestNewerVersion,
+    });
+    expect(root.textContent).toContain("0.24.0+galaxy0 (resolved)");
+    expect(root.textContent).not.toContain("0.23.4+galaxy0 (resolved)");
+
     // If an approval update has a mismatched digest WITHOUT refreshed details, never mark the stale card Approved
     updateProposalCardStatus(root, {
       proposalId: "prop-a1b2c3",
