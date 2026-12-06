@@ -533,4 +533,91 @@ describe("compaction-ledger (Review Focus #6)", () => {
     // Must not import Node builtins at runtime
     expect(src).not.toMatch(/^\s*import\s+(?!type\b)[^;]*from\s+["'](?:node:)?(?:fs|path|crypto|os|child_process)["']/m);
   });
+
+  it("preserves full 64-hex specRevision and evaluates liveApprovals per proposal lineage (excluding submitted, active, and exhausted retries)", () => {
+    const spec = makeSpec();
+    const fullRev = specRevision(spec);
+
+    // Lineage 1: 1 released retry still eligible -> single Live Approval with full 64-hex rev
+    const retryable = makeAttempt("01J00000000000000000000101", {
+      approval: {
+        proposal_id: "prop-retry1",
+        spec_revision: fullRev,
+        spec_snapshot: spec,
+        by: "user",
+        at: NOW,
+        status: "live",
+      },
+      reservation: { dispatch_id: "d-r1", reserved_at: NOW, state: "released" },
+    });
+
+    // Lineage 2: parent released + child submitted -> must NOT appear in liveApprovals
+    const subParent = makeAttempt("01J00000000000000000000102", {
+      approval: {
+        proposal_id: "prop-sub111",
+        spec_revision: fullRev,
+        spec_snapshot: spec,
+        by: "user",
+        at: NOW,
+        status: "live",
+      },
+      reservation: { dispatch_id: "d-s1", reserved_at: NOW, state: "released" },
+    });
+    const subChild = makeAttempt("01J00000000000000000000103", {
+      approval: {
+        proposal_id: "prop-sub111",
+        spec_revision: fullRev,
+        spec_snapshot: spec,
+        by: "user",
+        at: NOW,
+        status: "live",
+      },
+      reservation: { dispatch_id: "d-s2", reserved_at: NOW, state: "submitted" },
+      submission: {
+        job_id: "job-s2",
+        submitted_at: NOW,
+        submitted_by: "harness",
+        server_verified: true,
+        check: { outcome: "conformant_by_construction", mode: "deny" },
+        request_digest: "b".repeat(64),
+        dispatch_recheck: { template_digest_ok: true, definition_digest_ok: true, at: NOW },
+      },
+    });
+
+    // Lineage 3: 2 released attempts (retries exhausted) -> must NOT appear in liveApprovals
+    const exh1 = makeAttempt("01J00000000000000000000104", {
+      approval: {
+        proposal_id: "prop-exh111",
+        spec_revision: fullRev,
+        spec_snapshot: spec,
+        by: "user",
+        at: NOW,
+        status: "live",
+      },
+      reservation: { dispatch_id: "d-e1", reserved_at: NOW, state: "released" },
+    });
+    const exh2 = makeAttempt("01J00000000000000000000105", {
+      approval: {
+        proposal_id: "prop-exh111",
+        spec_revision: fullRev,
+        spec_snapshot: spec,
+        by: "user",
+        at: NOW,
+        status: "live",
+      },
+      reservation: { dispatch_id: "d-e2", reserved_at: NOW, state: "released" },
+    });
+
+    const ledger = buildCompactionLedger({
+      serverUrl: SERVER,
+      currentHistoryId: HISTORY,
+      notebookContent: "",
+      registry: makeRegistry([retryable, subParent, subChild, exh1, exh2]),
+    });
+
+    expect(ledger.liveApprovals).toHaveLength(1);
+    expect(ledger.liveApprovals[0].proposalId).toBe("prop-retry1");
+    expect(ledger.liveApprovals[0].specRevision).toBe(fullRev);
+    expect(ledger.liveApprovals[0].specRevision).toHaveLength(64);
+  });
 });

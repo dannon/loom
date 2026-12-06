@@ -268,6 +268,25 @@ export function buildCompactionLedger(input: CompactionLedgerInput): CompactionL
     a.attempt_id > b.attempt_id ? -1 : a.attempt_id < b.attempt_id ? 1 : 0,
   );
 
+  // Track proposal-level lineage state so retried/submitted/active/exhausted
+  // proposals never emit duplicate or stale Live Approvals entries (mirrors
+  // Registry Slice 3 lineage semantics: at most 1 automatic retry of a released
+  // attempt per proposal lineage).
+  const MAX_RELEASED_RETRIES = 1;
+  const blockedProposals = new Set<string>();
+  const releasedCountByProposal = new Map<string, number>();
+  for (const a of newestFirst) {
+    const pid = a.approval?.proposal_id;
+    if (!pid) continue;
+    const resState = a.reservation?.state;
+    if (a.submission || resState === "reserved" || resState === "submission_unknown") {
+      blockedProposals.add(pid);
+    } else if (resState === "released") {
+      releasedCountByProposal.set(pid, (releasedCountByProposal.get(pid) ?? 0) + 1);
+    }
+  }
+  const seenLiveProposals = new Set<string>();
+
   for (const a of newestFirst) {
     const attemptId = safeToken(a.attempt_id);
     const stepAnchor = safeToken(a.binding?.step_anchor, "unattributed");
@@ -295,17 +314,24 @@ export function buildCompactionLedger(input: CompactionLedgerInput): CompactionL
       });
     }
 
+    const pid = a.approval?.proposal_id;
     if (
+      pid &&
       a.approval?.status === "live" &&
       a.approval.by === "user" &&
       !a.submission &&
-      (!resState || resState === "released")
+      (!resState || resState === "released") &&
+      !blockedProposals.has(pid) &&
+      (releasedCountByProposal.get(pid) ?? 0) <= MAX_RELEASED_RETRIES &&
+      !seenLiveProposals.has(pid)
     ) {
+      seenLiveProposals.add(pid);
       liveApprovals.push({
-        proposalId: safeToken(a.approval.proposal_id),
+        proposalId: safeToken(pid),
         stepAnchor,
         target: formatTarget(a),
-        specRevision: safeToken(a.approval.spec_revision.slice(0, 12)),
+        // Preserve full 64-hex spec_revision so post-compaction loom_submit passes exact match.
+        specRevision: safeToken(a.approval.spec_revision),
       });
     }
 
