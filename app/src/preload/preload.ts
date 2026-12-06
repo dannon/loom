@@ -17,6 +17,7 @@ export interface ReplayTool {
   name: string;
   resultText?: string;
   isError?: boolean;
+  details?: Record<string, unknown>;
 }
 
 export interface ReplaySegment {

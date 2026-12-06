@@ -3241,6 +3241,101 @@ body.platform-darwin #files-title {
   margin: 2px 0 8px;
 }
 
+/* Read-only Galaxy run proposal card (loom_propose) */
+.tool-card.tool-card-proposal > .tool-card-body {
+  padding: 0;
+}
+.proposal-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  overflow: hidden;
+  font-size: 12px;
+}
+.proposal-card.historical {
+  opacity: 0.72;
+}
+.proposal-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-hover);
+  border-bottom: 1px solid var(--border);
+}
+.proposal-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--text);
+}
+.proposal-id-pill {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--text-dim);
+}
+.proposal-status-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.proposal-status-badge.status-pending {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.proposal-status-badge.status-approved {
+  background: rgba(46, 160, 67, 0.16);
+  color: var(--success, #2ea043);
+}
+.proposal-status-badge.status-revoked,
+.proposal-status-badge.status-historical {
+  background: var(--bg-surface);
+  color: var(--text-dim);
+}
+.proposal-card-grid {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 10px 12px;
+}
+.proposal-card-grid dt {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.proposal-card-grid dd {
+  margin: 0;
+  color: var(--text);
+  word-break: break-word;
+}
+.proposal-badge-mapped {
+  display: inline-block;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.proposal-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px dashed var(--border);
+}
+.proposal-action-hint,
+.proposal-historical-note {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
 /* Plan draft card — rendered from ```plan``` fences in assistant messages */
 .plan-draft-card {
   margin: 8px 0;

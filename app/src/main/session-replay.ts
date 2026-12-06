@@ -7,6 +7,7 @@ export interface ReplayTool {
   name: string;
   resultText?: string;
   isError?: boolean;
+  details?: Record<string, unknown>;
 }
 
 export interface ReplaySegment {
@@ -21,7 +22,8 @@ type ContentBlock = {
   id?: string;
   name?: string;
   toolCallId?: string;
-  output?: { content?: Array<{ text?: string }> };
+  output?: { content?: Array<{ text?: string }>; details?: Record<string, unknown> };
+  details?: Record<string, unknown>;
   isError?: boolean;
 };
 
@@ -71,7 +73,10 @@ export function loadSessionHistory(
     return [];
   }
 
-  const results = new Map<string, { text: string; isError: boolean }>();
+  const results = new Map<
+    string,
+    { text: string; isError: boolean; details?: Record<string, unknown> }
+  >();
   const pending: Array<{ role: "user" | "assistant"; text: string; tools: ReplayTool[] }> = [];
 
   for (const line of raw.split("\n")) {
@@ -95,7 +100,12 @@ export function loadSessionHistory(
       for (const b of blocks) {
         if (b.type === "toolResult" && b.toolCallId) {
           const text = b.output?.content?.map((c) => c.text ?? "").join("") ?? "";
-          results.set(b.toolCallId, { text, isError: Boolean(b.isError) });
+          const details = b.output?.details ?? b.details;
+          results.set(b.toolCallId, {
+            text,
+            isError: Boolean(b.isError),
+            ...(details && typeof details === "object" ? { details } : {}),
+          });
         }
       }
       const hasText = blocks.some((b) => b.type === "text");
@@ -124,6 +134,7 @@ export function loadSessionHistory(
       if (r) {
         t.resultText = r.text;
         t.isError = r.isError;
+        if (r.details) t.details = r.details;
       }
     }
   }

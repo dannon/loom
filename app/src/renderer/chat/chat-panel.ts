@@ -12,6 +12,13 @@ import {
   TEAM_DISPATCH_KIND,
   type TeamDispatchDetails,
 } from "../../../../shared/team-dispatch-contract.js";
+import {
+  isProposalCardDetails,
+  isProposalStatusUpdate,
+  isValidProposalId,
+  type ProposalCardDetails,
+  type ProposalStatusUpdate,
+} from "../../../../shared/proposal-card-contract.js";
 import type {
   ParameterFormPayload,
   ParameterGroup,
@@ -75,6 +82,27 @@ export class ChatPanel {
     this.container.addEventListener("click", (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      const propBtn = target.closest<HTMLButtonElement>(
+        ".proposal-approve-btn,.proposal-revoke-btn",
+      );
+      if (propBtn && !propBtn.disabled) {
+        const card = propBtn.closest<HTMLElement>(".proposal-card");
+        if (!card || card.dataset.replay === "true") return;
+        const proposalId = card.dataset.proposalId ?? "";
+        if (!isValidProposalId(proposalId)) return;
+        const action: "approve" | "revoke" = propBtn.classList.contains("proposal-revoke-btn")
+          ? "revoke"
+          : "approve";
+        this.container.dispatchEvent(
+          new CustomEvent("proposal-action", {
+            detail: { action, proposalId, card },
+            bubbles: true,
+          }),
+        );
+        return;
+      }
+
       const btn = target.closest<HTMLButtonElement>(
         ".plan-draft-approve,.plan-draft-edit,.plan-draft-reject",
       );
@@ -378,7 +406,8 @@ export class ChatPanel {
     id: string,
     status: "running" | "done" | "error",
     result?: string,
-    details?: TeamDispatchDetails | { kind?: string; [k: string]: unknown },
+    details?: TeamDispatchDetails | ProposalCardDetails | { kind?: string; [k: string]: unknown },
+    opts?: { replay?: boolean },
   ): void {
     const card = this.toolCards.get(id);
     if (!card) return;
@@ -386,8 +415,8 @@ export class ChatPanel {
     const dot = card.querySelector(".tool-status")!;
     dot.className = `tool-status ${status}`;
 
-    // Sync the export record up front, keyed by id. The team_dispatch branch
-    // below returns early, so doing this here keeps those records from being
+    // Sync the export record up front, keyed by id. The specialized branches
+    // below return early, so doing this here keeps those records from being
     // frozen at "running"; matching on id (not the rendered name) stops two
     // same-named tools in a turn from clobbering each other.
     const rec = this.history.findLast((r) => r.role === "tool" && r.id === id);
@@ -404,11 +433,27 @@ export class ChatPanel {
       return;
     }
 
+    // Specialized branch: loom_propose details render as an expanded read-only
+    // proposal card with user-originated Approve/Revoke controls.
+    if (isProposalCardDetails(details)) {
+      card.classList.add("expanded", "tool-card-proposal");
+      const body = card.querySelector(".tool-card-body")!;
+      body.textContent = "";
+      body.appendChild(renderProposalCard(details, opts));
+      this.scrollToBottom();
+      return;
+    }
+
     if (result) {
       const body = card.querySelector(".tool-card-body")!;
       body.textContent = result.slice(0, 2000);
       linkGalaxyArtifacts(body as HTMLElement, card.dataset.galaxyServerUrl);
     }
+  }
+
+  /** Apply a live status update from /approve or /revoke to any rendered proposal card. */
+  updateProposalStatus(update: ProposalStatusUpdate): void {
+    updateProposalCardStatus(this.container, update);
   }
 
   private resetErrorDedup(): void {
@@ -1046,4 +1091,220 @@ function renderParamRow(
 /** Cheap id-safe escape — we only use this for element ids, not CSS selectors. */
 function cssEscape(s: string): string {
   return s.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+// ── Read-only Proposal Card (loom_propose) ───────────────────────────────────
+
+function proposalStatusLabel(status: ProposalCardDetails["status"]): string {
+  if (status === "approved") return "Approved";
+  if (status === "revoked") return "Revoked";
+  return "Pending";
+}
+
+function appendGridRow(grid: HTMLElement, label: string, value: string | Node): HTMLElement {
+  const dt = document.createElement("dt");
+  dt.textContent = label;
+  const dd = document.createElement("dd");
+  if (typeof value === "string") dd.textContent = value;
+  else dd.appendChild(value);
+  grid.appendChild(dt);
+  grid.appendChild(dd);
+  return dd;
+}
+
+/**
+ * Render a read-only Galaxy run proposal card using safe DOM node APIs (never
+ * innerHTML on proposal fields). Replayed cards render disabled with a
+ * historical notice so stale session replays never trigger live approvals.
+ */
+export function renderProposalCard(
+  details: ProposalCardDetails,
+  opts: { replay?: boolean } = {},
+): HTMLElement {
+  const replay = opts.replay === true;
+  const card = document.createElement("div");
+  card.className = `proposal-card${replay ? " historical" : ""}`;
+  card.dataset.proposalId = details.proposalId;
+  card.dataset.contentDigest = details.contentDigest;
+  card.dataset.status = details.status;
+  if (replay) card.dataset.replay = "true";
+
+  const header = document.createElement("div");
+  header.className = "proposal-card-header";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "proposal-card-title";
+  const titleText = document.createElement("span");
+  titleText.textContent = details.label || "Run Proposal";
+  const idCode = document.createElement("code");
+  idCode.className = "proposal-id-pill";
+  idCode.textContent = details.proposalId;
+  titleWrap.appendChild(titleText);
+  titleWrap.appendChild(idCode);
+
+  const badge = document.createElement("span");
+  badge.className = `proposal-status-badge status-${replay ? "historical" : details.status}`;
+  badge.textContent = replay ? "Historical" : proposalStatusLabel(details.status);
+
+  header.appendChild(titleWrap);
+  header.appendChild(badge);
+  card.appendChild(header);
+
+  const grid = document.createElement("dl");
+  grid.className = "proposal-card-grid";
+
+  appendGridRow(grid, "Step", details.stepAnchor);
+  const versionStr =
+    details.target.version === "unpinned" && details.target.resolvedVersion
+      ? `${details.target.resolvedVersion} (resolved)`
+      : details.target.version;
+  appendGridRow(grid, details.target.kind, `${details.target.id} @ ${versionStr}`);
+  appendGridRow(grid, "History", details.historyId);
+
+  for (const inp of details.inputs) {
+    const val = document.createElement("span");
+    val.textContent = `${inp.src} ${inp.id}`;
+    if (inp.mappedOver) {
+      const pill = document.createElement("span");
+      pill.className = "proposal-badge-mapped";
+      pill.textContent = "mapped over (1 job/element)";
+      val.appendChild(document.createTextNode(" "));
+      val.appendChild(pill);
+    }
+    appendGridRow(grid, `input ${inp.slot}`, val);
+  }
+
+  for (const ov of details.overrides) {
+    appendGridRow(grid, `param ${ov.param}`, `${ov.value} -- ${ov.rationale}`);
+  }
+
+  appendGridRow(grid, "Done when", details.predicate);
+
+  if (details.formatsUnchecked && details.formatsUnchecked.length > 0) {
+    appendGridRow(grid, "Unchecked formats", details.formatsUnchecked.join("; "));
+  }
+
+  const revDt = document.createElement("dt");
+  revDt.className = "proposal-spec-rev-label";
+  revDt.textContent = "spec_revision";
+  const revDd = document.createElement("dd");
+  revDd.className = "proposal-spec-rev";
+  if (details.specRevision) {
+    revDd.textContent = details.specRevision.slice(0, 12);
+  } else {
+    revDt.hidden = true;
+    revDd.hidden = true;
+  }
+  grid.appendChild(revDt);
+  grid.appendChild(revDd);
+
+  card.appendChild(grid);
+
+  const actions = document.createElement("div");
+  actions.className = "proposal-card-actions";
+
+  if (replay) {
+    const note = document.createElement("span");
+    note.className = "proposal-historical-note";
+    note.textContent = "Historical -- run /pending to re-approve";
+    actions.appendChild(note);
+  } else {
+    const approveBtn = document.createElement("button");
+    approveBtn.type = "button";
+    approveBtn.className = "plan-btn execute proposal-approve-btn";
+    approveBtn.textContent = "Approve";
+    approveBtn.hidden = details.status === "approved";
+
+    const revokeBtn = document.createElement("button");
+    revokeBtn.type = "button";
+    revokeBtn.className = "plan-btn proposal-revoke-btn";
+    revokeBtn.textContent = "Revoke";
+    revokeBtn.hidden = details.status !== "approved";
+
+    const hint = document.createElement("span");
+    hint.className = "proposal-action-hint";
+
+    actions.appendChild(approveBtn);
+    actions.appendChild(revokeBtn);
+    actions.appendChild(hint);
+  }
+
+  card.appendChild(actions);
+  return card;
+}
+
+/**
+ * Update all rendered live proposal cards matching `update.proposalId` to
+ * reflect an authoritative `/approve` or `/revoke` status change.
+ */
+export function updateProposalCardStatus(
+  container: HTMLElement,
+  update: ProposalStatusUpdate,
+): void {
+  if (!isProposalStatusUpdate(update)) return;
+  const cards = container.querySelectorAll<HTMLElement>(".proposal-card");
+  for (const card of cards) {
+    if (card.dataset.proposalId !== update.proposalId) continue;
+    if (card.dataset.replay === "true") continue;
+
+    card.dataset.status = update.status;
+    const badge = card.querySelector<HTMLElement>(".proposal-status-badge");
+    if (badge) {
+      badge.className = `proposal-status-badge status-${update.status}`;
+      badge.textContent = proposalStatusLabel(update.status);
+    }
+
+    const revLabel = card.querySelector<HTMLElement>(".proposal-spec-rev-label");
+    const revValue = card.querySelector<HTMLElement>(".proposal-spec-rev");
+    if (revLabel && revValue) {
+      if (update.status === "approved" && update.specRevision) {
+        revValue.textContent = update.specRevision.slice(0, 12);
+        revLabel.hidden = false;
+        revValue.hidden = false;
+      } else {
+        revValue.textContent = "";
+        revLabel.hidden = true;
+        revValue.hidden = true;
+      }
+    }
+
+    const approveBtn = card.querySelector<HTMLButtonElement>(".proposal-approve-btn");
+    const revokeBtn = card.querySelector<HTMLButtonElement>(".proposal-revoke-btn");
+    if (approveBtn) {
+      approveBtn.hidden = update.status === "approved";
+      approveBtn.disabled = false;
+    }
+    if (revokeBtn) {
+      revokeBtn.hidden = update.status !== "approved";
+      revokeBtn.disabled = false;
+    }
+
+    const hint = card.querySelector<HTMLElement>(".proposal-action-hint");
+    if (hint) hint.textContent = "";
+  }
+}
+
+/**
+ * Gate and format a proposal card button click into a user-originated slash
+ * command (`/approve <id>` or `/revoke <id>`). Refuses while streaming so slash
+ * commands are never queued as literal follow-up text, validates `PROPOSAL_ID_RE`,
+ * and never appends `--yes` so `/approve`'s confirm dialog always runs.
+ */
+export function dispatchProposalAction(opts: {
+  action: "approve" | "revoke";
+  proposalId: string;
+  streaming: boolean;
+  sendCommand: (cmd: string) => void;
+  showHint?: (msg: string) => void;
+}): boolean {
+  if (!isValidProposalId(opts.proposalId)) return false;
+  if (opts.streaming) {
+    const verb = opts.action === "approve" ? "approving" : "revoking";
+    opts.showHint?.(`Wait for current turn to finish before ${verb}`);
+    return false;
+  }
+  opts.showHint?.("");
+  const cmd = opts.action === "approve" ? `/approve ${opts.proposalId}` : `/revoke ${opts.proposalId}`;
+  opts.sendCommand(cmd);
+  return true;
 }

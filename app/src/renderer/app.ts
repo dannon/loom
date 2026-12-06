@@ -1,4 +1,4 @@
-import { ChatPanel } from "./chat/chat-panel.js";
+import { ChatPanel, dispatchProposalAction } from "./chat/chat-panel.js";
 import { renderMarkdown } from "./chat/markdown.js";
 import { runCostCommand, type Usage } from "./cost-table.js";
 import { detectCompactIntent } from "./chat/compact-intent.js";
@@ -45,7 +45,12 @@ import {
   availabilityUpdate,
   unavailableModelLabel,
 } from "./model-entitlement.js";
-import { OrbitWidgetKey, decodeMarkdownWidget } from "../../../shared/orbit-shell-contract.js";
+import {
+  OrbitWidgetKey,
+  decodeJsonWidget,
+  decodeMarkdownWidget,
+} from "../../../shared/orbit-shell-contract.js";
+import { isProposalStatusUpdate } from "../../../shared/proposal-card-contract.js";
 import {
   ALLOWED_SKILLS_PREFIX,
   isAllowedSkillUrl,
@@ -1809,11 +1814,17 @@ window.orbit.onSessionHistory((history) => {
     if (seg.text) chat.appendDelta(seg.text);
     if (seg.tools) {
       // Mirror the live-streaming policy: skip per-tool chat cards on
-      // replay. Only team_dispatch keeps its rich collapsible card.
+      // replay. Only team_dispatch and loom_propose keep their rich cards.
       for (const t of seg.tools) {
-        if (t.name !== "team_dispatch") continue;
+        if (t.name !== "team_dispatch" && t.name !== "loom_propose") continue;
         chat.addToolCard(t.id, t.name);
-        chat.updateToolCard(t.id, t.isError ? "error" : "done", t.resultText);
+        chat.updateToolCard(
+          t.id,
+          t.isError ? "error" : "done",
+          t.resultText,
+          t.details as Record<string, unknown> | undefined,
+          { replay: true },
+        );
       }
     }
     chat.finishAssistantMessage();
@@ -2037,6 +2048,26 @@ function promptAgent(message: string): void {
     abortBtn.classList.add("hidden");
   });
 }
+
+messagesEl.addEventListener("proposal-action", (e) => {
+  const { action, proposalId, card } = (
+    e as CustomEvent<{ action: "approve" | "revoke"; proposalId: string; card?: HTMLElement }>
+  ).detail;
+  const hintEl = card?.querySelector<HTMLElement>(".proposal-action-hint");
+  dispatchProposalAction({
+    action,
+    proposalId,
+    streaming,
+    showHint: (msg) => {
+      if (hintEl) hintEl.textContent = msg;
+    },
+    sendCommand: (cmd) => {
+      void window.orbit.prompt(cmd).catch((error: unknown) => {
+        if (hintEl) hintEl.textContent = `Failed to send ${cmd}: ${String(error)}`;
+      });
+    },
+  });
+});
 
 // Plan draft actions from chat cards — forward approve/reject as user messages,
 // pre-fill the input for edit so the researcher can revise before re-sending.
@@ -3001,9 +3032,9 @@ window.orbit.onAgentEvent((event) => {
       const id = (event as { toolCallId?: string }).toolCallId || name;
       const startArgs = (event as { args?: Record<string, unknown> }).args;
       // Per-tool chat cards are noisy and duplicate what the Activity tab
-      // shows (shell stream + activity.jsonl). Only team_dispatch keeps a
-      // chat card because its collapsible per-turn body is genuinely useful.
-      if (name === "team_dispatch") {
+      // shows (shell stream + activity.jsonl). Only team_dispatch and
+      // loom_propose keep a rich chat card.
+      if (name === "team_dispatch" || name === "loom_propose") {
         chat.addToolCard(id, name);
       }
       // Enrich the status badge with the command/path so users can see what
@@ -3318,6 +3349,15 @@ window.orbit.onUiRequest((request) => {
       artifacts.setNotebookMarkdown(markdown);
       dashboard?.setNotebook(markdown);
       setArtifactCollapsed(false);
+    } else if (key === OrbitWidgetKey.ProposalStatus && lines) {
+      try {
+        const update = decodeJsonWidget(lines);
+        if (isProposalStatusUpdate(update)) {
+          chat.updateProposalStatus(update);
+        }
+      } catch {
+        // Ignore malformed status widget payloads.
+      }
     }
   }
 });
