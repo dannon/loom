@@ -69,6 +69,8 @@ export interface Attempt {
     dispatch_id: string;
     reserved_at: string;
     state: "reserved" | "submitted" | "submission_unknown" | "released";
+    /** sha256 of the canonical wire request, stored before dispatch so unknown/attribute paths keep it. */
+    request_digest?: string;
   };
 
   submission?: {
@@ -481,7 +483,7 @@ function parseAttempt(v: unknown, path: string): Attempt {
   if (o.reservation !== undefined) {
     const p = `${path}.reservation`;
     const r = rec(o.reservation, p);
-    attempt.reservation = {
+    const reservation: NonNullable<Attempt["reservation"]> = {
       dispatch_id: str(r.dispatch_id, `${p}.dispatch_id`),
       reserved_at: str(r.reserved_at, `${p}.reserved_at`),
       state: oneOf(
@@ -490,6 +492,10 @@ function parseAttempt(v: unknown, path: string): Attempt {
         `${p}.state`,
       ),
     };
+    if (r.request_digest !== undefined) {
+      reservation.request_digest = digest(r.request_digest, `${p}.request_digest`);
+    }
+    attempt.reservation = reservation;
   }
 
   if (o.submission !== undefined) {
