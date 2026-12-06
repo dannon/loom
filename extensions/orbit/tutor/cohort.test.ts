@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCohortSummary,
   formatCohortSummaryMarkdown,
+  normalizeStudentSubmissions,
   type StudentLessonSubmission,
 } from "./cohort";
 import type { LessonSpec } from "./types";
@@ -340,13 +341,88 @@ describe("buildCohortSummary and formatCohortSummaryMarkdown", () => {
 
     const md = formatCohortSummaryMarkdown(summary);
     expect(md).toContain("# Cohort Condensed Report: BioDIGS Quality Control");
-    expect(md).toContain("Filter Options > Minimum length (R1)** (2/3)");
+    expect(md).toContain("Filter Options &gt; Minimum length (R1)** (2/3)");
     expect(md).toContain("student-b, student-c");
     expect(md).toContain("Out of memory loading database");
-    expect(md).toContain("reads median 100,000 (80,000..120,000)");
-    expect(md).toContain("passing 98.0% (96.0..99.0%)");
-    expect(md).toContain("unclassified 18.5% (18.5..18.5%)");
+    expect(md).toContain("reads median 100,000 (80,000..120,000, n=3)");
+    expect(md).toContain("passing 98.0% (96.0..99.0%, n=3)");
+    expect(md).toContain("unclassified 18.5% (18.5..18.5%, n=1)");
+    expect(md).toContain("| Not Checkable |");
     expect(md).not.toContain("\u2014");
+  });
+
+  it("handles duplicate labels, sparse/malformed verdicts, Galaxy exports, and safe Markdown escaping", () => {
+    const raw = [
+      {
+        conversation_id: "conv-1",
+        cohort_submission: {
+          student_id: "u-1",
+          student_label: "Alex <script>",
+          verified: true,
+          links: {
+            "step-02-cutadapt": { dataset_id: "d-1", dataset_hid: 2 },
+          },
+          verified_verdicts: {
+            "step-02-cutadapt": {
+              status: "differs",
+              datasetId: "d-1",
+              criteria: [{ label: "Min `len`", status: "differs", expected: "20", actual: "0" }],
+            },
+          },
+        },
+      },
+      {
+        conversation_id: "conv-2",
+        cohort_submission: {
+          student_id: "u-2",
+          student_label: "Alex <script>",
+          verified: false,
+          links: {
+            "step-02-cutadapt": { dataset_id: "d-2", dataset_hid: 3 },
+          },
+          verdicts: {
+            "step-02-cutadapt": {
+              status: "differs",
+              datasetId: "d-2",
+              criteria: [{ label: "Min `len`", status: "differs", expected: "20", actual: "0" }],
+            },
+          },
+        },
+      },
+      {
+        // Sparse / malformed verdict + mismatched datasetId + unknown status: must not throw or NaN.
+        studentLabel: "sparse-student",
+        links: {
+          "step-01-fastqc": { dataset_id: "d-real" },
+        },
+        verdicts: {
+          "step-01-fastqc": { status: "not_a_real_status", datasetId: "d-real" },
+          "step-02-cutadapt": { status: "matched", datasetId: "d-unlinked" },
+        },
+      },
+    ];
+
+    const normalized = normalizeStudentSubmissions(raw);
+    const summary = buildCohortSummary(SAMPLE_LESSON, normalized);
+
+    expect(summary.totalStudents).toBe(3);
+    expect(summary.verifiedStudents).toBe(2);
+    // Both distinct students named "Alex <script>" must be counted in divergence frequency.
+    const step2 = summary.steps[1]!;
+    expect(step2.topDivergences[0]?.count).toBe(2);
+    // Unlinked step with stray verdict stays unlinked (never inflates linkedCount or matched).
+    expect(step2.counts.unlinked).toBe(1);
+    expect(step2.counts.matched).toBe(0);
+    // Unknown status normalized to not_checkable, never NaN, and counts sum to 3.
+    const step1 = summary.steps[0]!;
+    expect(step1.counts.not_checkable).toBe(1);
+    const step1Sum = Object.values(step1.counts).reduce((a, b) => a + b, 0);
+    expect(step1Sum).toBe(3);
+
+    const md = formatCohortSummaryMarkdown(summary);
+    expect(md).toContain("Alex &lt;script&gt;");
+    expect(md).toContain("Min \\`len\\`");
+    expect(md).toContain("Preview only");
   });
 
   it("handles empty cohorts cleanly", () => {

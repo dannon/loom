@@ -4,11 +4,31 @@
  * browser, and CLI contexts.
  */
 
-import type { LessonSpec, StepLink, StepVerdict, StepVerdictStatus } from "./types";
+import type {
+  CriterionVerdict,
+  LessonSpec,
+  ParsedOutputMetrics,
+  StepLink,
+  StepVerdict,
+  StepVerdictStatus,
+} from "./types";
+
+const VALID_STATUSES = new Set<StepVerdictStatus>([
+  "matched",
+  "differs",
+  "not_checkable",
+  "failed_job",
+  "unlinked",
+]);
 
 export interface StudentLessonSubmission {
+  /** Stable unique student/submission identifier (used for deduplication; falls back to submission index). */
+  studentId?: string;
+  /** Human-readable display label (e.g. anonymized handle or seat label). */
   studentLabel: string;
   historyId?: string;
+  /** Whether verdicts came from authoritative server-side verification (false = browser preview). */
+  verified?: boolean;
   links: Record<string, StepLink>;
   verdicts: Record<string, StepVerdict>;
 }
@@ -38,6 +58,7 @@ export interface CohortStepMetricSummary {
 }
 
 export interface CohortFlaggedStudent {
+  studentId: string;
   studentLabel: string;
   status: "differs" | "failed_job";
   reason: string;
@@ -55,8 +76,10 @@ export interface CohortStepSummary {
 }
 
 export interface CohortStudentSummary {
+  studentId: string;
   studentLabel: string;
   historyId?: string;
+  verified: boolean;
   matchedCount: number;
   linkedCount: number;
   differsCount: number;
@@ -70,9 +93,192 @@ export interface CohortSummary {
   lessonId: string;
   lessonTitle: string;
   totalStudents: number;
+  verifiedStudents: number;
   totalSteps: number;
   students: CohortStudentSummary[];
   steps: CohortStepSummary[];
+}
+
+function asRecord(val: unknown): Record<string, unknown> | undefined {
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : undefined;
+}
+
+function normalizeStatus(raw: unknown): StepVerdictStatus {
+  if (typeof raw === "string" && VALID_STATUSES.has(raw as StepVerdictStatus)) {
+    return raw as StepVerdictStatus;
+  }
+  return "not_checkable";
+}
+
+function normalizeLink(stepId: string, raw: unknown): StepLink | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const datasetId =
+    typeof rec.datasetId === "string"
+      ? rec.datasetId
+      : typeof rec.dataset_id === "string"
+        ? rec.dataset_id
+        : "";
+  if (!datasetId) return undefined;
+  const hidRaw = rec.datasetHid ?? rec.dataset_hid;
+  const nameRaw = rec.datasetName ?? rec.dataset_name;
+  const linkedAtRaw = rec.linkedAt ?? rec.linked_at;
+  return {
+    stepId,
+    datasetId,
+    datasetHid: typeof hidRaw === "number" && Number.isFinite(hidRaw) ? hidRaw : undefined,
+    datasetName: typeof nameRaw === "string" ? nameRaw : undefined,
+    linkedAt: typeof linkedAtRaw === "string" ? linkedAtRaw : "",
+  };
+}
+
+function normalizeCriteria(raw: unknown): CriterionVerdict[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CriterionVerdict[] = [];
+  for (const item of raw) {
+    const rec = asRecord(item);
+    if (!rec || typeof rec.label !== "string") continue;
+    const status =
+      rec.status === "matched" || rec.status === "differs" || rec.status === "not_checkable"
+        ? rec.status
+        : "not_checkable";
+    const kind =
+      rec.kind === "tool" || rec.kind === "setting" || rec.kind === "input" || rec.kind === "format"
+        ? rec.kind
+        : "setting";
+    out.push({
+      kind,
+      label: rec.label,
+      status,
+      expected: typeof rec.expected === "string" ? rec.expected : undefined,
+      actual: typeof rec.actual === "string" ? rec.actual : undefined,
+      note: typeof rec.note === "string" ? rec.note : undefined,
+    });
+  }
+  return out;
+}
+
+function normalizeVerdict(stepId: string, raw: unknown): StepVerdict | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const datasetId =
+    typeof rec.datasetId === "string"
+      ? rec.datasetId
+      : typeof rec.dataset_id === "string"
+        ? rec.dataset_id
+        : "";
+  const datasetName =
+    typeof rec.datasetName === "string"
+      ? rec.datasetName
+      : typeof rec.dataset_name === "string"
+        ? rec.dataset_name
+        : datasetId;
+  const notes = Array.isArray(rec.notes)
+    ? rec.notes.filter((n): n is string => typeof n === "string")
+    : [];
+  return {
+    stepId: typeof rec.stepId === "string" ? rec.stepId : stepId,
+    stepTitle: typeof rec.stepTitle === "string" ? rec.stepTitle : stepId,
+    status: normalizeStatus(rec.status),
+    datasetId,
+    datasetName,
+    datasetHid:
+      typeof rec.datasetHid === "number" && Number.isFinite(rec.datasetHid)
+        ? rec.datasetHid
+        : undefined,
+    jobId: typeof rec.jobId === "string" ? rec.jobId : undefined,
+    jobState: typeof rec.jobState === "string" ? rec.jobState : undefined,
+    toolId: typeof rec.toolId === "string" ? rec.toolId : undefined,
+    toolVersion: typeof rec.toolVersion === "string" ? rec.toolVersion : undefined,
+    criteria: normalizeCriteria(rec.criteria),
+    outputMetrics: asRecord(rec.outputMetrics) as ParsedOutputMetrics | undefined,
+    notes,
+    questions: Array.isArray(rec.questions) ? (rec.questions as StepVerdict["questions"]) : [],
+    checkedAt: typeof rec.checkedAt === "string" ? rec.checkedAt : "",
+  };
+}
+
+/**
+ * Normalize raw JSON (either Orbit `StudentLessonSubmission` records or exported
+ * Galaxy `LessonProgressReportResponse` / conversation `lesson_state` objects) into
+ * safe `StudentLessonSubmission` objects that never crash aggregation or produce `NaN`.
+ */
+export function normalizeStudentSubmissions(raw: unknown): StudentLessonSubmission[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : asRecord(raw) && Array.isArray(asRecord(raw)!.submissions)
+      ? (asRecord(raw)!.submissions as unknown[])
+      : undefined;
+  if (!list) {
+    throw new Error(
+      "Expected a JSON array of submissions or an object with a `submissions` array.",
+    );
+  }
+
+  return list.map((item, idx) => {
+    const rec = asRecord(item);
+    if (!rec) {
+      throw new Error(`Submission at index ${idx} must be a JSON object.`);
+    }
+    // Support Galaxy `LessonProgressReportResponse` carrying a `cohort_submission` bridge object.
+    const nested = asRecord(rec.cohort_submission) ?? rec;
+    const lessonState = asRecord(nested.lesson_state);
+
+    const rawLinks = asRecord(nested.links) ?? asRecord(lessonState?.links) ?? {};
+    const rawVerdicts =
+      asRecord(nested.verified_verdicts) ??
+      asRecord(nested.verdicts) ??
+      asRecord(lessonState?.verdicts) ??
+      {};
+
+    const links: Record<string, StepLink> = {};
+    for (const [stepId, val] of Object.entries(rawLinks)) {
+      const normalized = normalizeLink(stepId, val);
+      if (normalized) links[stepId] = normalized;
+    }
+
+    const verdicts: Record<string, StepVerdict> = {};
+    for (const [stepId, val] of Object.entries(rawVerdicts)) {
+      const normalized = normalizeVerdict(stepId, val);
+      if (normalized) verdicts[stepId] = normalized;
+    }
+
+    const studentId =
+      typeof nested.studentId === "string" && nested.studentId
+        ? nested.studentId
+        : typeof nested.student_id === "string" && nested.student_id
+          ? nested.student_id
+          : typeof rec.conversation_id === "string" && rec.conversation_id
+            ? `conv:${rec.conversation_id}`
+            : `submission-${idx + 1}`;
+    const studentLabel =
+      typeof nested.studentLabel === "string" && nested.studentLabel.trim()
+        ? nested.studentLabel.trim()
+        : typeof nested.student_label === "string" && nested.student_label.trim()
+          ? nested.student_label.trim()
+          : studentId;
+    const historyId =
+      typeof nested.historyId === "string"
+        ? nested.historyId
+        : typeof nested.history_id === "string"
+          ? nested.history_id
+          : undefined;
+    const verified =
+      typeof nested.verified === "boolean"
+        ? nested.verified
+        : Boolean(asRecord(nested.verified_verdicts)) || !asRecord(nested.lesson_state);
+
+    return {
+      studentId,
+      studentLabel,
+      historyId,
+      verified,
+      links,
+      verdicts,
+    };
+  });
 }
 
 function computeDistribution(values: number[]): NumericDistribution | undefined {
@@ -88,14 +294,45 @@ function computeDistribution(values: number[]): NumericDistribution | undefined 
   };
 }
 
-function resolveStatus(submission: StudentLessonSubmission, stepId: string): StepVerdictStatus {
-  const verdict = submission.verdicts[stepId];
-  if (verdict) return verdict.status;
-  return submission.links[stepId]?.datasetId ? "not_checkable" : "unlinked";
+/**
+ * Resolve a step's authoritative status and matching verdict.
+ * A verdict is accepted ONLY when the step has a current link AND (if the verdict
+ * specifies a `datasetId`) it matches the linked `datasetId`.
+ */
+function resolveBoundStep(
+  submission: StudentLessonSubmission,
+  stepId: string,
+): { linked: boolean; status: StepVerdictStatus; verdict?: StepVerdict } {
+  const link = submission.links?.[stepId];
+  if (!link?.datasetId) {
+    return { linked: false, status: "unlinked" };
+  }
+  const rawVerdict = submission.verdicts?.[stepId];
+  if (!rawVerdict) {
+    return { linked: true, status: "not_checkable" };
+  }
+  if (rawVerdict.datasetId && rawVerdict.datasetId !== link.datasetId) {
+    return { linked: true, status: "not_checkable" };
+  }
+  const status = normalizeStatus(rawVerdict.status);
+  if (status === "unlinked") {
+    return { linked: true, status: "not_checkable" };
+  }
+  return { linked: true, status, verdict: rawVerdict };
 }
 
-function escapeCell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+/** Context-safe Markdown escaping for inline text and table cells (neutralizes pipes, backticks, HTML, links). */
+function escapeMdSafe(text: string): string {
+  return text
+    .replace(/\r?\n+/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "\\`")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .trim();
 }
 
 function formatNumber(n: number): string {
@@ -107,20 +344,38 @@ function formatStepMetricsCell(metrics: CohortStepMetricSummary): string {
   if (metrics.fastqcTotalSequences) {
     const d = metrics.fastqcTotalSequences;
     parts.push(
-      `reads median ${formatNumber(Math.round(d.median))} (${formatNumber(d.min)}..${formatNumber(d.max)})`,
+      `reads median ${formatNumber(Math.round(d.median))} (${formatNumber(d.min)}..${formatNumber(d.max)}, n=${d.count})`,
     );
   }
   if (metrics.fastqcPercentGc) {
     const d = metrics.fastqcPercentGc;
-    parts.push(`GC ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%)`);
+    parts.push(
+      `GC ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%, n=${d.count})`,
+    );
   }
   if (metrics.cutadaptWrittenPercent) {
     const d = metrics.cutadaptWrittenPercent;
-    parts.push(`passing ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%)`);
+    parts.push(
+      `passing ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%, n=${d.count})`,
+    );
+  }
+  if (metrics.cutadaptTooShortPercent) {
+    const d = metrics.cutadaptTooShortPercent;
+    parts.push(
+      `too short ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%, n=${d.count})`,
+    );
   }
   if (metrics.kraken2UnclassifiedPercent) {
     const d = metrics.kraken2UnclassifiedPercent;
-    parts.push(`unclassified ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%)`);
+    parts.push(
+      `unclassified ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%, n=${d.count})`,
+    );
+  }
+  if (metrics.kraken2ClassifiedPercent) {
+    const d = metrics.kraken2ClassifiedPercent;
+    parts.push(
+      `classified ${d.median.toFixed(1)}% (${d.min.toFixed(1)}..${d.max.toFixed(1)}%, n=${d.count})`,
+    );
   }
   return parts.length > 0 ? parts.join("; ") : "--";
 }
@@ -129,50 +384,60 @@ export function buildCohortSummary(
   lesson: LessonSpec,
   submissions: StudentLessonSubmission[],
 ): CohortSummary {
-  const students: CohortStudentSummary[] = submissions.map((sub) => {
-    let matchedCount = 0;
-    let linkedCount = 0;
-    let differsCount = 0;
-    let failedCount = 0;
-    let notCheckableCount = 0;
-    let unlinkedCount = 0;
+  const keyedSubmissions = submissions.map((sub, idx) => ({
+    studentId: sub.studentId?.trim() || `submission-${idx + 1}`,
+    studentLabel: sub.studentLabel?.trim() || sub.studentId?.trim() || `submission-${idx + 1}`,
+    verified: sub.verified !== false,
+    sub,
+  }));
 
-    for (const step of lesson.steps) {
-      const status = resolveStatus(sub, step.id);
-      const isLinked = Boolean(sub.links[step.id]?.datasetId || sub.verdicts[step.id]);
-      if (isLinked) linkedCount += 1;
+  const students: CohortStudentSummary[] = keyedSubmissions.map(
+    ({ studentId, studentLabel, verified, sub }) => {
+      let matchedCount = 0;
+      let linkedCount = 0;
+      let differsCount = 0;
+      let failedCount = 0;
+      let notCheckableCount = 0;
+      let unlinkedCount = 0;
 
-      switch (status) {
-        case "matched":
-          matchedCount += 1;
-          break;
-        case "differs":
-          differsCount += 1;
-          break;
-        case "failed_job":
-          failedCount += 1;
-          break;
-        case "not_checkable":
-          notCheckableCount += 1;
-          break;
-        default:
-          unlinkedCount += 1;
-          break;
+      for (const step of lesson.steps) {
+        const { linked, status } = resolveBoundStep(sub, step.id);
+        if (linked) linkedCount += 1;
+
+        switch (status) {
+          case "matched":
+            matchedCount += 1;
+            break;
+          case "differs":
+            differsCount += 1;
+            break;
+          case "failed_job":
+            failedCount += 1;
+            break;
+          case "not_checkable":
+            notCheckableCount += 1;
+            break;
+          default:
+            unlinkedCount += 1;
+            break;
+        }
       }
-    }
 
-    return {
-      studentLabel: sub.studentLabel,
-      historyId: sub.historyId,
-      matchedCount,
-      linkedCount,
-      differsCount,
-      failedCount,
-      notCheckableCount,
-      unlinkedCount,
-      needsAttention: differsCount > 0 || failedCount > 0,
-    };
-  });
+      return {
+        studentId,
+        studentLabel,
+        historyId: sub.historyId,
+        verified,
+        matchedCount,
+        linkedCount,
+        differsCount,
+        failedCount,
+        notCheckableCount,
+        unlinkedCount,
+        needsAttention: differsCount > 0 || failedCount > 0,
+      };
+    },
+  );
 
   const steps: CohortStepSummary[] = lesson.steps.map((step) => {
     const counts: Record<StepVerdictStatus, number> = {
@@ -185,7 +450,7 @@ export function buildCohortSummary(
     const flaggedStudents: CohortFlaggedStudent[] = [];
     const divergenceMap = new Map<
       string,
-      { label: string; expected?: string; actual?: string; students: Set<string> }
+      { label: string; expected?: string; actual?: string; students: Map<string, string> }
     >();
 
     const fastqcReads: number[] = [];
@@ -195,14 +460,16 @@ export function buildCohortSummary(
     const krakenUnclassified: number[] = [];
     const krakenClassified: number[] = [];
 
-    for (const sub of submissions) {
-      const status = resolveStatus(sub, step.id);
+    for (const { studentId, studentLabel, sub } of keyedSubmissions) {
+      const { status, verdict } = resolveBoundStep(sub, step.id);
       counts[status] += 1;
 
-      const verdict = sub.verdicts[step.id];
       if (!verdict) continue;
 
-      const diffs = verdict.criteria.filter((c) => c.status === "differs");
+      const criteria = Array.isArray(verdict.criteria) ? verdict.criteria : [];
+      const notes = Array.isArray(verdict.notes) ? verdict.notes : [];
+      const diffs = criteria.filter((c) => c && c.status === "differs");
+
       if (status === "differs") {
         const reason =
           diffs.length > 0
@@ -213,17 +480,19 @@ export function buildCohortSummary(
                     : d.label,
                 )
                 .join("; ")
-            : (verdict.notes[0] ?? "Parameter or tool mismatch");
+            : (notes[0] ?? "Parameter or tool mismatch");
         flaggedStudents.push({
-          studentLabel: sub.studentLabel,
+          studentId,
+          studentLabel,
           status: "differs",
           reason,
         });
       } else if (status === "failed_job") {
         flaggedStudents.push({
-          studentLabel: sub.studentLabel,
+          studentId,
+          studentLabel,
           status: "failed_job",
-          reason: verdict.notes[0] ?? `Job state: ${verdict.jobState ?? "error"}`,
+          reason: notes[0] ?? `Job state: ${verdict.jobState ?? "error"}`,
         });
       }
 
@@ -235,11 +504,11 @@ export function buildCohortSummary(
             label: diff.label,
             expected: diff.expected,
             actual: diff.actual,
-            students: new Set<string>(),
+            students: new Map<string, string>(),
           };
           divergenceMap.set(key, entry);
         }
-        entry.students.add(sub.studentLabel);
+        entry.students.set(studentId, studentLabel);
       }
 
       const m = verdict.outputMetrics;
@@ -261,13 +530,13 @@ export function buildCohortSummary(
 
     const topDivergences: CohortDivergenceSummary[] = [...divergenceMap.values()]
       .map((entry) => {
-        const sortedStudents = [...entry.students].sort((a, b) => a.localeCompare(b));
+        const sortedLabels = [...entry.students.values()].sort((a, b) => a.localeCompare(b));
         return {
           label: entry.label,
           expected: entry.expected,
           actual: entry.actual,
-          count: sortedStudents.length,
-          students: sortedStudents,
+          count: entry.students.size,
+          students: sortedLabels,
         };
       })
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
@@ -295,6 +564,7 @@ export function buildCohortSummary(
     lessonId: lesson.id,
     lessonTitle: lesson.title,
     totalStudents: submissions.length,
+    verifiedStudents: students.filter((s) => s.verified).length,
     totalSteps: lesson.steps.length,
     students,
     steps,
@@ -306,22 +576,23 @@ export function formatCohortSummaryMarkdown(summary: CohortSummary): string {
   const completedAll = summary.students.filter(
     (s) => summary.totalSteps > 0 && s.matchedCount === summary.totalSteps,
   );
+  const unverifiedCount = summary.totalStudents - summary.verifiedStudents;
 
   const lines: string[] = [
-    `# Cohort Condensed Report: ${summary.lessonTitle}`,
+    `# Cohort Condensed Report: ${escapeMdSafe(summary.lessonTitle)}`,
     "",
-    `- **Lesson ID:** \`${summary.lessonId}\``,
-    `- **Students:** ${summary.totalStudents} (${completedAll.length} matched all ${summary.totalSteps} steps; ${needsAttention.length} flagged for triage)`,
+    `- **Lesson ID:** \`${escapeMdSafe(summary.lessonId)}\``,
+    `- **Students:** ${summary.totalStudents} (${completedAll.length} matched all ${summary.totalSteps} steps; ${needsAttention.length} flagged for triage${unverifiedCount > 0 ? `; ${unverifiedCount} unverified preview(s)` : ""})`,
     "",
     "## Step Overview",
     "",
-    "| # | Step | Matched | Differs | Failed | Unlinked | Cohort Metrics (median [min..max]) |",
-    "| - | - | - | - | - | - | - |",
+    "| # | Step | Matched | Differs | Failed | Not Checkable | Unlinked | Cohort Metrics (median [min..max, n]) |",
+    "| - | - | - | - | - | - | - | - |",
   ];
 
   for (const step of summary.steps) {
     lines.push(
-      `| ${step.stepIndex} | ${escapeCell(step.stepTitle)} | ${step.counts.matched} | ${step.counts.differs} | ${step.counts.failed_job} | ${step.counts.unlinked} | ${escapeCell(formatStepMetricsCell(step.metrics))} |`,
+      `| ${step.stepIndex} | ${escapeMdSafe(step.stepTitle)} | ${step.counts.matched} | ${step.counts.differs} | ${step.counts.failed_job} | ${step.counts.not_checkable} | ${step.counts.unlinked} | ${escapeMdSafe(formatStepMetricsCell(step.metrics))} |`,
     );
   }
 
@@ -331,19 +602,21 @@ export function formatCohortSummaryMarkdown(summary: CohortSummary): string {
   if (stepsWithIssues.length > 0) {
     lines.push("", "## Office-Hours Triage & Top Divergences");
     for (const step of stepsWithIssues) {
-      lines.push("", `### Step ${step.stepIndex}: ${step.stepTitle}`);
+      lines.push("", `### Step ${step.stepIndex}: ${escapeMdSafe(step.stepTitle)}`);
       for (const div of step.topDivergences) {
         const detail =
           div.expected !== undefined && div.actual !== undefined
-            ? `expected \`${div.expected}\`, ran \`${div.actual}\``
+            ? `expected \`${escapeMdSafe(div.expected)}\`, ran \`${escapeMdSafe(div.actual)}\``
             : "differs from lesson";
         lines.push(
-          `- **${div.label}** (${div.count}/${summary.totalStudents}): ${detail} -- ${div.students.join(", ")}`,
+          `- **${escapeMdSafe(div.label)}** (${div.count}/${summary.totalStudents}): ${detail} -- ${div.students.map(escapeMdSafe).join(", ")}`,
         );
       }
       const failed = step.flaggedStudents.filter((f) => f.status === "failed_job");
       for (const item of failed) {
-        lines.push(`- **Failed job** (${item.studentLabel}): ${item.reason}`);
+        lines.push(
+          `- **Failed job** (${escapeMdSafe(item.studentLabel)}): ${escapeMdSafe(item.reason)}`,
+        );
       }
     }
   }
@@ -353,8 +626,8 @@ export function formatCohortSummaryMarkdown(summary: CohortSummary): string {
       "",
       "## Student Rollup",
       "",
-      "| Student | Matched | Linked | Differs | Failed | Status |",
-      "| - | - | - | - | - | - |",
+      "| Student | Verified | Matched | Linked | Differs | Failed | Status |",
+      "| - | - | - | - | - | - | - |",
     );
     for (const student of summary.students) {
       const status =
@@ -366,7 +639,7 @@ export function formatCohortSummaryMarkdown(summary: CohortSummary): string {
               ? "Complete"
               : "In progress";
       lines.push(
-        `| ${escapeCell(student.studentLabel)} | ${student.matchedCount}/${summary.totalSteps} | ${student.linkedCount} | ${student.differsCount} | ${student.failedCount} | ${status} |`,
+        `| ${escapeMdSafe(student.studentLabel)} | ${student.verified ? "Yes" : "Preview only"} | ${student.matchedCount}/${summary.totalSteps} | ${student.linkedCount} | ${student.differsCount} | ${student.failedCount} | ${status} |`,
       );
     }
   }

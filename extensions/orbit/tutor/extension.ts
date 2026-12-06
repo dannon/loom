@@ -2,10 +2,10 @@
  * Orbit Tutor extension registration.
  *
  * Registers the lean tutor toolset (`tutor_check_lesson_step`,
- * `tutor_suggest_step_links`, `tutor_search_gtn`), injects the Socratic tutor
- * system prompt, and wires run-scoped citation tracking + verdict state so
- * server-side Orbit turns capture authoritative checker verdicts in Galaxy's
- * append-only event stream.
+ * `tutor_suggest_step_links`, `tutor_search_gtn`, `tutor_get_job_parameters`,
+ * `tutor_condensed_summary`), injects the Socratic tutor system prompt, and
+ * owns the single canonical fail-closed citation sanitizer for streaming
+ * deltas, finalized assistant messages, and reconnect snapshots.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -16,7 +16,11 @@ import {
   formatCondensedHistoryMarkdown,
   suggestStepLinks,
 } from "./checker";
-import { sanitizeTutorReplyFailClosed, validateAndRenderTutorCitations } from "./citations";
+import {
+  sanitizeTutorReplyFailClosed,
+  sanitizeTutorStreamingText,
+  validateAndRenderTutorCitations,
+} from "./citations";
 import { parseToolId } from "./gtn-parser";
 import { buildTutorSystemPrompt } from "./prompt";
 import type {
@@ -28,8 +32,14 @@ import type {
   TutorGtnResult,
 } from "./types";
 
+export interface VerifiedVerdictsSnapshot {
+  lessonId: string;
+  linkGeneration?: number;
+  verdicts: Record<string, StepVerdict>;
+}
+
 export interface TutorExtensionConfig {
-  /** Read-only Galaxy client (backed by PROPOSE-tier turn token in server-side turns). */
+  /** Read-only Galaxy client (backed by tutor-scoped read-only turn token in server-side turns). */
   galaxyClient: GalaxyReadClient;
   /** Optional commit-pinned GTN search implementation (calls Galaxy `GET /api/gtn/search`). */
   searchGtn?: (
@@ -42,6 +52,8 @@ export interface TutorExtensionConfig {
   lesson?: LessonSpec;
   /** Initial learner step links (stepId -> StepLink). */
   links?: Record<string, StepLink>;
+  /** Monotonic link generation from Galaxy so authoritative verdict events bind to the exact snapshot. */
+  linkGeneration?: number;
   /**
    * Optional browser-supplied verdicts. Never trusted directly in prompts:
    * `before_agent_start` re-verifies every linked step authoritatively via `galaxyClient`.
@@ -49,16 +61,29 @@ export interface TutorExtensionConfig {
   verdicts?: Record<string, StepVerdict>;
   /** Scaffolding level 1-5 (default 3). */
   scaffoldingLevel?: number;
+  /** Aggregate timeout (ms) for server-side step verification during `before_agent_start` (default 15000). */
+  verificationTimeoutMs?: number;
+  /** Callback fired after server-side re-verification so the host can emit a trusted event into Galaxy's log. */
+  onVerifiedVerdicts?: (snapshot: VerifiedVerdictsSnapshot) => void;
 }
 
 export interface TutorRuntimeState {
   links: Record<string, StepLink>;
+  linkGeneration?: number;
   verdicts: Record<string, StepVerdict>;
-  /** GTN results returned during the current turn (authorizes `[[tutorial:ID]]` citations). */
+  /** GTN results returned during the current turn (authorizes new `[[tutorial:ID]]` citations). */
   currentRunGtnSources: Map<string, TutorGtnResult>;
-  /** Failing tool names observed during the current turn (enforces failed-job citation relevance). */
+  /** Cumulative GTN results seen across turns in this conversation (authorizes snapshot re-renders). */
+  knownGtnSources: Map<string, TutorGtnResult>;
+  /** Failing tool names explicitly inspected during the current turn (enforces failed-job citation relevance). */
   currentRunFailedTools: Set<string>;
+  /** Raw accumulated streaming text per assistant content block index for the active message stream. */
+  streamBuffers: Map<number, string>;
+  /** Update linked datasets in a lingering worker before the next submitted turn starts. */
+  updateLinks: (links: Record<string, StepLink>, linkGeneration?: number) => void;
 }
+
+const DEFAULT_VERIFICATION_TIMEOUT_MS = 15_000;
 
 function recordFailedTool(target: Set<string>, toolId?: string): void {
   if (!toolId) return;
@@ -67,8 +92,13 @@ function recordFailedTool(target: Set<string>, toolId?: string): void {
   if (name) target.add(name);
 }
 
+/**
+ * Only extract failed tools from explicit single-job inspection (`get_job_details`).
+ * Bulk history listings (`list_jobs`) are intentionally ignored so an unrelated old
+ * errored job does not suppress valid tutorials for other tools.
+ */
 function extractFailedToolsFromToolResult(toolName: string, content: unknown): string[] {
-  if (toolName !== "get_job_details" && toolName !== "list_jobs") return [];
+  if (toolName !== "get_job_details") return [];
   const text = Array.isArray(content)
     ? content
         .map((c) =>
@@ -81,11 +111,7 @@ function extractFailedToolsFromToolResult(toolName: string, content: unknown): s
   if (!text) return [];
   try {
     const parsed = JSON.parse(text) as unknown;
-    const jobs = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && Array.isArray((parsed as { jobs?: unknown }).jobs)
-        ? (parsed as { jobs: unknown[] }).jobs
-        : [parsed];
+    const jobs = Array.isArray(parsed) ? parsed : [parsed];
     const found: string[] = [];
     for (const item of jobs) {
       if (!item || typeof item !== "object") continue;
@@ -100,9 +126,48 @@ function extractFailedToolsFromToolResult(toolName: string, content: unknown): s
   }
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  if (timeoutMs <= 0) {
+    throw new Error("Verification timeout exceeded.");
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Verification timed out.")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function unverifiedErrorVerdict(
+  stepId: string,
+  stepTitle: string,
+  datasetId: string,
+  datasetName: string,
+  datasetHid: number | undefined,
+  reason: string,
+): StepVerdict {
+  return {
+    stepId,
+    stepTitle,
+    status: "not_checkable",
+    datasetId,
+    datasetName,
+    datasetHid,
+    criteria: [],
+    notes: [`Server-side verification unavailable: ${reason}`],
+    questions: [],
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 /**
  * Register the Orbit Tutor tools and hooks on a Pi `ExtensionAPI`.
- * Returns the live runtime state (useful for unit tests and host inspection).
+ * Returns the live runtime state (useful for unit tests and host event sanitization).
  */
 export function registerTutorExtension(
   pi: ExtensionAPI,
@@ -110,44 +175,80 @@ export function registerTutorExtension(
 ): TutorRuntimeState {
   const state: TutorRuntimeState = {
     links: { ...(config.links ?? {}) },
+    linkGeneration: config.linkGeneration,
     // Never seed authoritative verdicts from untrusted client payloads; re-verify server-side.
     verdicts: {},
     currentRunGtnSources: new Map(),
+    knownGtnSources: new Map(),
     currentRunFailedTools: new Set(),
+    streamBuffers: new Map(),
+    updateLinks(nextLinks: Record<string, StepLink>, linkGeneration?: number) {
+      state.links = { ...nextLinks };
+      if (linkGeneration !== undefined) {
+        state.linkGeneration = linkGeneration;
+      }
+    },
   };
 
-  // Clear per-turn citation provenance at the start of every agent run and re-verify
-  // linked lesson steps authoritatively against Galaxy's PROPOSE-tier APIs.
+  // Clear per-turn provenance unconditionally at the start of every agent run and re-verify
+  // linked lesson steps authoritatively against Galaxy's read-only APIs with a bounded budget.
   pi.on("before_agent_start", async () => {
     state.currentRunGtnSources.clear();
     state.currentRunFailedTools.clear();
-    if (config.lesson && Object.keys(state.links).length > 0) {
+    state.streamBuffers.clear();
+    state.verdicts = {};
+
+    if (config.lesson) {
       const linkMap: Record<string, string> = {};
       for (const [sid, link] of Object.entries(state.links)) {
         if (link?.datasetId) linkMap[sid] = link.datasetId;
       }
       const verified: Record<string, StepVerdict> = {};
+      const budgetMs = config.verificationTimeoutMs ?? DEFAULT_VERIFICATION_TIMEOUT_MS;
+      const deadline = Date.now() + budgetMs;
+
       for (const step of config.lesson.steps) {
+        const link = state.links[step.id];
         const dsId = linkMap[step.id];
         if (!dsId) continue;
-        try {
-          const verdict = await checkLessonStep(
-            config.galaxyClient,
-            config.lesson,
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) {
+          verified[step.id] = unverifiedErrorVerdict(
             step.id,
+            step.title,
             dsId,
-            linkMap,
+            link?.datasetName ?? dsId,
+            link?.datasetHid,
+            "aggregate verification timeout reached",
+          );
+          continue;
+        }
+        try {
+          const verdict = await withTimeout(
+            checkLessonStep(config.galaxyClient, config.lesson, step.id, dsId, linkMap),
+            remainingMs,
           );
           verified[step.id] = verdict;
-          if (verdict.status === "failed_job") {
-            recordFailedTool(state.currentRunFailedTools, verdict.toolId);
-          }
-        } catch {
-          // Leave unverified rather than substituting untrusted client verdicts.
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          verified[step.id] = unverifiedErrorVerdict(
+            step.id,
+            step.title,
+            dsId,
+            link?.datasetName ?? dsId,
+            link?.datasetHid,
+            msg,
+          );
         }
       }
       state.verdicts = verified;
+      config.onVerifiedVerdicts?.({
+        lessonId: config.lesson.id,
+        linkGeneration: state.linkGeneration,
+        verdicts: { ...verified },
+      });
     }
+
     return {
       systemPrompt: buildTutorSystemPrompt({
         scaffoldingLevel: config.scaffoldingLevel,
@@ -160,29 +261,11 @@ export function registerTutorExtension(
     };
   });
 
-  // Track failing tool IDs observed through standard Galaxy read tools so failed-job
-  // citation filtering applies in both ad-hoc and lesson tutor turns.
+  // Track failing tool IDs only when the model explicitly inspects a failed job via get_job_details.
   pi.on("tool_result", async (event) => {
     const failedTools = extractFailedToolsFromToolResult(event.toolName, event.content);
     for (const toolId of failedTools) {
       recordFailedTool(state.currentRunFailedTools, toolId);
-    }
-  });
-
-  // Render verified [[tutorial:ID]] citations and enforce fail-closed citation sanitization
-  // on assistant messages emitted inside Pi runtimes.
-  pi.on("message_end", (event) => {
-    const msg = event.message as { role?: string; content?: unknown } | undefined;
-    if (!msg || msg.role !== "assistant" || !Array.isArray(msg.content)) return;
-    for (const part of msg.content) {
-      if (part && typeof part === "object" && (part as { type?: unknown }).type === "text") {
-        const block = part as { type: "text"; text?: unknown };
-        if (typeof block.text === "string" && block.text.length > 0) {
-          block.text = sanitizeTutorReplyFailClosed(block.text, state.currentRunGtnSources, [
-            ...state.currentRunFailedTools,
-          ]).text;
-        }
-      }
     }
   });
 
@@ -228,6 +311,7 @@ export function registerTutorExtension(
       }
       for (const r of results) {
         state.currentRunGtnSources.set(r.id, r);
+        state.knownGtnSources.set(r.id, r);
       }
       if (results.length === 0) {
         return {
@@ -309,7 +393,8 @@ export function registerTutorExtension(
         ),
       }),
       async execute(_toolCallId, params) {
-        const datasetId = params.dataset_id ?? state.links[params.step_id]?.datasetId;
+        const linkedId = state.links[params.step_id]?.datasetId;
+        const datasetId = params.dataset_id ?? linkedId;
         if (!datasetId) {
           return {
             content: [
@@ -339,7 +424,15 @@ export function registerTutorExtension(
           datasetId,
           linkMap,
         );
-        state.verdicts[params.step_id] = verdict;
+        // Only update authoritative linked-step verdict state when checking the learner's linked dataset.
+        if (linkedId && datasetId === linkedId) {
+          state.verdicts[params.step_id] = verdict;
+          config.onVerifiedVerdicts?.({
+            lessonId: lesson.id,
+            linkGeneration: state.linkGeneration,
+            verdicts: { ...state.verdicts },
+          });
+        }
         if (verdict.status === "failed_job") {
           recordFailedTool(state.currentRunFailedTools, verdict.toolId);
         }
@@ -418,42 +511,215 @@ export function validateTutorReply(content: string, state: TutorRuntimeState) {
   ]);
 }
 
+function sanitizeAssistantMessageObject(
+  msg: Record<string, unknown>,
+  sources: ReadonlyMap<string, TutorGtnResult>,
+  failedTools: readonly string[],
+  streaming: boolean,
+): Record<string, unknown> {
+  if (msg.role !== "assistant" || !Array.isArray(msg.content)) return msg;
+  const nextContent = msg.content.map((part) => {
+    if (!part || typeof part !== "object") return part;
+    const block = part as { type?: unknown; text?: unknown };
+    if (block.type !== "text" || typeof block.text !== "string") return part;
+    const nextText = streaming
+      ? sanitizeTutorStreamingText(block.text, sources, failedTools)
+      : sanitizeTutorReplyFailClosed(block.text, sources, failedTools).text;
+    return { ...block, text: nextText };
+  });
+  return { ...msg, content: nextContent };
+}
+
+function harvestSourcesFromEntry(
+  entry: Record<string, unknown>,
+  target: Map<string, TutorGtnResult>,
+): void {
+  const model = entry.model;
+  if (!Array.isArray(model)) return;
+  for (const m of model) {
+    if (!m || typeof m !== "object") continue;
+    const rec = m as { details?: { tutorSources?: unknown } };
+    const sources = rec.details?.tutorSources;
+    if (!Array.isArray(sources)) continue;
+    for (const item of sources) {
+      if (
+        item &&
+        typeof item === "object" &&
+        typeof (item as { id?: unknown }).id === "string" &&
+        typeof (item as { title?: unknown }).title === "string" &&
+        typeof (item as { url?: unknown }).url === "string"
+      ) {
+        const src = item as TutorGtnResult;
+        target.set(src.id, src);
+      }
+    }
+  }
+}
+
+function sanitizeEntryObject(
+  entry: Record<string, unknown>,
+  sources: ReadonlyMap<string, TutorGtnResult>,
+  failedTools: readonly string[],
+): Record<string, unknown> {
+  if (entry.kind !== "pi.assistant" || !Array.isArray(entry.model)) return entry;
+  const nextModel = entry.model.map((m) =>
+    m && typeof m === "object"
+      ? sanitizeAssistantMessageObject(m as Record<string, unknown>, sources, failedTools, false)
+      : m,
+  );
+  return { ...entry, model: nextModel };
+}
+
 /**
- * Rewrites finalized `pi.assistant` text blocks in hosted `watchEvents` batches so
- * verified `[[tutorial:ID]]` citations render into clickable Markdown links and
- * unverified/off-topic GTN URLs are stripped fail-closed before posting to Galaxy.
+ * Canonical fail-closed tutor event sanitizer at the worker transport boundary.
+ * Covers all five assistant-carrying `pi-durable` event shapes:
+ * - `snapshot` (historical entries + in-flight generation message on boot/reconnect)
+ * - `message_start` (initial assistant stream message)
+ * - `message_update` (streaming text deltas, holding back incomplete citation/URL fragments)
+ * - `message_end` & `entry_appended` (finalized `pi.assistant` entries)
  */
 export function renderTutorEventBatch<T>(batch: readonly T[], state: TutorRuntimeState): T[] {
   const failedTools = [...state.currentRunFailedTools];
   return batch.map((ev) => {
     if (!ev || typeof ev !== "object") return ev;
-    const record = ev as {
-      type?: unknown;
-      entry?: { kind?: unknown; model?: Array<{ role?: unknown; content?: unknown }> };
-    };
-    if (record.type !== "message_end" || record.entry?.kind !== "pi.assistant") return ev;
-    if (!Array.isArray(record.entry.model)) return ev;
-    const nextModel = record.entry.model.map((m) => {
-      if (!m || m.role !== "assistant" || !Array.isArray(m.content)) return m;
-      const nextContent = m.content.map((part) => {
-        if (!part || typeof part !== "object") return part;
-        const block = part as { type?: unknown; text?: unknown };
-        if (block.type !== "text" || typeof block.text !== "string") return part;
-        const sanitized = sanitizeTutorReplyFailClosed(
-          block.text,
-          state.currentRunGtnSources,
-          failedTools,
-        );
-        return { ...block, text: sanitized.text };
+    const record = ev as Record<string, unknown>;
+    const evType = record.type;
+
+    if (evType === "snapshot") {
+      state.streamBuffers.clear();
+      const snapshotSources = new Map<string, TutorGtnResult>(state.knownGtnSources);
+      for (const [id, src] of state.currentRunGtnSources) {
+        snapshotSources.set(id, src);
+      }
+      const rawEntries = Array.isArray(record.entries) ? record.entries : [];
+      const nextEntries = rawEntries.map((entry) => {
+        if (!entry || typeof entry !== "object") return entry;
+        const entryObj = entry as Record<string, unknown>;
+        harvestSourcesFromEntry(entryObj, snapshotSources);
+        harvestSourcesFromEntry(entryObj, state.knownGtnSources);
+        return sanitizeEntryObject(entryObj, snapshotSources, []);
       });
-      return { ...m, content: nextContent };
-    });
-    return {
-      ...record,
-      entry: {
-        ...record.entry,
-        model: nextModel,
-      },
-    } as T;
+      const generation = record.generation as { message?: Record<string, unknown> } | undefined;
+      const nextGeneration =
+        generation?.message && typeof generation.message === "object"
+          ? {
+              ...generation,
+              message: sanitizeAssistantMessageObject(
+                generation.message,
+                state.currentRunGtnSources.size > 0 ? state.currentRunGtnSources : snapshotSources,
+                failedTools,
+                true,
+              ),
+            }
+          : generation;
+      return {
+        ...record,
+        entries: nextEntries,
+        ...(generation !== undefined ? { generation: nextGeneration } : {}),
+      } as T;
+    }
+
+    if (evType === "message_start") {
+      state.streamBuffers.clear();
+      const msg = record.message as Record<string, unknown> | undefined;
+      if (!msg || typeof msg !== "object" || msg.role !== "assistant") return ev;
+      if (Array.isArray(msg.content)) {
+        msg.content.forEach((part, idx) => {
+          if (part && typeof part === "object" && (part as { type?: unknown }).type === "text") {
+            const t = (part as { text?: unknown }).text;
+            if (typeof t === "string") state.streamBuffers.set(idx, t);
+          }
+        });
+      }
+      return {
+        ...record,
+        message: sanitizeAssistantMessageObject(msg, state.currentRunGtnSources, failedTools, true),
+      } as T;
+    }
+
+    if (evType === "message_update" && Array.isArray(record.changes)) {
+      const nextChanges = record.changes.map((rawChange) => {
+        if (!rawChange || typeof rawChange !== "object") return rawChange;
+        const change = rawChange as Record<string, unknown>;
+        const ctype = change.type;
+        const idx = typeof change.contentIndex === "number" ? change.contentIndex : 0;
+
+        if (ctype === "text_delta" && typeof change.delta === "string") {
+          const prev = state.streamBuffers.get(idx) ?? "";
+          const nextRaw = prev + change.delta;
+          state.streamBuffers.set(idx, nextRaw);
+          const safe = sanitizeTutorStreamingText(nextRaw, state.currentRunGtnSources, failedTools);
+          return {
+            type: "block",
+            contentIndex: idx,
+            block: { type: "text", text: safe },
+          };
+        }
+
+        if (
+          (ctype === "text_start" || ctype === "block") &&
+          change.block &&
+          typeof change.block === "object" &&
+          (change.block as { type?: unknown }).type === "text"
+        ) {
+          const rawText =
+            typeof (change.block as { text?: unknown }).text === "string"
+              ? (change.block as { text: string }).text
+              : "";
+          state.streamBuffers.set(idx, rawText);
+          const safe = sanitizeTutorStreamingText(rawText, state.currentRunGtnSources, failedTools);
+          return {
+            ...change,
+            block: { ...(change.block as Record<string, unknown>), text: safe },
+          };
+        }
+
+        if (ctype === "message" && change.message && typeof change.message === "object") {
+          const msg = change.message as Record<string, unknown>;
+          if (msg.role === "assistant" && Array.isArray(msg.content)) {
+            state.streamBuffers.clear();
+            msg.content.forEach((part, bIdx) => {
+              if (
+                part &&
+                typeof part === "object" &&
+                (part as { type?: unknown }).type === "text"
+              ) {
+                const t = (part as { text?: unknown }).text;
+                if (typeof t === "string") state.streamBuffers.set(bIdx, t);
+              }
+            });
+          }
+          return {
+            ...change,
+            message: sanitizeAssistantMessageObject(
+              msg,
+              state.currentRunGtnSources,
+              failedTools,
+              true,
+            ),
+          };
+        }
+
+        return rawChange;
+      });
+      return { ...record, changes: nextChanges } as T;
+    }
+
+    if (
+      (evType === "message_end" || evType === "entry_appended") &&
+      record.entry &&
+      typeof record.entry === "object"
+    ) {
+      const entryObj = record.entry as Record<string, unknown>;
+      harvestSourcesFromEntry(entryObj, state.knownGtnSources);
+      if (entryObj.kind !== "pi.assistant") return ev;
+      state.streamBuffers.clear();
+      return {
+        ...record,
+        entry: sanitizeEntryObject(entryObj, state.currentRunGtnSources, failedTools),
+      } as T;
+    }
+
+    return ev;
   });
 }

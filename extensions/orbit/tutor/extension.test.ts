@@ -7,6 +7,7 @@ import {
   parseGtnTutorialMarkdown,
   registerTutorExtension,
   renderTutorEventBatch,
+  sanitizeTutorReplyFailClosed,
   searchGalaxyGtnIndex,
   validateAndRenderTutorCitations,
   validateTutorReply,
@@ -129,6 +130,127 @@ describe("citations", () => {
       "cutadapt",
     ]);
     expect(onTopic.ok).toBe(true);
+  });
+
+  it("is strictly idempotent on rendered authorized citations and strips all forbidden URL variants", () => {
+    const first = sanitizeTutorReplyFailClosed("Try this:\n\n[[tutorial:abc123def456]]", sources);
+    expect(first.ok).toBe(true);
+    expect(first.text).toContain(
+      "https://training.galaxyproject.org/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.html",
+    );
+
+    // Re-sanitizing an already-rendered authorized reply must preserve the verified link intact.
+    const second = sanitizeTutorReplyFailClosed(first.text, sources);
+    expect(second.ok).toBe(true);
+    expect(second.text).toBe(first.text);
+
+    // Every bypass shape (protocol-relative, scheme-less, percent-encoded, github.io, gxy.io, relative path, malformed marker, fenced marker) must be stripped.
+    const hostile = [
+      "1. //training.galaxyproject.org/training-material/topics/fake/tutorial.html",
+      "2. training.galaxyproject.org/training-material/topics/fake/tutorial.html",
+      "3. https://training%2Egalaxyproject.org/training-material/topics/fake/tutorial.html",
+      "4. https://galaxyproject.github.io/training-material/topics/fake/tutorial.html",
+      "5. https://gxy.io/GTN:T00044",
+      "6. topics/sequence-analysis/tutorials/fake/tutorial.html",
+      "7. [[tutorial:x]]",
+      "```",
+      "[[tutorial:abc123def456]]",
+      "```",
+      "",
+      "[[tutorial:abc123def456]]",
+    ].join("\n");
+    const cleaned = sanitizeTutorReplyFailClosed(hostile, sources);
+    expect(cleaned.ok).toBe(false);
+    expect(cleaned.text).not.toContain("topics/fake");
+    expect(cleaned.text).not.toContain("training%2Egalaxyproject");
+    expect(cleaned.text).not.toContain("galaxyproject.github.io");
+    expect(cleaned.text).not.toContain("gxy.io/GTN");
+    expect(cleaned.text).not.toContain("[[tutorial:");
+    // The valid standalone marker outside the code fence survives as a rendered link.
+    expect(cleaned.text).toContain("[Quality Control](<https://training.galaxyproject.org/");
+  });
+
+  it("holds back split streaming deltas and sanitizes reconnect snapshots in renderTutorEventBatch", async () => {
+    const stubPi = {
+      on: vi.fn(),
+      registerTool: vi.fn(),
+    } as unknown as ExtensionAPI;
+    const state = registerTutorExtension(stubPi, {
+      galaxyClient: makeMockGalaxyClient({}),
+    });
+    state.currentRunGtnSources.set("abc123def456", sources.get("abc123def456")!);
+    state.knownGtnSources.set("abc123def456", sources.get("abc123def456")!);
+
+    // Split a forbidden URL and a valid marker across tiny streaming deltas.
+    const deltas = [
+      "Good question.\nSee ht",
+      "tps://training.galaxyproject.org/training-material/topics/fake/tutorial.html\n",
+      "[[tut",
+      "orial:abc123def456]]\n",
+      "Done.",
+    ];
+    for (const delta of deltas) {
+      const out = renderTutorEventBatch(
+        [
+          {
+            type: "message_update",
+            changes: [{ type: "text_delta", contentIndex: 0, delta }],
+          },
+        ],
+        state,
+      );
+      const emittedText = (out[0].changes[0] as unknown as { block: { text: string } }).block.text;
+      expect(emittedText).not.toContain("topics/fake");
+      expect(emittedText).not.toContain("[[tutorial");
+      expect(emittedText).not.toContain("[[tut");
+    }
+
+    // Reconnect snapshot must harvest historical toolResult sources and sanitize raw assistant entries + generation.
+    state.currentRunGtnSources.clear();
+    state.knownGtnSources.clear();
+    const snap = renderTutorEventBatch(
+      [
+        {
+          type: "snapshot",
+          entries: [
+            {
+              kind: "pi.toolResult",
+              model: [{ details: { tutorSources: [sources.get("abc123def456")!] } }],
+            },
+            {
+              kind: "pi.assistant",
+              model: [
+                {
+                  role: "assistant",
+                  content: [
+                    {
+                      type: "text",
+                      text: "Earlier turn https://gxy.io/GTN:T00044\n\n[[tutorial:abc123def456]]",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          generation: {
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "Streaming https://training.galaxyproject.org/bad" }],
+            },
+          },
+        },
+      ],
+      state,
+    );
+    const snapAssistant = (
+      snap[0].entries[1] as { model: Array<{ content: Array<{ text: string }> }> }
+    ).model[0].content[0].text;
+    expect(snapAssistant).toContain("[Quality Control](<https://training.galaxyproject.org/");
+    expect(snapAssistant).not.toContain("gxy.io/GTN");
+    expect(snapAssistant).not.toContain("[[tutorial:");
+    const snapGen = (snap[0].generation as { message: { content: Array<{ text: string }> } })
+      .message.content[0].text;
+    expect(snapGen).not.toContain("training.galaxyproject.org/bad");
   });
 });
 
@@ -286,8 +408,24 @@ describe("tutor extension & prompt", () => {
     expect(checkRes.details.tutorVerdict.status).toBe("matched");
     expect(state.verdicts[lesson.steps[1].id]).toBeDefined();
 
+    // Checking an unlinked dataset must not overwrite the linked step's authoritative verdict.
+    const linkedBefore = state.verdicts[lesson.steps[1].id];
+    await expect(
+      tools.get("tutor_check_lesson_step")!.execute("call-3", {
+        step_id: lesson.steps[1].id,
+        dataset_id: "ds_other_missing",
+      }),
+    ).rejects.toThrow();
+    expect(state.verdicts[lesson.steps[1].id]).toBe(linkedBefore);
+
+    // Lingering worker updateLinks updates the active link map cleanly.
+    state.updateLinks({}, 2);
+    expect(state.links).toEqual({});
+    expect(state.linkGeneration).toBe(2);
+
     await handlers.get("before_agent_start")!();
     expect(validateTutorReply("[[tutorial:abc123def456]]", state).ok).toBe(false);
+    expect(state.verdicts).toEqual({});
   });
 
   it("galaxy-client calls exact PROPOSE-tier routes and rejects malformed IDs", async () => {
