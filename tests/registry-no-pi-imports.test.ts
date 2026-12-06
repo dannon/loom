@@ -65,9 +65,10 @@ describe("registry has no harness coupling", () => {
     expect(couplingViolations(path.join(EXT, "registry-proposal.ts"))).toEqual([]);
   });
 
-  it("holds for the evaluation core and the Page carrier codec too", () => {
+  it("holds for the evaluation core, Page carrier codec, and compaction ledger too", () => {
     expect(couplingViolations(path.join(EXT, "registry-evaluation.ts"))).toEqual([]);
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
+    expect(couplingViolations(path.join(EXT, "compaction-ledger.ts"))).toEqual([]);
   });
 
   it("walks the whole graph, not just the entry file", () => {
