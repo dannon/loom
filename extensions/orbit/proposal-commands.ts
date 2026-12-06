@@ -161,6 +161,16 @@ function cannotWrite(session: SessionRegistry | null): string | null {
  * backs. Runs on every notebook change and before every command, so an edit
  * can't outlive the next look at the notebook.
  */
+let activeProposalStatusSink: ((update: ProposalStatusUpdate) => void) | null = null;
+
+function emitProposalStatus(deps: ProposalDeps, update: ProposalStatusUpdate): void {
+  if (deps.onStatusChange) {
+    deps.onStatusChange(update);
+  } else {
+    activeProposalStatusSink?.(update);
+  }
+}
+
 export function checkProposalDrift(deps: ProposalDeps, content: string): Drift[] {
   const session = deps.registry();
   if (!session) return [];
@@ -189,7 +199,7 @@ export function checkProposalDrift(deps: ProposalDeps, content: string): Drift[]
       reason: d.reason,
       ...(written.has(d.attemptId) ? {} : { recorded: "in memory; registry not writable" }),
     });
-    deps.onStatusChange?.({
+    emitProposalStatus(deps, {
       proposalId: d.proposalId,
       status: "revoked",
       attemptId: d.attemptId,
@@ -854,12 +864,14 @@ export function registerProposalCommands(pi: ExtensionAPI, deps: ProposalDeps = 
     }
   };
 
+  activeProposalStatusSink = (update) => {
+    deps.onStatusChange?.(update);
+    pushStatusWidget(activeUiCtx, update);
+  };
+
   const wiredDeps: ProposalDeps = {
     ...deps,
-    onStatusChange: (update) => {
-      deps.onStatusChange?.(update);
-      pushStatusWidget(activeUiCtx, update);
-    },
+    onStatusChange: activeProposalStatusSink,
   };
 
   unsubscribeProposalDrift?.();

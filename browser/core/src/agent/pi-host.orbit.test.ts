@@ -604,8 +604,9 @@ describe("Orbit on pi-host", () => {
       // check adds three (session_start, input, agent_end). The history guard's owner lookup
       // forgets the signed-in user on session_start. The tool retry breaker adds five
       // (session_start, session_tree, session_shutdown, turn_start, tool_result). The Galaxy
-      // status line keeps its own tool_execution_end beside the one index.ts still has.
-      on: 71 + 7 + 1 + 2 + 3 + 1 + 5 + 1,
+      // status line keeps its own tool_execution_end beside the one index.ts still has. Proposal
+      // commands add one (before_agent_start) to track the active UI context for drift updates.
+      on: 71 + 7 + 1 + 2 + 3 + 1 + 5 + 1 + 1,
       // Orbit's own tools (ena_runs among them) less the five page-sync tools, which a page
       // record has no use for; the Galaxy family (the browser entry's 45 operations, list_jobs
       // among them as Orbit's own, and the shell's three extras);
