@@ -88,14 +88,41 @@ export function loadSessionHistory(
       continue;
     }
     if (evt.type !== "message") continue;
-    const msg = evt.message as { role?: string; content?: unknown } | undefined;
+    const msg = evt.message as
+      | {
+          role?: string;
+          content?: unknown;
+          toolCallId?: string;
+          isError?: boolean;
+          details?: Record<string, unknown>;
+        }
+      | undefined;
     const role = msg?.role;
+
+    // Pi persists tool results as standalone role="toolResult" messages with
+    // top-level toolCallId, content, details, and isError.
+    if (role === "toolResult") {
+      if (msg?.toolCallId) {
+        const contentBlocks: ContentBlock[] = Array.isArray(msg.content)
+          ? (msg.content as ContentBlock[])
+          : [];
+        const text = contentBlocks.map((c) => c.text ?? "").join("");
+        const details = msg.details;
+        results.set(msg.toolCallId, {
+          text,
+          isError: Boolean(msg.isError),
+          ...(details && typeof details === "object" ? { details } : {}),
+        });
+      }
+      continue;
+    }
+
     if (role !== "user" && role !== "assistant") continue;
     const blocks: ContentBlock[] = Array.isArray(msg?.content)
       ? (msg!.content as ContentBlock[])
       : [];
 
-    // Tool results travel in role=user messages; stash them for attachment.
+    // Legacy / Anthropic-style sessions embed toolResult blocks inside role=user messages.
     if (role === "user") {
       for (const b of blocks) {
         if (b.type === "toolResult" && b.toolCallId) {

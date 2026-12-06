@@ -16,6 +16,12 @@ import {
   type ProposalDeps,
 } from "../extensions/orbit/proposal-commands";
 import {
+  reemitNotebookIfChanged,
+  resetState,
+  setNotebookPath,
+} from "../extensions/orbit/state";
+import { loadSessionHistory } from "../app/src/main/session-replay";
+import {
   closeSessionRegistry,
   openSessionRegistry,
   type SessionRegistry,
@@ -105,6 +111,7 @@ describe("proposal-commands contract emissions", () => {
 
   afterEach(() => {
     closeSessionRegistry();
+    resetState();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -178,5 +185,121 @@ describe("proposal-commands contract emissions", () => {
     expect(isProposalStatusUpdate(revokedUpdate)).toBe(true);
     expect(revokedUpdate.proposalId).toBe(card.proposalId);
     expect(revokedUpdate.status).toBe("revoked");
+  });
+
+  it("emits revoked ProposalStatus on automatic notebook drift and refreshed details on re-approval", async () => {
+    let proposeTool: { execute: (...a: any[]) => Promise<{ details: unknown }> } | undefined;
+    const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+    const widgets: Array<{ key: string; lines: string[] | undefined }> = [];
+
+    const pi = {
+      registerTool: (t: any) => {
+        if (t.name === "loom_propose") proposeTool = t;
+      },
+      registerCommand: (name: string, c: any) => commands.set(name, c.handler),
+      on: () => {},
+      sendUserMessage: () => {},
+    } as never;
+
+    const deps: ProposalDeps = {
+      registry: () => session,
+      notebookPath: () => nb,
+      galaxyUrl: () => SERVER,
+      historyId: () => "df8fe5ddadbf3ab1",
+      fetcher: () => async () => TOOL_SNAPSHOT,
+      now: () => "2026-12-06T12:00:00.000Z",
+      random: (n) => new Uint8Array(n).fill(rnd++),
+    };
+
+    registerProposalCommands(pi, deps);
+
+    const propRes = await proposeTool!.execute("call-1", {
+      step_anchor: "plan-a-step-1",
+      label: "Trim reads",
+      target: { kind: "tool", id: TOOL_ID },
+      inputs: [{ slot: "reads", src: "hda", id: "4b6e2f1a9c3d5e70" }],
+      overrides: [{ param: "threads", value: 4, rationale: "four cores" }],
+      predicate: { kind: "manual" },
+    });
+    const card = propRes.details as ProposalCardDetails;
+
+    const ctx = {
+      mode: "rpc",
+      hasUI: false,
+      ui: {
+        notify: () => {},
+        setWidget: (key: string, lines: string[] | undefined) => widgets.push({ key, lines }),
+      },
+    };
+
+    setNotebookPath(nb);
+    await reemitNotebookIfChanged();
+
+    await commands.get("approve")!(`${card.proposalId} --yes`, ctx);
+    expect(widgets).toHaveLength(1);
+    const firstApprove = decodeJsonWidget<ProposalStatusUpdate>(widgets[0].lines);
+    expect(firstApprove.status).toBe("approved");
+    expect(firstApprove.contentDigest).toBe(card.contentDigest);
+    expect(firstApprove.details?.historyId).toBe("df8fe5ddadbf3ab1");
+
+    // Edit the proposal in the notebook -> drift automatically revokes and pushes widget update
+    const edited = fs.readFileSync(nb, "utf8").replace("df8fe5ddadbf3ab1", "1122334455667788");
+    fs.writeFileSync(nb, edited);
+    await reemitNotebookIfChanged();
+
+    expect(widgets).toHaveLength(2);
+    const driftRevoke = decodeJsonWidget<ProposalStatusUpdate>(widgets[1].lines);
+    expect(driftRevoke.proposalId).toBe(card.proposalId);
+    expect(driftRevoke.status).toBe("revoked");
+
+    // Clicking /revoke after drift is idempotent and still emits revoked status
+    await commands.get("revoke")!(card.proposalId, ctx);
+    expect(widgets).toHaveLength(3);
+    expect(decodeJsonWidget<ProposalStatusUpdate>(widgets[2].lines).status).toBe("revoked");
+
+    // Re-approving emits the updated contentDigest and refreshed details
+    await commands.get("approve")!(`${card.proposalId} --yes`, ctx);
+    expect(widgets).toHaveLength(4);
+    const reApprove = decodeJsonWidget<ProposalStatusUpdate>(widgets[3].lines);
+    expect(reApprove.status).toBe("approved");
+    expect(reApprove.contentDigest).not.toBe(card.contentDigest);
+    expect(reApprove.details?.historyId).toBe("1122334455667788");
+  });
+
+  it("loadSessionHistory preserves ProposalCardDetails from Pi top-level role=toolResult entries", () => {
+    const details = sampleCard();
+    const sessionFile = path.join(dir, "session.jsonl");
+    const lines = [
+      JSON.stringify({
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text: "Trim reads" }] },
+      }),
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "tc-prop-1", name: "loom_propose" }],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: "tc-prop-1",
+          toolName: "loom_propose",
+          content: [{ type: "text", text: "Proposed prop-a1b2c3" }],
+          details,
+          isError: false,
+        },
+      }),
+    ];
+    fs.writeFileSync(sessionFile, lines.join("\n") + "\n");
+
+    const segments = loadSessionHistory(sessionFile);
+    const assistant = segments.find((s) => s.role === "assistant");
+    expect(assistant?.tools).toHaveLength(1);
+    expect(assistant?.tools?.[0].resultText).toBe("Proposed prop-a1b2c3");
+    expect(isProposalCardDetails(assistant?.tools?.[0].details)).toBe(true);
+    expect((assistant?.tools?.[0].details as ProposalCardDetails).proposalId).toBe("prop-a1b2c3");
   });
 });

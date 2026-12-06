@@ -43,6 +43,8 @@ export interface ProposalStatusUpdate {
   status: ProposalCardStatus;
   specRevision?: string;
   attemptId?: string;
+  contentDigest?: string;
+  details?: ProposalCardDetails;
 }
 
 export declare function isValidProposalId(value: unknown): value is string;

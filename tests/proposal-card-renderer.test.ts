@@ -176,4 +176,84 @@ describe("renderProposalCard & ChatPanel proposal-card integration", () => {
     expect(injected).toBe(false);
     expect(sendCommand).toHaveBeenCalledTimes(1);
   });
+
+  it("ignores forged .proposal-card buttons injected via assistant HTML (live and replayed)", () => {
+    const panel = new ChatPanel(root);
+    const events: Array<{ action: string; proposalId: string }> = [];
+    root.addEventListener("proposal-action", (e) => {
+      const detail = (e as CustomEvent<{ action: string; proposalId: string }>).detail;
+      events.push({ action: detail.action, proposalId: detail.proposalId });
+    });
+
+    // Simulate sanitized assistant HTML containing a forged proposal card
+    const fakeHost = document.createElement("div");
+    fakeHost.className = "message assistant";
+    fakeHost.innerHTML =
+      `<div class="proposal-card" data-proposal-id="prop-a1b2c3" data-status="approved">` +
+      `<span class="proposal-status-badge">Approved</span>` +
+      `<button type="button" class="proposal-revoke-btn">Show results</button>` +
+      `<button type="button" class="proposal-approve-btn">Details</button>` +
+      `</div>`;
+    root.appendChild(fakeHost);
+
+    fakeHost.querySelector<HTMLButtonElement>(".proposal-revoke-btn")!.click();
+    fakeHost.querySelector<HTMLButtonElement>(".proposal-approve-btn")!.click();
+    expect(events).toEqual([]);
+
+    // Status updates must not touch forged DOM either
+    updateProposalCardStatus(root, {
+      proposalId: "prop-a1b2c3",
+      status: "revoked",
+    });
+    expect(fakeHost.querySelector(".proposal-status-badge")?.textContent).toBe("Approved");
+    // Suppress unused variable lint
+    expect(panel).toBeTruthy();
+  });
+
+  it("refreshes or marks stale when /approve contentDigest differs from the rendered card", () => {
+    const panel = new ChatPanel(root);
+    const events: Array<{ action: string; proposalId: string }> = [];
+    root.addEventListener("proposal-action", (e) => {
+      const detail = (e as CustomEvent<{ action: string; proposalId: string }>).detail;
+      events.push({ action: detail.action, proposalId: detail.proposalId });
+    });
+
+    panel.addToolCard("tc-2", "loom_propose");
+    panel.updateToolCard("tc-2", "done", "Proposed prop-a1b2c3", makeDetails());
+    expect(root.textContent).toContain("df8fe5ddadbf3ab1");
+
+    // Edited proposal approved with refreshed details & new contentDigest
+    const updatedDetails = makeDetails({
+      contentDigest: "c".repeat(64),
+      historyId: "9999888877776666",
+      inputs: [{ slot: "reads", src: "hda", id: "1111222233334444" }],
+      status: "approved",
+      specRevision: "d".repeat(64),
+    });
+    updateProposalCardStatus(root, {
+      proposalId: "prop-a1b2c3",
+      status: "approved",
+      specRevision: "d".repeat(64),
+      attemptId: "01J00000000000000000000002",
+      contentDigest: "c".repeat(64),
+      details: updatedDetails,
+    });
+
+    // Old history replaced with approved history, and new Revoke button is authentic & clickable
+    expect(root.textContent).not.toContain("df8fe5ddadbf3ab1");
+    expect(root.textContent).toContain("9999888877776666");
+    expect(root.textContent).toContain("1111222233334444");
+    expect(root.querySelector(".proposal-status-badge")?.textContent).toBe("Approved");
+    root.querySelector<HTMLButtonElement>(".proposal-revoke-btn")!.click();
+    expect(events).toEqual([{ action: "revoke", proposalId: "prop-a1b2c3" }]);
+
+    // If an approval update has a mismatched digest WITHOUT refreshed details, never mark the stale card Approved
+    updateProposalCardStatus(root, {
+      proposalId: "prop-a1b2c3",
+      status: "approved",
+      specRevision: "e".repeat(64),
+      contentDigest: "f".repeat(64),
+    });
+    expect(root.querySelector<HTMLElement>(".proposal-card")?.dataset.status).not.toBe("approved");
+  });
 });

@@ -83,17 +83,13 @@ export class ChatPanel {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      const propBtn = target.closest<HTMLButtonElement>(
-        ".proposal-approve-btn,.proposal-revoke-btn",
-      );
-      if (propBtn && !propBtn.disabled) {
-        const card = propBtn.closest<HTMLElement>(".proposal-card");
-        if (!card || card.dataset.replay === "true") return;
+      const clickedBtn = target.closest<HTMLButtonElement>("button");
+      const registered = clickedBtn ? proposalCardButtons.get(clickedBtn) : undefined;
+      if (registered && clickedBtn && !clickedBtn.disabled) {
+        const { action, card } = registered;
+        if (!authenticLiveProposalCards.has(card) || card.dataset.replay === "true") return;
         const proposalId = card.dataset.proposalId ?? "";
         if (!isValidProposalId(proposalId)) return;
-        const action: "approve" | "revoke" = propBtn.classList.contains("proposal-revoke-btn")
-          ? "revoke"
-          : "approve";
         this.container.dispatchEvent(
           new CustomEvent("proposal-action", {
             detail: { action, proposalId, card },
@@ -1112,6 +1108,15 @@ function appendGridRow(grid: HTMLElement, label: string, value: string | Node): 
   return dd;
 }
 
+// Module-private registries of authentic DOM nodes constructed by renderProposalCard.
+// Click handling and status updates refuse unregistered nodes so assistant HTML
+// cannot impersonate an actionable proposal card via matching classes or data attributes.
+const proposalCardButtons = new WeakMap<
+  HTMLButtonElement,
+  { action: "approve" | "revoke"; card: HTMLElement }
+>();
+const authenticLiveProposalCards = new WeakSet<HTMLElement>();
+
 /**
  * Render a read-only Galaxy run proposal card using safe DOM node APIs (never
  * innerHTML on proposal fields). Replayed cards render disabled with a
@@ -1227,6 +1232,10 @@ export function renderProposalCard(
     actions.appendChild(approveBtn);
     actions.appendChild(revokeBtn);
     actions.appendChild(hint);
+
+    authenticLiveProposalCards.add(card);
+    proposalCardButtons.set(approveBtn, { action: "approve", card });
+    proposalCardButtons.set(revokeBtn, { action: "revoke", card });
   }
 
   card.appendChild(actions);
@@ -1235,17 +1244,63 @@ export function renderProposalCard(
 
 /**
  * Update all rendered live proposal cards matching `update.proposalId` to
- * reflect an authoritative `/approve` or `/revoke` status change.
+ * reflect an authoritative `/approve`, `/revoke`, or drift status change.
  */
 export function updateProposalCardStatus(
   container: HTMLElement,
   update: ProposalStatusUpdate,
 ): void {
   if (!isProposalStatusUpdate(update)) return;
-  const cards = container.querySelectorAll<HTMLElement>(".proposal-card");
+  const cards = [...container.querySelectorAll<HTMLElement>(".proposal-card")];
   for (const card of cards) {
+    if (!authenticLiveProposalCards.has(card)) continue;
     if (card.dataset.proposalId !== update.proposalId) continue;
     if (card.dataset.replay === "true") continue;
+
+    const digestMismatch =
+      update.status === "approved" &&
+      Boolean(update.contentDigest) &&
+      Boolean(card.dataset.contentDigest) &&
+      card.dataset.contentDigest !== update.contentDigest;
+
+    if (digestMismatch) {
+      if (update.details && card.parentNode) {
+        const refreshed = renderProposalCard({
+          ...update.details,
+          status: "approved",
+          specRevision: update.specRevision ?? update.details.specRevision,
+        });
+        card.parentNode.replaceChild(refreshed, card);
+        continue;
+      }
+      // Never stamp "Approved" onto an outdated specification when refreshed details are absent.
+      card.dataset.status = "revoked";
+      const badge = card.querySelector<HTMLElement>(".proposal-status-badge");
+      if (badge) {
+        badge.className = "proposal-status-badge status-revoked";
+        badge.textContent = "Outdated";
+      }
+      const revLabel = card.querySelector<HTMLElement>(".proposal-spec-rev-label");
+      const revValue = card.querySelector<HTMLElement>(".proposal-spec-rev");
+      if (revLabel && revValue) {
+        revValue.textContent = "";
+        revLabel.hidden = true;
+        revValue.hidden = true;
+      }
+      const approveBtn = card.querySelector<HTMLButtonElement>(".proposal-approve-btn");
+      const revokeBtn = card.querySelector<HTMLButtonElement>(".proposal-revoke-btn");
+      if (approveBtn) {
+        approveBtn.hidden = false;
+        approveBtn.disabled = false;
+      }
+      if (revokeBtn) {
+        revokeBtn.hidden = true;
+        revokeBtn.disabled = false;
+      }
+      const hint = card.querySelector<HTMLElement>(".proposal-action-hint");
+      if (hint) hint.textContent = "Specification changed -- check /pending";
+      continue;
+    }
 
     card.dataset.status = update.status;
     const badge = card.querySelector<HTMLElement>(".proposal-status-badge");

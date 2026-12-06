@@ -88,5 +88,15 @@ export function isProposalStatusUpdate(value) {
     return false;
   }
   if (value.attemptId !== undefined && !isNonEmptyString(value.attemptId)) return false;
+  if (
+    value.contentDigest !== undefined &&
+    (typeof value.contentDigest !== "string" || !HEX64_RE.test(value.contentDigest))
+  ) {
+    return false;
+  }
+  if (value.details !== undefined) {
+    if (!isProposalCardDetails(value.details)) return false;
+    if (value.details.proposalId !== value.proposalId) return false;
+  }
   return true;
 }
