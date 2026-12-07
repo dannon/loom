@@ -106,11 +106,13 @@ describe("registry has no harness coupling", () => {
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
   });
 
-  it("holds with zero Node builtins or Buffer/process globals for galaxy-qc-parsers and galaxy-dossier", () => {
+  it("holds with zero Node builtins or Buffer/process globals for galaxy-qc-parsers, galaxy-dossier, and galaxy-early-fail", () => {
     expect(couplingViolations(path.join(EXT, "galaxy-qc-parsers.ts"))).toEqual([]);
     expect(browserPureViolations(path.join(EXT, "galaxy-qc-parsers.ts"))).toEqual([]);
     expect(couplingViolations(path.join(EXT, "galaxy-dossier.ts"))).toEqual([]);
     expect(browserPureViolations(path.join(EXT, "galaxy-dossier.ts"))).toEqual([]);
+    expect(couplingViolations(path.join(EXT, "galaxy-early-fail.ts"))).toEqual([]);
+    expect(browserPureViolations(path.join(EXT, "galaxy-early-fail.ts"))).toEqual([]);
   });
 
   it("keeps galaxy-dossier-fetch free of Node builtins and Buffer/process globals", () => {
