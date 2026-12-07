@@ -56,13 +56,22 @@ export interface Settled {
   record?: string;
 }
 
-/**
- * The wait after `polls` polls: `pollMs` for the first six, about a minute at Galaxy's pace, then
+/** The wait after `polls` polls: `pollMs` for the first six, about a minute at Galaxy's pace, then
  * doubling to twelve times it. Work is watched until it settles, however long that takes.
  */
 export function pollDelay(polls: number, pollMs: number): number {
   return Math.min(pollMs * 2 ** Math.max(0, polls - 6), pollMs * 12);
 }
+
+/** Slow unattended re-probe interval when Galaxy reports credential-level auth expiry. */
+export const AUTH_WATCH_REPROBE_MS = 5 * 60_000;
+
+export interface AuthPauseError {
+  status: number;
+  message: string;
+}
+
+export type BackgroundPollResult = boolean | { busy: boolean; authError?: AuthPauseError };
 
 /** The task's name, kept from the browser's earlier brain: the page and drives know it by it. */
 export const ORBIT_WATCH = "olit.galaxy-watch";
@@ -97,15 +106,18 @@ export interface OrbitWatchOptions {
   recordKey(conversationId: ConversationId): string;
   poll(options: PollOptions): Promise<TickResult>;
   /**
-   * One tick on an unshown conversation's record, and whether it still has work in flight; without
-   * it, an unshown conversation's record waits for the show.
+   * One tick on an unshown conversation's record, and whether it still has work in flight (or
+   * hit credential-level auth failure); without it, an unshown conversation's record waits for
+   * the show.
    */
-  background?(conversationId: ConversationId): Promise<boolean>;
+  background?(conversationId: ConversationId): Promise<BackgroundPollResult>;
   delivered(recordKey: string, keys: readonly string[]): Promise<void>;
   /** Tell the page some watched work settled. */
   settled(conversationId: ConversationId, settled: Settled): void;
   /** A follow-up was kept for the user's next message, the conversation being held. */
   held?(conversationId: ConversationId): void;
+  /** Told once per auth-pause episode so the shell can surface a warning without spamming. */
+  authPaused?(conversationId: ConversationId, error: AuthPauseError): void;
   /**
    * Resolves when something asked this conversation's watch to look now. A wake asked for while
    * nobody was waiting counts: it resolves the next call at once. `signal` ends the wait without
@@ -113,6 +125,8 @@ export interface OrbitWatchOptions {
    */
   woken(conversationId: ConversationId, signal?: AbortSignal): Promise<void>;
   pollMs?: number;
+  /** Override for the auth-pause slow re-probe interval (defaults to AUTH_WATCH_REPROBE_MS). */
+  authReprobeMs?: number;
 }
 
 type WatchInput = { conversationId: ConversationId };
@@ -137,12 +151,13 @@ type WatchState = {
 
 /** A ledger event as the page's Settled: the browser brain's shape, which shell.ts renders. */
 export function settledOf(event: TerminalEvent): Settled {
-  // "failing" is a mid-flight failure: some jobs failed and the invocation runs on.
-  const state = event.outcome === "failing" ? "failing" : event.to;
+  // "failing" and "early_fail" are mid-flight alerts: some jobs failed while others run on.
+  const midFlight = event.outcome === "failing" || event.outcome === "early_fail";
+  const state = midFlight ? event.outcome : event.to;
   return {
     watched: { kind: event.kind, id: event.id, label: event.label, state },
     state,
-    outcome: event.outcome === "failing" ? "failed" : (event.outcome as Settled["outcome"]),
+    outcome: midFlight ? "failed" : (event.outcome as Settled["outcome"]),
   };
 }
 
@@ -153,14 +168,29 @@ export function settledOf(event: TerminalEvent): Settled {
 export function wakeups() {
   const waiting = new Map<ConversationId, () => void>();
   const early = new Set<ConversationId>();
+  const known = new Set<ConversationId>();
   return {
     wake(id: ConversationId) {
+      known.add(id);
       const resolve = waiting.get(id);
       waiting.delete(id);
       if (resolve) resolve();
       else early.add(id);
     },
+    /** Wake every parked or active watch (e.g. after Galaxy credentials are refreshed). */
+    wakeAll() {
+      const wokenNow = new Set<ConversationId>();
+      for (const [id, resolve] of [...waiting.entries()]) {
+        waiting.delete(id);
+        wokenNow.add(id);
+        resolve();
+      }
+      for (const id of known) {
+        if (!wokenNow.has(id)) early.add(id);
+      }
+    },
     woken(id: ConversationId, signal?: AbortSignal): Promise<void> {
+      known.add(id);
       if (early.delete(id)) return Promise.resolve();
       return new Promise<void>((resolve) => {
         waiting.set(id, resolve);
@@ -177,6 +207,7 @@ export function wakeups() {
     clear() {
       waiting.clear();
       early.clear();
+      known.clear();
     },
   };
 }
@@ -188,6 +219,8 @@ const LIVE = new Set(["pending", "running"]);
 
 export function orbitWatch(options: OrbitWatchOptions) {
   const pollMs = options.pollMs ?? 10_000;
+  const authReprobeMs = options.authReprobeMs ?? AUTH_WATCH_REPROBE_MS;
+  const authPauseNotified = new Set<ConversationId>();
 
   /** Until `ms` pass (never, without one), a wake, or the invocation ending. */
   const pause = (id: ConversationId, ms: number | undefined, signal: AbortSignal) =>
@@ -219,12 +252,28 @@ export function orbitWatch(options: OrbitWatchOptions) {
         for (let polls = 0; !options.bound(id);) {
           if (runtime.signal.aborted) return;
           let busy = false;
+          let bgAuthError: AuthPauseError | undefined;
           try {
-            busy = (await options.background?.(id)) ?? false;
+            const bg = await options.background?.(id);
+            if (typeof bg === "boolean") {
+              busy = bg;
+            } else if (bg) {
+              busy = bg.busy;
+              bgAuthError = bg.authError;
+            }
           } catch (error) {
             runtime.report(error);
             busy = true;
           }
+          if (bgAuthError) {
+            if (!authPauseNotified.has(id)) {
+              authPauseNotified.add(id);
+              options.authPaused?.(id, bgAuthError);
+            }
+            await pause(id, authReprobeMs, runtime.signal);
+            continue;
+          }
+          authPauseNotified.delete(id);
           await pause(id, busy ? pollDelay(++polls, pollMs) : undefined, runtime.signal);
         }
         /** The next checkpoint, from the task as it stands now: ticks always move on. */
@@ -246,6 +295,7 @@ export function orbitWatch(options: OrbitWatchOptions) {
           await options.delivered(options.recordKey(id), pending.keys);
         };
         let backoff = checkpoint.backoff ?? 0;
+        let authError: AuthPauseError | undefined;
         try {
           // A follow-up kept for the user whose transitions a tick didn't live to mark delivered.
           if (checkpoint.kept) {
@@ -272,6 +322,15 @@ export function orbitWatch(options: OrbitWatchOptions) {
           let quiet = false;
           // A tick that ran against another record (the page switched mid-tick) says nothing here.
           if (result.recordKey === options.recordKey(id)) {
+            authError = result.authError;
+            if (authError) {
+              if (!authPauseNotified.has(id)) {
+                authPauseNotified.add(id);
+                options.authPaused?.(id, authError);
+              }
+            } else {
+              authPauseNotified.delete(id);
+            }
             for (const event of result.transitions) options.settled(id, settledOf(event));
             const keys = result.transitions.map((t) => t.key);
             if (result.resumePrompt && keys.length) {
@@ -306,6 +365,7 @@ export function orbitWatch(options: OrbitWatchOptions) {
             // Settled work starts the backoff over: what follows tends to be more work.
             if (keys.length) backoff = 0;
             quiet =
+              !authError &&
               result.inProgress === 0 &&
               result.pendingEnrichment === 0 &&
               result.openSubmissions === 0;
@@ -358,7 +418,7 @@ export function orbitWatch(options: OrbitWatchOptions) {
           backoff = step;
         }
         // pi-durable runs the phase again once its checkpoint has moved, as it has above.
-        await pause(id, pollDelay(backoff, pollMs), runtime.signal);
+        await pause(id, authError ? authReprobeMs : pollDelay(backoff, pollMs), runtime.signal);
       },
     },
     abort: async (current, runtime, context) => {

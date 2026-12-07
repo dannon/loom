@@ -27,7 +27,16 @@ import { FollowUps, MAX_AUTO_FOLLOW_UPS } from "../documents";
 import { text } from "../fake-model";
 import { agentModels } from "../model";
 import { resolve } from "../providers";
-import { orbitWatch, pollDelay, wakeups, Watching, type Settled } from "./watch";
+import {
+  AUTH_WATCH_REPROBE_MS,
+  orbitWatch,
+  pollDelay,
+  wakeups,
+  Watching,
+  type AuthPauseError,
+  type BackgroundPollResult,
+  type Settled,
+} from "./watch";
 
 const ctx = BACKGROUND_CONTEXT;
 const LLM = "http://llm.test/v1";
@@ -64,11 +73,15 @@ async function setup(
   {
     delivered: deliver = async () => {},
     pollMs = 2,
+    authReprobeMs = 5_000,
+    background,
     storage = new MemoryStorage() as Storage,
     reopen,
   }: {
     delivered?: (keys: readonly string[]) => Promise<void>;
     pollMs?: number;
+    authReprobeMs?: number;
+    background?: (id: ConversationId) => Promise<BackgroundPollResult>;
     storage?: Storage;
     /** A conversation already in `storage`, opened again as a reload would. */
     reopen?: ConversationId;
@@ -79,22 +92,26 @@ async function setup(
   const settled: Settled[] = [];
   const delivered: string[][] = [];
   const held: ConversationId[] = [];
+  const authPaused: Array<{ id: ConversationId; error: AuthPauseError }> = [];
   let bound: ConversationId | undefined;
-  const { wake, woken } = wakeups();
+  const { wake, wakeAll, woken } = wakeups();
   const watch = orbitWatch({
     pollMs,
+    authReprobeMs,
     bound: (id) => id === bound,
     recordKey: key,
     poll: async (options) => {
       polls.push(options);
       return script(polls.length, bound!);
     },
+    ...(background ? { background } : {}),
     delivered: async (_key, keys) => {
       await deliver(keys);
       delivered.push([...keys]);
     },
     settled: (_id, s) => void settled.push(s),
     held: (id) => void held.push(id),
+    authPaused: (id, error) => void authPaused.push({ id, error }),
     woken,
   });
   const registry = createRegistry();
@@ -120,10 +137,12 @@ async function setup(
     settled,
     delivered,
     held,
+    authPaused,
     ensure,
     active,
     bind: (id: ConversationId | undefined) => (bound = id),
     wake,
+    wakeAll,
     checkpoint: async () =>
       (await harness.inspect(ctx)).tasks.find((t) => t.record.kind === "olit.galaxy-watch")?.record
         .state as { checkpoint?: { ticks: number; backoff?: number } } | undefined,
@@ -519,5 +538,132 @@ describe("the watch's pace", () => {
   it("waits longer between polls after the first minute, up to two minutes", () => {
     const waits = Array.from({ length: 12 }, (_, i) => pollDelay(i + 1, 10_000) / 1000);
     expect(waits).toEqual([10, 10, 10, 10, 10, 10, 20, 40, 80, 120, 120, 120]);
+  });
+});
+
+describe("the Orbit watch under auth expiry and closed-tab recovery", () => {
+  it("exports a 5-minute slow auth re-probe interval", () => {
+    expect(AUTH_WATCH_REPROBE_MS).toBe(5 * 60_000);
+  });
+
+  it("advances an unshown conversation in background and delivers its dossier once on attach", async () => {
+    let bgCalls = 0;
+    const DOSSIER_PROMPT =
+      "[Orbit automatic Galaxy follow-up] j1 failed\n\n[Wake-Up Dossier]\n- stderr: boom";
+    const w = await setup(
+      (n, id) =>
+        n === 1
+          ? tick(key(id), {
+              transitions: [event(key(id), "failed")],
+              resumePrompt: DOSSIER_PROMPT,
+            })
+          : tick(key(id)),
+      {
+        pollMs: 5,
+        background: async () => {
+          bgCalls++;
+          return { busy: bgCalls < 2 };
+        },
+      },
+    );
+    w.bind(undefined);
+    await w.ensure();
+    await vi.waitFor(() => expect(bgCalls).toBe(2));
+    expect(w.polls).toEqual([]);
+    expect(await inputs(w.conversation)).toEqual([]);
+
+    // User re-opens / attaches the conversation: dossier is delivered once under deterministic requestId.
+    w.bind(w.conversation.id);
+    w.wake(w.conversation.id);
+    await vi.waitFor(async () => expect(await w.active()).toBe(false));
+    expect(w.delivered).toEqual([["job:j1:failed"]]);
+    await vi.waitFor(async () => expect(await inputs(w.conversation)).toEqual([DOSSIER_PROMPT]));
+  });
+
+  it("parks a bound watch on result.authError instead of spinning and wakes immediately on credential update", async () => {
+    let authBroken = true;
+    const w = await setup(
+      (_n, id) =>
+        authBroken
+          ? tick(key(id), {
+              inProgress: 1,
+              authError: { status: 401, message: "Galaxy API 401: Invalid API key" },
+            })
+          : tick(key(id), {
+              transitions: [event(key(id))],
+              resumePrompt: "[follow-up] j1 completed",
+            }),
+      { pollMs: 5, authReprobeMs: 60_000 },
+    );
+
+    await w.ensure();
+    await vi.waitFor(() => expect(w.polls).toHaveLength(1));
+    // Wait several normal pollMs intervals: parked watch must NOT spin!
+    await new Promise((r) => setTimeout(r, 60));
+    expect(w.polls).toHaveLength(1);
+    expect(w.authPaused).toHaveLength(1);
+    expect(w.authPaused[0].error.status).toBe(401);
+    expect(await w.active()).toBe(true);
+
+    // Credentials updated -> wakeAll() wakes parked watch immediately.
+    authBroken = false;
+    w.wakeAll();
+    await vi.waitFor(async () => expect(await w.active()).toBe(false));
+    expect(w.polls).toHaveLength(2);
+    expect(w.delivered).toEqual([["job:j1:completed"]]);
+  });
+
+  it("parks an unbound background watch on authError and wakes immediately on wakeAll", async () => {
+    let bgCalls = 0;
+    let authBroken = true;
+    const w = await setup((_n, id) => tick(key(id)), {
+      pollMs: 5,
+      authReprobeMs: 60_000,
+      background: async () => {
+        bgCalls++;
+        if (authBroken) {
+          return { busy: true, authError: { status: 401, message: "Invalid API key" } };
+        }
+        return { busy: false };
+      },
+    });
+
+    w.bind(undefined);
+    await w.ensure();
+    await vi.waitFor(() => expect(bgCalls).toBe(1));
+    await new Promise((r) => setTimeout(r, 60));
+    // Parked on authReprobeMs, not hammering background every 5ms.
+    expect(bgCalls).toBe(1);
+    expect(w.authPaused).toHaveLength(1);
+    expect(w.authPaused[0].error.status).toBe(401);
+
+    // Reconnect wakes the parked background watch immediately.
+    authBroken = false;
+    w.wakeAll();
+    await vi.waitFor(() => expect(bgCalls).toBe(2));
+
+    w.bind(w.conversation.id);
+    w.wake(w.conversation.id);
+    await vi.waitFor(async () => expect(await w.active()).toBe(false));
+  });
+
+  it("wakes every parked waiter via wakeAll without spuriously double-waking", async () => {
+    const { wakeAll, woken } = wakeups();
+    const id1 = 10 as unknown as ConversationId;
+    const id2 = 11 as unknown as ConversationId;
+    let r1 = false;
+    let r2 = false;
+    const p1 = woken(id1).then(() => (r1 = true));
+    const p2 = woken(id2).then(() => (r2 = true));
+    wakeAll();
+    await Promise.all([p1, p2]);
+    expect(r1).toBe(true);
+    expect(r2).toBe(true);
+
+    // Next wait must wait (not spuriously resolved by a leftover early flag).
+    let r1Again = false;
+    void woken(id1).then(() => (r1Again = true));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(r1Again).toBe(false);
   });
 });

@@ -404,6 +404,26 @@ export async function assembleWakeUpDossierBatch(
             return;
           }
           if (f.kind === "job") {
+            if (f.outcome === "early_fail") {
+              // Cohort early_fail uses attemptId as f.id; inspect the cohort's sampleFailedIds.
+              const alert = f.earlyFail;
+              if (alert) {
+                runDossiers[idx].totalFailedJobs = alert.failedCount;
+                const safeSampleIds = alert.sampleFailedIds.filter(isSafeId);
+                for (const jobId of safeSampleIds) {
+                  invocationFailedTargets.push({ runIdx: idx, jobId });
+                }
+                const unlistedFailed = alert.failedCount - safeSampleIds.length;
+                if (unlistedFailed > 0) {
+                  runOmissions[idx].push({
+                    scope: "job",
+                    reason: "failed_job_sample_cap",
+                    count: unlistedFailed,
+                  });
+                }
+              }
+              return;
+            }
             const expectedFailed = f.outcome === "failed" || f.outcome === "failing";
             let reservedSlot = false;
             if (expectedFailed) {
@@ -595,10 +615,17 @@ export async function assembleWakeUpDossierBatch(
         },
       );
 
-      // Phase 2: Bounded failed job inspection (max 6 across the entire batch)
+      // Phase 2: Bounded failed job inspection (max 6 unique jobs across the entire batch)
+      const seenFailedJobIds = new Set(prefetchedFailedTargets.map((t) => t.jobId));
+      const dedupedDeferredTargets: typeof invocationFailedTargets = [];
+      for (const target of invocationFailedTargets) {
+        if (seenFailedJobIds.has(target.jobId)) continue;
+        seenFailedJobIds.add(target.jobId);
+        dedupedDeferredTargets.push(target);
+      }
       const remainingFailedBudget = Math.max(0, DOSSIER_MAX_FAILED_JOBS_BATCH - failedJobsReserved);
-      const sampledInvocationTargets = invocationFailedTargets.slice(0, remainingFailedBudget);
-      const unsampledInvocationTargets = invocationFailedTargets.slice(remainingFailedBudget);
+      const sampledInvocationTargets = dedupedDeferredTargets.slice(0, remainingFailedBudget);
+      const unsampledInvocationTargets = dedupedDeferredTargets.slice(remainingFailedBudget);
       for (const skipped of unsampledInvocationTargets) {
         runOmissions[skipped.runIdx].push({
           scope: "job",

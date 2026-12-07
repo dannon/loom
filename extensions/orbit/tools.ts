@@ -43,6 +43,7 @@ import {
   UnknownAnchorError,
 } from "./notebook-anchors";
 import {
+  GalaxyApiError,
   INVOCATION_SCHEDULED_OK,
   INVOCATION_SCHEDULING_DONE,
   getGalaxyConfig,
@@ -919,6 +920,10 @@ export interface CheckResultEntry {
   newStatus?: InvocationYaml["status"];
   lastPolledAt?: string;
   autoAction?: string;
+  /** HTTP status code when checking this invocation failed with a GalaxyApiError. */
+  httpStatus?: number;
+  /** True when the check failed with HTTP 401 or 403. */
+  authError?: boolean;
 }
 
 const TERMINAL_INVOCATION_STATES = INVOCATION_SCHEDULING_DONE;
@@ -1240,6 +1245,16 @@ export async function checkInvocations(
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      const httpStatus =
+        error instanceof GalaxyApiError
+          ? error.status
+          : error &&
+              typeof error === "object" &&
+              (error as { name?: unknown }).name === "GalaxyApiError" &&
+              typeof (error as { status?: unknown }).status === "number"
+            ? (error as { status: number }).status
+            : undefined;
+      const authError = httpStatus === 401 || httpStatus === 403;
       results.push({
         invocationId: block.invocationId,
         notebookAnchor: block.notebookAnchor,
@@ -1250,6 +1265,8 @@ export async function checkInvocations(
         otherStates: {},
         activeJobs: 0,
         autoAction: `check_error: ${msg}`,
+        ...(httpStatus !== undefined ? { httpStatus } : {}),
+        ...(authError ? { authError: true } : {}),
       });
     }
   }

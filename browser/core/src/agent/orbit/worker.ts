@@ -19,7 +19,7 @@ import {
 
 import { registeredGalaxyTools } from "../../../../../extensions/orbit/galaxy-tool-source";
 import { createPage, listHistoryPages } from "../../../../../extensions/orbit/galaxy-pages-api";
-import { pollGalaxyNow } from "../../../../../extensions/orbit/galaxy-poller";
+import { clearAuthBlocked, pollGalaxyNow } from "../../../../../extensions/orbit/galaxy-poller";
 import { galaxyBackgroundIdle } from "../../../../../extensions/orbit/galaxy-reconcile";
 import { captureLateSubmission } from "../../../../../extensions/orbit/galaxy-submission-capture";
 import { isSubmissionTool } from "../../../../../extensions/orbit/galaxy-submission";
@@ -146,7 +146,7 @@ function decline(id: ConversationId, runOnly = false) {
 const pageKey = (id: ConversationId) => `${env.root}/${id}/notebook.md`;
 
 /** A conversation's watch, sleeping between ticks, woken when something asks it to look now. */
-const { wake, woken, clear: clearWakeups } = wakeups();
+const { wake, wakeAll, woken, clear: clearWakeups } = wakeups();
 
 let watch: ReturnType<typeof orbitWatch>;
 
@@ -158,16 +158,20 @@ const makeWatch = (pollMs?: number) =>
     poll: (options) => pollGalaxyNow(options),
     background: async (id) => {
       // A watch resumed while the runtime is still opening: busy, so it looks again shortly.
-      if (!runtime) return true;
+      if (!runtime) return { busy: true };
       const key = pageKey(id);
       // Not shown since this worker started (a reload): its store comes from its binding.
       if (!installedRecordStoreFor(key)) {
         const bound = await runtime!.harness.snapshot(Binding, id, context);
         // No page yet: nothing has been written that could move.
-        if (!bound?.pageId) return false;
+        if (!bound?.pageId) return { busy: false };
         addRecordStore(await recordFor(id));
       }
-      return (await pollGalaxyNow({ recordKey: key })).inProgress > 0;
+      const tick = await pollGalaxyNow({ recordKey: key });
+      return {
+        busy: tick.inProgress > 0 || tick.authError !== undefined,
+        ...(tick.authError ? { authError: tick.authError } : {}),
+      };
     },
     delivered: (recordKey, keys) => submissionLedger().delivered(recordKey, keys),
     settled: (id, settled) => {
@@ -175,6 +179,16 @@ const makeWatch = (pollMs?: number) =>
     },
     held: (id) => {
       if (conversation?.id === id) void postHeld().catch(failed);
+    },
+    authPaused: (id, err) => {
+      if (conversation?.id === id) {
+        post({
+          type: "notice",
+          level: "warning",
+          text: `Galaxy authentication failed (HTTP ${err.status}) -- background polling is paused until you sign in or reconnect.`,
+          conversationId: id,
+        });
+      }
     },
     woken,
   });
@@ -341,10 +355,14 @@ function current(started: { generation: number; attempt: number }) {
 }
 
 async function open(request: OpenRequest) {
-  // Once booted, a second open (the other-tab handover) finds the brain here already. While one
-  // is still booting, only "Use it here" goes ahead: the open it follows waits on the other tab's
-  // lock, perhaps for good.
-  if (orbit || (opening && !request.steal)) return;
+  // Once booted, a second open (the other-tab handover or credential reconnect) finds the brain
+  // here already; clear any auth pause and wake parked watches so they re-probe immediately.
+  if (orbit) {
+    clearAuthBlocked();
+    wakeAll();
+    return;
+  }
+  if (opening && !request.steal) return;
   opening = true;
   const started = { generation, attempt: ++attempt };
   try {
@@ -655,7 +673,17 @@ async function handle(data: PageMessage) {
       "new",
     );
   } else if (data.type === "switch") {
-    await reply(data.id, () => runtime!.switchModel(conversation!, data.config));
+    await reply(data.id, async () => {
+      await runtime!.switchModel(conversation!, data.config);
+      if (
+        data.config.galaxy_key !== undefined ||
+        data.config.galaxy_root !== undefined ||
+        data.config.credentials !== undefined
+      ) {
+        clearAuthBlocked();
+        wakeAll();
+      }
+    });
   } else if (data.type === "export") {
     await reply(data.id, () => runtime!.export(conversation!, data.title));
   } else if (data.type === "saved") {

@@ -113,11 +113,14 @@ export function isClosedSubmission(entry: SubmissionEntry): boolean {
 }
 
 /**
- * A delivered "failing" event is kept: the invocation's block stays in flight, so every tick
- * sees the failure again, and the kept key is what stops a second announcement.
+ * A delivered mid-flight failure ("failing" or "early_fail") is kept: the run's blocks stay in
+ * flight, so subsequent ticks and restarts see the failure again, and the kept key is what stops
+ * a second announcement.
  */
 function keepsAfterDelivery(event: TerminalEvent): boolean {
-  return event.state === "delivered" && event.outcome === "failing";
+  return (
+    event.state === "delivered" && (event.outcome === "failing" || event.outcome === "early_fail")
+  );
 }
 
 /** Closed entries and settled events go; what is still open, reserved or undelivered stays. */

@@ -28,6 +28,99 @@ import {
   recordActiveAtShutdown,
 } from "./registry-runtime";
 import { getGalaxyConfig } from "./galaxy-api";
+import {
+  createMemoryLedger,
+  setSubmissionLedger,
+  type LedgerState,
+  type SubmissionLedger,
+} from "./submission-ledger";
+
+const LEDGER_FILENAME = "submission-ledger.json";
+let ledgerWriteSeq = 0;
+
+function parsePersistedLedgerState(raw: string): LedgerState {
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("expected JSON object");
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.entries)) throw new Error("missing entries array");
+  if (!obj.events || typeof obj.events !== "object" || Array.isArray(obj.events)) {
+    throw new Error("missing events map");
+  }
+  if (!obj.histories || typeof obj.histories !== "object" || Array.isArray(obj.histories)) {
+    throw new Error("missing histories map");
+  }
+  return {
+    entries: obj.entries as LedgerState["entries"],
+    events: obj.events as LedgerState["events"],
+    histories: obj.histories as LedgerState["histories"],
+  };
+}
+
+/**
+ * Open a sync-fs file-backed SubmissionLedger under `<analysisDir>/.loom/submission-ledger.json`
+ * for Desktop and CLI sessions. Uses atomic tmp-file + rename replacement so a crash never leaves
+ * a half-written ledger. Corrupt JSON starts empty with a visible warning; an unwritable directory
+ * falls back to an in-memory ledger with a visible warning.
+ */
+export function openDesktopFileSubmissionLedger(analysisDir: string): {
+  ledger: SubmissionLedger;
+  warning?: string;
+  fileBacked: boolean;
+} {
+  const loomDir = path.join(analysisDir, ".loom");
+  const ledgerPath = path.join(loomDir, LEDGER_FILENAME);
+  let state: LedgerState | undefined;
+  let warning: string | undefined;
+
+  try {
+    fs.mkdirSync(loomDir, { recursive: true });
+    fs.accessSync(loomDir, fs.constants.W_OK);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn("[submission-ledger] ledger directory unwritable, falling back to memory:", err);
+    return {
+      ledger: createMemoryLedger(),
+      warning: `Orbit submission ledger could not be stored in ${loomDir} (${msg}) -- falling back to an in-memory ledger.`,
+      fileBacked: false,
+    };
+  }
+
+  if (fs.existsSync(ledgerPath)) {
+    try {
+      const raw = fs.readFileSync(ledgerPath, "utf8");
+      if (raw.trim().length > 0) {
+        state = parsePersistedLedgerState(raw);
+      }
+    } catch (err) {
+      console.warn("[submission-ledger] corrupt ledger file, starting empty:", ledgerPath, err);
+      warning = `Orbit submission ledger at ${ledgerPath} was corrupt and has been reset -- continuing with an empty ledger.`;
+    }
+  }
+
+  const persist = async (nextState: LedgerState): Promise<void> => {
+    fs.mkdirSync(loomDir, { recursive: true });
+    const tmpPath = `${ledgerPath}.${process.pid}.${Date.now()}.${++ledgerWriteSeq}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(nextState), "utf8");
+    try {
+      fs.renameSync(tmpPath, ledgerPath);
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        /* best-effort cleanup */
+      }
+      throw err;
+    }
+  };
+
+  return {
+    ledger: createMemoryLedger({ ...(state ? { state } : {}), persist }),
+    ...(warning ? { warning } : {}),
+    fileBacked: true,
+  };
+}
 
 // Tracked across the session so the shutdown handler can write a complete
 // `loom-session` block. ctx is per-event; we can't read it on shutdown
@@ -113,6 +206,19 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
         return true; // stale context: let the ack timeout decide
       }
     };
+    const profile = capabilityProfile();
+    const notebookPath = getNotebookPath();
+    const analysisDir =
+      profile.notebook === "page" && notebookPath ? path.dirname(notebookPath) : process.cwd();
+
+    // Persist the submission ledger on Desktop/CLI BEFORE starting the poller so the first tick
+    // settles any pre-crash reservations and dedupes delivered mid-flight alerts across restarts.
+    if (profile.files && profile.ui !== "worker") {
+      const opened = openDesktopFileSubmissionLedger(analysisDir);
+      setSubmissionLedger(opened.ledger);
+      if (opened.warning) toast(opened.warning, "warning");
+    }
+
     startGalaxyPoller(toast, resumeFn);
 
     // Live Galaxy history for the dashboard panel, pushed from the poller tick
@@ -131,11 +237,6 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
     // It hangs off the record the way the activity log does: a page record's
     // key is per conversation, so two pages hosted by one worker never share
     // approvals, while a file record's dirname is the cwd it always was.
-    const notebookPath = getNotebookPath();
-    const analysisDir =
-      capabilityProfile().notebook === "page" && notebookPath
-        ? path.dirname(notebookPath)
-        : process.cwd();
     const registry = openSessionRegistry({
       analysisDir,
       sessionId: sessionStart.id,

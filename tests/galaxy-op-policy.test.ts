@@ -314,6 +314,7 @@ describe("create_page and update_page checks", () => {
 
   it("has no refused hook, no settled trait and nothing for other ops", () => {
     expect(Object.keys(GALAXY_OP_POLICY).sort()).toEqual([
+      "cancel_workflow_invocation",
       "create_page",
       "get_page",
       "revert_page_revision",
