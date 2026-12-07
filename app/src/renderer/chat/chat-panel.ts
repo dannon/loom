@@ -1251,7 +1251,7 @@ export function updateProposalCardStatus(
   update: ProposalStatusUpdate,
 ): void {
   if (!isProposalStatusUpdate(update)) return;
-  const cards = [...container.querySelectorAll<HTMLElement>(".proposal-card")];
+  const cards = Array.from(container.querySelectorAll<HTMLElement>(".proposal-card"));
   for (const card of cards) {
     if (!authenticLiveProposalCards.has(card)) continue;
     if (card.dataset.proposalId !== update.proposalId) continue;
