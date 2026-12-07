@@ -56,6 +56,43 @@ export function couplingViolations(entry: string): string[] {
   return problems;
 }
 
+const BROWSER_GLOBAL_RE = /\b(Buffer|process)\b/;
+
+/**
+ * Stricter check for browser-safe, zero-dependency core modules: no third-party packages,
+ * no Node builtins, no forbidden local modules, and no `Buffer` / `process` globals anywhere
+ * in the module's local import graph.
+ */
+export function browserCoreViolations(entry: string): string[] {
+  const seen = new Set<string>();
+  const problems: string[] = [];
+  const queue = [entry];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const src = fs.readFileSync(file, "utf-8");
+    const globalMatch = src.match(BROWSER_GLOBAL_RE);
+    if (globalMatch) {
+      problems.push(`${path.basename(file)}: global ${globalMatch[1]}`);
+    }
+    for (const m of src.matchAll(IMPORT_RE)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const where = `${path.basename(file)}: ${spec}`;
+      if (spec.startsWith(".")) {
+        const target = resolveLocal(file, spec);
+        if (FORBIDDEN_LOCAL.has(path.basename(target)) && path.dirname(target) === EXT) {
+          problems.push(where);
+        }
+        queue.push(target);
+      } else {
+        problems.push(where);
+      }
+    }
+  }
+  return problems;
+}
+
 describe("registry has no harness coupling", () => {
   it("imports only Node builtins and its own modules", () => {
     expect(couplingViolations(path.join(EXT, "registry.ts"))).toEqual([]);
@@ -68,6 +105,12 @@ describe("registry has no harness coupling", () => {
   it("holds for the evaluation core and the Page carrier codec too", () => {
     expect(couplingViolations(path.join(EXT, "registry-evaluation.ts"))).toEqual([]);
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
+  });
+
+  it("holds for zero-dependency browser-safe schema projector (no builtins or Node globals)", () => {
+    const file = path.join(EXT, "galaxy-schema-projector.ts");
+    expect(couplingViolations(file)).toEqual([]);
+    expect(browserCoreViolations(file)).toEqual([]);
   });
 
   it("walks the whole graph, not just the entry file", () => {
