@@ -56,6 +56,42 @@ export function couplingViolations(entry: string): string[] {
   return problems;
 }
 
+/** Every Node builtin or browser-unsafe global violation in `entry`'s import graph. */
+export function browserPureViolations(entry: string): string[] {
+  const seen = new Set<string>();
+  const problems: string[] = [];
+  const queue = [entry];
+  const NODE_GLOBAL_RE = /\b(?:Buffer|process)\b/;
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const src = fs.readFileSync(file, "utf-8");
+    for (const m of src.matchAll(IMPORT_RE)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const where = `${path.basename(file)}: ${spec}`;
+      if (spec.startsWith(".")) {
+        const target = resolveLocal(file, spec);
+        if (FORBIDDEN_LOCAL.has(path.basename(target)) && path.dirname(target) === EXT) {
+          problems.push(where);
+        }
+        queue.push(target);
+      } else {
+        // Pure browser core modules may not import Node builtins OR third-party packages.
+        problems.push(where);
+      }
+    }
+    const stripped = src
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "")
+      .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+    if (NODE_GLOBAL_RE.test(stripped)) {
+      problems.push(`${path.basename(file)}: Buffer/process global`);
+    }
+  }
+  return problems;
+}
+
 describe("registry has no harness coupling", () => {
   it("imports only Node builtins and its own modules", () => {
     expect(couplingViolations(path.join(EXT, "registry.ts"))).toEqual([]);
@@ -68,6 +104,11 @@ describe("registry has no harness coupling", () => {
   it("holds for the evaluation core and the Page carrier codec too", () => {
     expect(couplingViolations(path.join(EXT, "registry-evaluation.ts"))).toEqual([]);
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
+  });
+
+  it("holds with zero Node builtins or Buffer/process globals for galaxy-qc-parsers", () => {
+    expect(couplingViolations(path.join(EXT, "galaxy-qc-parsers.ts"))).toEqual([]);
+    expect(browserPureViolations(path.join(EXT, "galaxy-qc-parsers.ts"))).toEqual([]);
   });
 
   it("walks the whole graph, not just the entry file", () => {
