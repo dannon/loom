@@ -115,6 +115,15 @@ describe("registry has no harness coupling", () => {
     }
   });
 
+  it("keeps galaxy-schema-cache.ts free of Node builtins and Buffer/process globals", () => {
+    const src = fs.readFileSync(path.join(EXT, "galaxy-schema-cache.ts"), "utf-8");
+    expect(src).not.toMatch(BROWSER_GLOBAL_RE);
+    const builtinImports = [...src.matchAll(IMPORT_RE)]
+      .map((m) => m[1] ?? m[2] ?? m[3])
+      .filter((spec) => BUILTINS.has(spec));
+    expect(builtinImports).toEqual([]);
+  });
+
   it("walks the whole graph, not just the entry file", () => {
     // Guard against the walker going quiet: it must reach the modules the
     // store is built from.

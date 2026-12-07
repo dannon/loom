@@ -316,6 +316,8 @@ describe("create_page and update_page checks", () => {
     expect(Object.keys(GALAXY_OP_POLICY).sort()).toEqual([
       "create_page",
       "get_page",
+      "get_tool_details",
+      "get_tool_input_template",
       "revert_page_revision",
       "run_tool",
       "update_page",
