@@ -106,9 +106,22 @@ describe("registry has no harness coupling", () => {
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
   });
 
-  it("holds with zero Node builtins or Buffer/process globals for galaxy-qc-parsers", () => {
+  it("holds with zero Node builtins or Buffer/process globals for galaxy-qc-parsers and galaxy-dossier", () => {
     expect(couplingViolations(path.join(EXT, "galaxy-qc-parsers.ts"))).toEqual([]);
     expect(browserPureViolations(path.join(EXT, "galaxy-qc-parsers.ts"))).toEqual([]);
+    expect(couplingViolations(path.join(EXT, "galaxy-dossier.ts"))).toEqual([]);
+    expect(browserPureViolations(path.join(EXT, "galaxy-dossier.ts"))).toEqual([]);
+  });
+
+  it("keeps galaxy-dossier-fetch free of Node builtins and Buffer/process globals", () => {
+    const src = fs.readFileSync(path.join(EXT, "galaxy-dossier-fetch.ts"), "utf-8");
+    const imports = [...src.matchAll(IMPORT_RE)].map((m) => m[1] ?? m[2] ?? m[3]);
+    expect(imports.filter((spec) => BUILTINS.has(spec))).toEqual([]);
+    const stripped = src
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "")
+      .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+    expect(stripped).not.toMatch(/\b(?:Buffer|process)\b/);
   });
 
   it("walks the whole graph, not just the entry file", () => {

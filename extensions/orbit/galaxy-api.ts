@@ -69,6 +69,19 @@ export interface GalaxyJobDetailsResponse {
   inputs?: Record<string, unknown>;
   outputs?: Record<string, unknown>;
   output_collections?: Record<string, unknown>;
+  command_line?: string | null;
+  job_messages?: Array<{
+    desc?: string;
+    code_desc?: string;
+    error_level?: number;
+    type?: string;
+  }>;
+  tool_stderr?: string | null;
+  job_stderr?: string | null;
+  stderr?: string | null;
+  tool_stdout?: string | null;
+  job_stdout?: string | null;
+  stdout?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -575,6 +588,130 @@ export async function galaxyGetDataset(
   } catch (err) {
     throw asOrbitFailure(err);
   }
+}
+
+export interface DatasetHeadResult {
+  text: string;
+  truncated: boolean;
+  bytesRead: number;
+  totalBytes?: number | null;
+}
+
+function parseTotalBytesFromHeaders(resp: Response): number | null {
+  const headers = resp.headers;
+  if (!headers || typeof headers.get !== "function") return null;
+  const contentRange = headers.get("content-range");
+  if (contentRange) {
+    const m = /^bytes\s+(?:\d+-\d+|\*)\/(\d+|\*)$/i.exec(contentRange.trim());
+    if (m && m[1] !== "*") {
+      const total = Number(m[1]);
+      if (Number.isFinite(total) && total >= 0) return total;
+    }
+  }
+  if (resp.status === 200) {
+    const contentLength = headers.get("content-length");
+    if (contentLength) {
+      const len = Number(contentLength.trim());
+      if (Number.isFinite(len) && len >= 0) return len;
+    }
+  }
+  return null;
+}
+
+/**
+ * Fetch up to `maxBytes` of a dataset's raw content via HTTP Range (`bytes=0-${maxBytes}`,
+ * i.e. `maxBytes + 1` bytes) so exact-boundary truncation is always detected even when
+ * the server ignores `Range` or omits `Content-Range`. Incoming stream chunks are sliced
+ * before retention and the reader is cancelled immediately on overflow.
+ */
+export async function galaxyGetDatasetHead(
+  datasetId: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<DatasetHeadResult> {
+  const config = getGalaxyConfig();
+  if (!config) throw new Error("Galaxy credentials not configured (GALAXY_URL, GALAXY_API_KEY)");
+
+  const limit = Math.max(0, Math.floor(maxBytes));
+  const url = `${config.url}/api/datasets/${encodeURIComponent(datasetId)}/display`;
+  const resp = await galaxyFetch(url, {
+    headers: {
+      "x-api-key": config.apiKey,
+      Range: `bytes=0-${limit}`,
+    },
+    signal,
+  });
+
+  if (resp.status === 416) {
+    const totalBytes = parseTotalBytesFromHeaders(resp);
+    if (totalBytes === 0) {
+      return { text: "", truncated: false, bytesRead: 0, totalBytes: 0 };
+    }
+    const body = await resp.text().catch(() => "");
+    throw new GalaxyApiError(resp.status, body, resp.statusText);
+  }
+
+  if (!resp.ok) {
+    const body = await resp.text().catch(() => "");
+    throw new GalaxyApiError(resp.status, body, resp.statusText);
+  }
+
+  const totalBytes = parseTotalBytesFromHeaders(resp);
+  const reader =
+    resp.body && typeof resp.body.getReader === "function" ? resp.body.getReader() : null;
+
+  if (reader) {
+    const chunks: Uint8Array[] = [];
+    let retained = 0;
+    let sawOverflow = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        if (retained < limit) {
+          const take = Math.min(limit - retained, value.byteLength);
+          chunks.push(value.slice(0, take));
+          retained += take;
+          if (value.byteLength > take) {
+            sawOverflow = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+        } else {
+          sawOverflow = true;
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const merged = new Uint8Array(retained);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(merged);
+    const truncated = sawOverflow || (totalBytes !== null && totalBytes > retained);
+    return { text, truncated, bytesRead: retained, totalBytes };
+  }
+
+  const rawText = await resp.text();
+  const encoded = new TextEncoder().encode(rawText);
+  if (encoded.byteLength > limit) {
+    const sliced = encoded.subarray(0, limit);
+    return {
+      text: new TextDecoder("utf-8", { fatal: false }).decode(sliced),
+      truncated: true,
+      bytesRead: limit,
+      totalBytes: totalBytes ?? encoded.byteLength,
+    };
+  }
+  const truncated = totalBytes !== null && totalBytes > encoded.byteLength;
+  return { text: rawText, truncated, bytesRead: encoded.byteLength, totalBytes };
 }
 
 /**

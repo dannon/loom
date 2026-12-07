@@ -54,6 +54,7 @@ import {
   sameGalaxyServer,
 } from "./galaxy-api";
 import { buildResumePrompt, isResumableOutcome, type GalaxyFollowUp } from "./auto-resume";
+import { assembleWakeUpDossierBatch } from "./galaxy-dossier-fetch";
 import {
   applyJobPollUpdate,
   findJobBlocks,
@@ -127,11 +128,15 @@ export interface TickResult {
   openSubmissions: number;
   /** The follow-up turn for those transitions, when any of them warrants one. */
   resumePrompt?: string;
+  /** Auth error observed while polling or assembling the wake-up dossier (HTTP 401/403). */
+  authError?: { status: number; message: string };
 }
 
 interface TickRun {
   recordKey: string | null;
   transitions: TerminalEvent[];
+  resumePrompt?: string;
+  authError?: { status: number; message: string };
 }
 
 /** Surface a toast to the shell when a background invocation finishes. */
@@ -762,9 +767,14 @@ async function tickResult(run: TickRun): Promise<TickResult> {
     inProgress: 0,
     pendingEnrichment: 0,
     openSubmissions: 0,
+    ...(run.authError ? { authError: run.authError } : {}),
   };
-  const followUps = run.transitions.filter(followsUp).map(asFollowUp);
-  if (followUps.length > 0) result.resumePrompt = buildResumePrompt(followUps);
+  if (run.resumePrompt !== undefined) {
+    result.resumePrompt = run.resumePrompt;
+  } else {
+    const followUps = run.transitions.filter(followsUp).map(asFollowUp);
+    if (followUps.length > 0) result.resumePrompt = buildResumePrompt(followUps);
+  }
   if (!run.recordKey) return result;
   // What can't be read counts as still open, so a caller waiting for quiet doesn't stop on a fault.
   try {
@@ -942,7 +952,7 @@ async function runTick(options: PollOptions): Promise<TickRun> {
     // record, so a transition a dead tick persisted but never announced goes
     // out with this one. A tick whose session switched to another record
     // leaves them there for the next tick on this one.
-    if (tickNotebook && current()) run.transitions = await deliverEvents(tickNotebook);
+    if (tickNotebook && current()) run.transitions = await deliverEvents(tickNotebook, run);
     // The count paces the bound record's reconcile; an unshown record's tick runs no capture hook.
     if (options.recordKey === undefined || current()) tickCount++;
     // Reconcile and enrichment read whichever record is bound when they run, so a tick whose
@@ -972,7 +982,7 @@ async function runTick(options: PollOptions): Promise<TickRun> {
  * so reopening it later delivers them then.) Under the
  * worker the durable watch delivers them and marks them itself, so they are only returned.
  */
-async function deliverEvents(tickNotebook: string): Promise<TerminalEvent[]> {
+async function deliverEvents(tickNotebook: string, run: TickRun): Promise<TerminalEvent[]> {
   const ledger = submissionLedger();
   let events: TerminalEvent[];
   try {
@@ -981,12 +991,25 @@ async function deliverEvents(tickNotebook: string): Promise<TerminalEvent[]> {
     console.error("[galaxy-poller] undelivered events not read:", err);
     return [];
   }
-  if (events.length === 0 || underWorker()) return events;
+  if (events.length === 0) return events;
   const followUps = events.filter(followsUp).map(asFollowUp);
+  // Assemble ONE bounded batch dossier before delivery and share the immutable
+  // resumePrompt across Desktop deliverEvents and Browser tickResult (zero double-fetch).
+  if (followUps.length > 0 && followUpsOn()) {
+    try {
+      const assembled = await assembleWakeUpDossierBatch(followUps);
+      if (assembled.authError) run.authError = assembled.authError;
+      run.resumePrompt = buildResumePrompt(followUps, assembled.batch);
+    } catch (err) {
+      console.error("[galaxy-poller] wake-up dossier assembly failed:", err);
+      run.resumePrompt = buildResumePrompt(followUps);
+    }
+  }
+  if (underWorker()) return events;
   const deliver = resume;
   if (deliver && followUps.length > 0 && getNotebookPath() === tickNotebook) {
     try {
-      deliver(buildResumePrompt(followUps));
+      deliver(run.resumePrompt ?? buildResumePrompt(followUps));
     } catch (err) {
       console.error("[galaxy-poller] auto-resume send failed:", err);
     }

@@ -196,7 +196,7 @@ describe("the poller under the browser worker", () => {
 
   it("a tick that spans a switch advances its own record and leaves the next session alone", async () => {
     let release!: () => void;
-    mockJob.mockImplementation(
+    mockJob.mockImplementationOnce(
       (id) =>
         new Promise((r) => {
           release = () => r(jobDetails(id, "ok"));
