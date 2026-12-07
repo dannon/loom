@@ -278,7 +278,7 @@ export async function fetchCachedDatatypeGraph(opts?: {
 
 export async function fetchCachedDataTable(
   tableName: string,
-  opts?: { signal?: AbortSignal; bypassCache?: boolean },
+  opts?: { signal?: AbortSignal; bypassCache?: boolean; valueColumn?: string },
 ): Promise<{ result: DataTableLookupResult; fromCache: boolean }> {
   rethrowIfAborted(opts?.signal);
   const config = getGalaxyConfig();
@@ -289,7 +289,8 @@ export async function fetchCachedDataTable(
     };
   }
   const epoch = syncCredentials(config);
-  const cacheKey = `${config.url}\0${tableName}`;
+  const colKey = opts?.valueColumn ?? "value";
+  const cacheKey = `${config.url}\0${tableName}\0${colKey}`;
 
   if (!opts?.bypassCache) {
     const cached = dataTableCache.get(cacheKey);
@@ -321,10 +322,30 @@ export async function fetchCachedDataTable(
     };
   }
 
-  const columns = Array.isArray(raw.columns)
-    ? raw.columns.filter((c): c is string => typeof c === "string")
-    : [];
-  const valueIdx = columns.indexOf("value") >= 0 ? columns.indexOf("value") : 0;
+  let valueIdx: number;
+  if (raw.columns === undefined || raw.columns === null) {
+    valueIdx = 0;
+  } else if (Array.isArray(raw.columns)) {
+    const columns = raw.columns.filter((c): c is string => typeof c === "string");
+    if (opts?.valueColumn && columns.includes(opts.valueColumn)) {
+      valueIdx = columns.indexOf(opts.valueColumn);
+    } else if (columns.includes("value")) {
+      valueIdx = columns.indexOf("value");
+    } else if (columns.length === 1) {
+      valueIdx = 0;
+    } else {
+      return {
+        result: { status: "unavailable", reason: "ambiguous_value_column" },
+        fromCache: false,
+      };
+    }
+  } else {
+    return {
+      result: { status: "unavailable", reason: "ambiguous_value_column" },
+      fromCache: false,
+    };
+  }
+
   const values = new Set<string>();
   for (const row of raw.fields) {
     if (Array.isArray(row) && typeof row[valueIdx] === "string" && row[valueIdx] !== "") {
@@ -426,10 +447,26 @@ export async function fetchInputDatasetFacts(
     });
   }
 
+  const initialConfig = getGalaxyConfig();
+  const credsChanged = (): boolean => {
+    if (!initialConfig) return false;
+    const cur = getGalaxyConfig();
+    return cur === null || cur.url !== initialConfig.url || cur.apiKey !== initialConfig.apiKey;
+  };
+
   let cursor = 0;
   async function worker(): Promise<void> {
     while (cursor < toFetch.length) {
       rethrowIfAborted(signal);
+      if (credsChanged()) {
+        const remaining = toFetch[cursor++];
+        skipped.push({
+          check: "dataset_metadata",
+          key: remaining.ref.key,
+          reason: "Galaxy server or credentials changed during dataset metadata fetch",
+        });
+        continue;
+      }
       const { refKey, ref } = toFetch[cursor++];
       try {
         if (ref.src === "hdca") {
@@ -437,11 +474,27 @@ export async function fetchInputDatasetFacts(
             `/dataset_collections/${encodeURIComponent(ref.id)}?instance_type=history`,
             signal,
           );
+          if (credsChanged()) {
+            skipped.push({
+              check: "dataset_metadata",
+              key: ref.key,
+              reason: "Galaxy server or credentials changed during dataset metadata fetch",
+            });
+            continue;
+          }
           const fact = parseCollectionFact(ref.id, raw);
           if (fact) datasets.set(refKey, fact);
         } else {
           const suffix = ref.src === "ldda" ? "?hda_ldda=ldda" : "";
           const raw = await galaxyGet(`/datasets/${encodeURIComponent(ref.id)}${suffix}`, signal);
+          if (credsChanged()) {
+            skipped.push({
+              check: "dataset_metadata",
+              key: ref.key,
+              reason: "Galaxy server or credentials changed during dataset metadata fetch",
+            });
+            continue;
+          }
           const fact = parseDatasetFact(ref.src, ref.id, raw);
           if (fact) datasets.set(refKey, fact);
         }

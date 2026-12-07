@@ -122,9 +122,11 @@ function isRow(value: unknown): value is Row {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isStandardStructuralKey(key: string): boolean {
+export function isStandardStructuralKey(key: string): boolean {
   return (
-    STANDARD_STRUCTURAL_KEYS.has(key) || key.startsWith("__") || key.endsWith("|__identifier__")
+    STANDARD_STRUCTURAL_KEYS.has(key) ||
+    key.startsWith("__job_resource|") ||
+    key.endsWith("|__identifier__")
   );
 }
 

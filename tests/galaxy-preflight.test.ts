@@ -508,4 +508,54 @@ describe("preflightToolRun (Review Focus #1 & #2)", () => {
     expect(unsetDbkey.ok).toBe(true);
     expect(unsetDbkey.warnings.some((w) => w.code === "dbkey_unset_for_data_table")).toBe(true);
   });
+
+  it("refuses arbitrary __-prefixed typo keys while allowing explicit Galaxy structural keys", () => {
+    const withTypo = preflightToolRun({
+      schema: BWA_SCHEMA,
+      inputs: {
+        __typo: "bad",
+        __job_resource: {},
+        "__job_resource|__job_resource__select": "no",
+        __rerun_remap_job_id__: null,
+        chromInfo: "/path/len",
+        dbkey: "hg38",
+        "reads|r1|__identifier__": "sample1",
+      },
+      datasets: new Map(),
+      datatypes: DATATYPES,
+    });
+    expect(withTypo.ok).toBe(false);
+    expect(withTypo.errors.map((e) => [e.code, e.key])).toEqual([["unknown_key", "__typo"]]);
+  });
+
+  it("handles real Galaxy is_dynamic select without from_data_table without false tool_data checks", () => {
+    const dynNoTable = projectToolSchema({
+      id: "dyn_select_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "genome",
+          type: "select",
+          is_dynamic: true,
+          options: [
+            ["Human hg38", "hg38", true],
+            ["Mouse mm39", "mm39", false],
+          ],
+        },
+      ],
+    });
+    expect(dynNoTable.hasDynamicOptions).toBe(true);
+    expect(dynNoTable.params[0].isDynamic).toBe(true);
+    expect(dynNoTable.params[0].dataTable).toBeUndefined();
+
+    const res = preflightToolRun({
+      schema: dynNoTable,
+      inputs: { genome: "hg38" },
+      datasets: new Map(),
+      datatypes: DATATYPES,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.errors).toEqual([]);
+    expect(res.checksSkipped).toEqual([]);
+  });
 });

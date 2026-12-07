@@ -314,6 +314,65 @@ describe("matchesSchemaKey", () => {
     expect(histRef.params).toHaveLength(1);
     expect(histRef.params[0].type).toBe("data");
   });
+
+  it("distinguishes sibling nested conditionals that share the same discriminatorKey", () => {
+    const siblingNestedTool = {
+      id: "sibling_cond_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "cond",
+          type: "conditional",
+          test_param: { name: "which", type: "select", value: "A" },
+          cases: [
+            {
+              value: "A",
+              inputs: [
+                {
+                  name: "nested",
+                  type: "conditional",
+                  test_param: { name: "mode", type: "select", value: "fast" },
+                  cases: [
+                    { value: "fast", inputs: [{ name: "a_fast_opt", type: "integer", value: 1 }] },
+                    { value: "slow", inputs: [{ name: "a_slow_opt", type: "integer", value: 2 }] },
+                  ],
+                },
+              ],
+            },
+            {
+              value: "B",
+              inputs: [
+                {
+                  name: "nested",
+                  type: "conditional",
+                  test_param: { name: "mode", type: "select", value: "slow" },
+                  cases: [
+                    { value: "fast", inputs: [{ name: "b_fast_opt", type: "integer", value: 3 }] },
+                    { value: "slow", inputs: [{ name: "b_slow_opt", type: "integer", value: 4 }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const schema = projectToolSchema(siblingNestedTool);
+
+    // Branch A's nested default is "fast" (even though branch B's sibling has default "slow").
+    const aFast = matchesSchemaKey(schema, "cond|nested|a_fast_opt", {
+      "cond|which": "A",
+    });
+    expect(aFast.matched).toBe(true);
+    expect(aFast.inactiveBranchHint).toBeUndefined();
+
+    // Branch A's "slow" param is inactive when nested selector is omitted (default is "fast").
+    const aSlow = matchesSchemaKey(schema, "cond|nested|a_slow_opt", {
+      "cond|which": "A",
+    });
+    expect(aSlow.matched).toBe(true);
+    expect(aSlow.inactiveBranchHint).toMatch(/cond\|nested\|mode/);
+  });
 });
 
 describe("normalizeToolInputs", () => {
@@ -364,6 +423,40 @@ describe("normalizeToolInputs", () => {
       "fastq_input|fastq_input_selector",
       "outer_rep_0|label",
     ]);
+  });
+
+  it("flattens a nested section/conditional containing a repeat named `values` instead of mistaking it for a dataset wrapper", () => {
+    const repeatNamedValuesTool = {
+      id: "repeat_values_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "cfg",
+          type: "section",
+          inputs: [
+            {
+              name: "values",
+              type: "repeat",
+              inputs: [{ name: "score", type: "integer", value: 1 }],
+            },
+          ],
+        },
+      ],
+    };
+    const schema = projectToolSchema(repeatNamedValuesTool);
+    const { flat, conflicts } = normalizeToolInputs(
+      {
+        cfg: {
+          values: [{ score: 10 }, { score: 20 }],
+        },
+      },
+      schema,
+    );
+    expect(conflicts).toEqual([]);
+    expect(flat).toEqual({
+      "cfg|values_0|score": 10,
+      "cfg|values_1|score": 20,
+    });
   });
 });
 

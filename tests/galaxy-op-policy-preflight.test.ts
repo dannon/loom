@@ -456,4 +456,182 @@ describe("GALAXY_OP_POLICY preflight & schema cache (Review Focus #2)", () => {
       ),
     ).rejects.toThrow("deadline-abort");
   });
+
+  it("records a schema checksSkipped advisory via policy.around when schema fetch fails", async () => {
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/bwa_mem" && method === "GET") {
+        return json({ err_msg: "upstream boom" }, 500);
+      }
+      if (path === "/api/tools" && method === "POST") {
+        return json({ jobs: [{ id: "j_skip" }], outputs: [] });
+      }
+      return json({}, 404);
+    });
+
+    const result = await runOp("run_tool", {
+      tool_id: "bwa_mem",
+      history_id: "h1",
+      inputs: { reads: { src: "hda", id: "d1" } },
+    });
+
+    expect(result.isError).toBe(false);
+    const env = result.structuredContent as unknown as {
+      preflight_skipped?: Array<{ check: string; reason: string }>;
+      message?: string;
+    };
+    expect(env.preflight_skipped).toEqual(
+      expect.arrayContaining([expect.objectContaining({ check: "schema" })]),
+    );
+    expect(String(env.message ?? "")).toContain("schema");
+  });
+
+  it("keeps oversized compacted get_tool_details envelope under 20 KiB spill and preserves full_schema_output_id", async () => {
+    const hugeTool = {
+      id: "massive_tool",
+      name: "Massive Tool With Huge Description and Many Conditionals",
+      version: "9.9",
+      description: "D".repeat(25_000),
+      inputs: [
+        ...Array.from({ length: 40 }, (_, i) => ({
+          name: `cond_${i}`,
+          type: "conditional",
+          test_param: {
+            name: `sel_${i}`,
+            type: "select",
+            value: "a",
+            options: Array.from({ length: 35 }, (__, j) => [`Opt ${j}`, `opt_${j}`, j === 0]),
+          },
+          cases: [
+            { value: "a", inputs: [{ name: `p_a_${i}`, type: "text", value: "x" }] },
+            { value: "b", inputs: [{ name: `p_b_${i}`, type: "text", value: "y" }] },
+          ],
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          name: `rep_${i}`,
+          type: "repeat",
+          inputs: [{ name: `child_${i}`, type: "integer", value: 1 }],
+        })),
+      ],
+    };
+
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/massive_tool" && method === "GET") return json(hugeTool);
+      return json({}, 404);
+    });
+
+    const result = await runOp("get_tool_details", { tool_id: "massive_tool", io_details: true });
+    expect(result.isError).toBe(false);
+    // Must not spill at the wrapper level (no details.galaxy.outputId from spillPreview).
+    expect(result.details.galaxy.outputId).toBeUndefined();
+    const data = result.structuredContent.data as Record<string, unknown>;
+    expect(typeof data.full_schema_output_id).toBe("string");
+    expect(typeof data.projected_schema).toBe("string");
+    expect(new TextEncoder().encode(JSON.stringify(data)).byteLength).toBeLessThan(20 * 1024);
+    expect(galaxyOutputStore().get(data.full_schema_output_id as string)).toBeDefined();
+  });
+
+  it("fails open with checksSkipped if credentials switch mid-check instead of mixing servers", async () => {
+    let activeCreds = { url: "https://server-a.test", apiKey: "key-a" };
+    let serverBDatasetCalls = 0;
+
+    setGalaxyTransport({
+      credentials: () => activeCreds,
+      fetch: async (url) => {
+        const parsed = new URL(url);
+        if (parsed.pathname === "/api/version") return json({});
+        if (parsed.origin === "https://server-a.test" && parsed.pathname === "/api/tools/bwa_mem") {
+          // Switch credentials to server B while the schema response is arriving!
+          activeCreds = { url: "https://server-b.test", apiKey: "key-b" };
+          return json(BWA_TOOL);
+        }
+        if (
+          parsed.origin === "https://server-b.test" &&
+          parsed.pathname.startsWith("/api/datasets/")
+        ) {
+          serverBDatasetCalls++;
+          return json({ id: "d1", state: "error", extension: "bam" });
+        }
+        return json({}, 404);
+      },
+    });
+
+    const args = {
+      tool_id: "bwa_mem",
+      history_id: "h1",
+      inputs: {
+        "reference_source|selector": "history",
+        "reference_source|ref_file": { src: "hda", id: "ref1" },
+        reads: { src: "hda", id: "d1" },
+      },
+    };
+    const ac = new AbortController();
+    const refusal = await GALAXY_OP_POLICY.run_tool.check!(args, { signal: ac.signal });
+    expect(refusal).toBeUndefined();
+    // Never issued dataset fetches against server B using server A's schema.
+    expect(serverBDatasetCalls).toBe(0);
+
+    const env = await GALAXY_OP_POLICY.run_tool.around!(
+      async () => ({ success: true, data: { jobs: [] }, message: "Started" }),
+      args,
+      { signal: ac.signal },
+    );
+    expect((env as Record<string, unknown>).preflight_skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ check: "schema", reason: expect.stringMatching(/credentials/i) }),
+      ]),
+    );
+  });
+
+  it("treats multi-column tool_data tables without a `value` column as unavailable instead of guessing index 0", async () => {
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/bwa_mem" && method === "GET") return json(BWA_TOOL);
+      if (path === "/api/datatypes/types_and_mapping") return json(DATATYPES_RESPONSE);
+      if (path === "/api/datatypes/converters") return json([]);
+      if (path === "/api/tool_data/bwa_mem_indexes") {
+        // Multi-column table without a "value" column: index 0 is "unique_build_id", not guaranteed value.
+        return json({
+          name: "bwa_mem_indexes",
+          model_class: "TabularToolDataTable",
+          columns: ["unique_build_id", "dbkey", "name", "path"],
+          fields: [["other_id", "hg38", "Human hg38", "/idx/hg38"]],
+        });
+      }
+      if (path === "/api/datasets/d1") {
+        return json({
+          id: "d1",
+          state: "ok",
+          file_size: 100,
+          extension: "fastqsanger",
+          genome_build: "hg38",
+        });
+      }
+      if (path === "/api/tools" && method === "POST")
+        return json({ jobs: [{ id: "j_ambig" }], outputs: [] });
+      return json({}, 404);
+    });
+
+    const result = await runOp("run_tool", {
+      tool_id: "bwa_mem",
+      history_id: "h1",
+      inputs: {
+        "reference_source|selector": "cached",
+        "reference_source|ref_file": "hg38",
+        reads: { src: "hda", id: "d1" },
+      },
+    });
+
+    // Must fail open with checksSkipped (ambiguous_value_column), NOT falsely refuse!
+    expect(result.isError).toBe(false);
+    const env = result.structuredContent as unknown as {
+      preflight_skipped?: Array<{ check: string; reason: string }>;
+    };
+    expect(env.preflight_skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          check: "tool_data",
+          reason: expect.stringMatching(/ambiguous_value_column/),
+        }),
+      ]),
+    );
+  });
 });

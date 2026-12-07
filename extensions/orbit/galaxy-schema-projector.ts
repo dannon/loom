@@ -34,6 +34,7 @@ export interface ProjectedConditional {
   defaultValue?: unknown;
   trueValue?: string;
   falseValue?: string;
+  branchCondition?: Array<{ key: string; value: string }>;
   cases: Array<{ value: string; paramKeys: string[]; pointer: string }>;
   pointer: string;
 }
@@ -473,6 +474,7 @@ export function projectToolSchema(
           ...(defaultValue !== undefined ? { defaultValue } : {}),
           ...(trueValue !== undefined ? { trueValue } : {}),
           ...(falseValue !== undefined ? { falseValue } : {}),
+          ...(branchCondition.length > 0 ? { branchCondition: [...branchCondition] } : {}),
           cases,
           pointer: itemPointer,
         });
@@ -627,6 +629,13 @@ function discriminatorValuesMatch(
   return false;
 }
 
+function branchConditionSignature(
+  bc: readonly { key: string; value: string }[] | undefined,
+): string {
+  if (!bc || bc.length === 0) return "";
+  return bc.map((b) => `${b.key}=${b.value}`).join("\0");
+}
+
 function findActiveBranchMismatch(
   schema: ProjectedToolSchema,
   param: ProjectedParam,
@@ -635,10 +644,20 @@ function findActiveBranchMismatch(
   providedFlat: Record<string, unknown>,
 ): string | undefined {
   if (!param.branchCondition || param.branchCondition.length === 0) return undefined;
-  const condByDisc = new Map(schema.conditionals.map((c) => [c.discriminatorKey, c]));
+  // Key by parent branchCondition + discriminatorKey so sibling nested conditionals sharing a
+  // discriminator name under different parent cases never overwrite each other's metadata.
+  const condByBranchAndDisc = new Map<string, ProjectedConditional>();
+  for (const c of schema.conditionals) {
+    condByBranchAndDisc.set(
+      `${branchConditionSignature(c.branchCondition)}\u0001${c.discriminatorKey}`,
+      c,
+    );
+  }
 
-  for (const req of param.branchCondition) {
-    const cond = condByDisc.get(req.key);
+  for (let i = 0; i < param.branchCondition.length; i++) {
+    const req = param.branchCondition[i];
+    const parentSig = branchConditionSignature(param.branchCondition.slice(0, i));
+    const cond = condByBranchAndDisc.get(`${parentSig}\u0001${req.key}`);
     const effectiveDiscKey = applyRepeatIndices(req.key, capturedIndices);
     let actual: unknown;
     let hasActual = false;
@@ -761,9 +780,29 @@ export function matchesSchemaKey(
 
 // ── Non-destructive input normalization ──────────────────────────────────────────────────────────
 
+const DATASET_REF_SRCS: ReadonlySet<string> = new Set(["hda", "ldda", "hdca", "dce"]);
+
+function isSingleDatasetRef(value: unknown): boolean {
+  return (
+    isRow(value) &&
+    typeof value.src === "string" &&
+    DATASET_REF_SRCS.has(value.src) &&
+    typeof value.id === "string" &&
+    value.id.length > 0
+  );
+}
+
 function isDatasetRefValue(value: Row): boolean {
-  if (typeof value.src === "string" && typeof value.id === "string") return true;
-  if (Array.isArray(value.values)) return true;
+  if (isSingleDatasetRef(value)) return true;
+  if (Array.isArray(value.values)) {
+    const keys = Object.keys(value);
+    const onlyWrapperKeys = keys.every((k) => k === "values" || k === "batch");
+    if (!onlyWrapperKeys) return false;
+    if (value.values.length > 0) {
+      return value.values.every(isSingleDatasetRef);
+    }
+    return typeof value.batch === "boolean";
+  }
   return false;
 }
 
