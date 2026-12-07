@@ -332,7 +332,8 @@ export function latestLineageAttempt(attempts: readonly Attempt[]): Attempt | un
   const pool = leaves.length > 0 ? leaves : [...attempts];
   const rank = (a: Attempt): number => {
     if (a.submission || a.reservation?.state === "submitted") return 3;
-    if (a.reservation?.state === "submission_unknown" || a.reservation?.state === "reserved") return 2;
+    if (a.reservation?.state === "submission_unknown" || a.reservation?.state === "reserved")
+      return 2;
     if (a.reservation?.state === "released") return 1;
     return 0;
   };
@@ -536,7 +537,12 @@ function ownedJobIds(sub: NonNullable<Attempt["submission"]>): Set<string> {
 function findRunOwner(
   registry: Registry,
   serverUrl: string,
-  run: { invocation_id?: string; job_id?: string; job_ids?: readonly string[]; dataset_id?: string },
+  run: {
+    invocation_id?: string;
+    job_id?: string;
+    job_ids?: readonly string[];
+    dataset_id?: string;
+  },
 ): Attempt | undefined {
   const norm = normalizeServerUrl(serverUrl);
   const queryJobs = new Set<string>();
@@ -670,7 +676,12 @@ export function recordUngatedAttempt(
     kind: AttemptKind;
     stepAnchor: string;
     historyId: string;
-    run: { invocation_id?: string; job_id?: string; job_ids?: readonly string[]; dataset_id?: string };
+    run: {
+      invocation_id?: string;
+      job_id?: string;
+      job_ids?: readonly string[];
+      dataset_id?: string;
+    };
     requestDigest: string;
     now: string;
   },
@@ -683,11 +694,12 @@ export function recordUngatedAttempt(
 
   let created = false;
   let winnerId = opts.attemptId;
-  const jobIds = opts.run.job_ids && opts.run.job_ids.length > 0
-    ? [...opts.run.job_ids]
-    : opts.run.job_id
-      ? [opts.run.job_id]
-      : undefined;
+  const jobIds =
+    opts.run.job_ids && opts.run.job_ids.length > 0
+      ? [...opts.run.job_ids]
+      : opts.run.job_id
+        ? [opts.run.job_id]
+        : undefined;
 
   store.update((draft) => {
     if (draft.attempts[opts.attemptId]) {
@@ -707,7 +719,11 @@ export function recordUngatedAttempt(
       history_id: opts.historyId,
       submission: {
         ...(opts.run.invocation_id ? { invocation_id: opts.run.invocation_id } : {}),
-        ...(opts.run.job_id ? { job_id: opts.run.job_id } : jobIds?.[0] ? { job_id: jobIds[0] } : {}),
+        ...(opts.run.job_id
+          ? { job_id: opts.run.job_id }
+          : jobIds?.[0]
+            ? { job_id: jobIds[0] }
+            : {}),
         ...(jobIds ? { job_ids: jobIds } : {}),
         ...(opts.run.dataset_id ? { dataset_id: opts.run.dataset_id } : {}),
         submitted_at: opts.now,
@@ -752,11 +768,13 @@ export function formatRunReceipt(
   const outputs =
     opts.outputIds && opts.outputIds.length > 0
       ? opts.outputIds.join(", ")
-      : attempt.submission?.dataset_id ?? undefined;
+      : (attempt.submission?.dataset_id ?? undefined);
   const runSummary =
     attempt.submission?.invocation_id ??
     jobs ??
-    (attempt.reservation?.state === "submission_unknown" ? "unknown (submission_unknown)" : "unknown");
+    (attempt.reservation?.state === "submission_unknown"
+      ? "unknown (submission_unknown)"
+      : "unknown");
 
   const rows: Array<[string, string]> = [
     ["Attempt", attempt.attempt_id],
@@ -787,7 +805,10 @@ export function formatRunReceipt(
     rows.push([
       "Diff",
       attempt.submission.check.diff
-        .map((d) => `${d.path}: approved=${canonicalJson(d.approved)} observed=${canonicalJson(d.observed)}`)
+        .map(
+          (d) =>
+            `${d.path}: approved=${canonicalJson(d.approved)} observed=${canonicalJson(d.observed)}`,
+        )
         .join("; "),
     ]);
   }

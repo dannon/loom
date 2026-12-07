@@ -23,7 +23,11 @@ const REFUSAL_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
 type PostVerb = (
   path: string,
   init: { body: unknown },
-) => Promise<{ data?: unknown; error?: unknown; response?: { status: number; statusText?: string } }>;
+) => Promise<{
+  data?: unknown;
+  error?: unknown;
+  response?: { status: number; statusText?: string };
+}>;
 
 export interface GalaxySubmitterDeps {
   context?: (signal?: AbortSignal) => GalaxyContext | null;
@@ -198,7 +202,10 @@ export function createGalaxySubmitter(deps: GalaxySubmitterDeps = {}): Submitter
     async submit(spec: Spec, template: unknown): Promise<SubmitOutcome> {
       const ctx = getCtx(deps.signal);
       if (!ctx) {
-        return { kind: "refused", reason: "Galaxy credentials are not configured in this session." };
+        return {
+          kind: "refused",
+          reason: "Galaxy credentials are not configured in this session.",
+        };
       }
 
       if (!ctx.baseUrl || normalizeServerUrl(ctx.baseUrl) !== normalizeServerUrl(spec.server_url)) {
@@ -212,7 +219,10 @@ export function createGalaxySubmitter(deps: GalaxySubmitterDeps = {}): Submitter
       try {
         wire = buildWireRequest(spec, template);
       } catch (err) {
-        return { kind: "refused", reason: `Could not build Galaxy request: ${stringifyError(err)}` };
+        return {
+          kind: "refused",
+          reason: `Could not build Galaxy request: ${stringifyError(err)}`,
+        };
       }
 
       try {
@@ -222,14 +232,12 @@ export function createGalaxySubmitter(deps: GalaxySubmitterDeps = {}): Submitter
           return { kind: "unknown", detail: "No HTTP response received from Galaxy." };
         }
         if (response.status < 200 || response.status >= 300) {
-          return classifySubmitError({ status: response.status, body: error ?? response.statusText });
+          return classifySubmitError({
+            status: response.status,
+            body: error ?? response.statusText,
+          });
         }
-        return parseAcceptedResponse(
-          wire.kind,
-          data,
-          spec.target.version,
-          wire.requestDigest,
-        );
+        return parseAcceptedResponse(wire.kind, data, spec.target.version, wire.requestDigest);
       } catch (err) {
         return classifySubmitError(err);
       }

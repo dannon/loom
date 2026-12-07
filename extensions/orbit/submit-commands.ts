@@ -34,13 +34,7 @@ import {
   type CommandReply,
   type ProposalDeps,
 } from "./proposal-commands";
-import {
-  canonicalJson,
-  normalizeServerUrl,
-  sha256Hex,
-  type Attempt,
-  type Spec,
-} from "./registry";
+import { canonicalJson, normalizeServerUrl, sha256Hex, type Attempt, type Spec } from "./registry";
 import { attemptsForProposal, udtDefinition } from "./registry-proposal";
 import { sessionView } from "./registry-runtime";
 import {
@@ -108,7 +102,9 @@ async function writeDerivativeNotebookBlocks(
   const fallbackLabel = targetLabel(spec, attempt.kind);
   const toolId = spec?.target.tool_id ?? spec?.target.tool_uuid;
   const submittedAt =
-    attempt.submission?.submitted_at ?? attempt.reservation?.reserved_at ?? new Date().toISOString();
+    attempt.submission?.submitted_at ??
+    attempt.reservation?.reserved_at ??
+    new Date().toISOString();
 
   await withNotebookLock(nbPath, () =>
     withNotebookCas(nbPath, (content) => {
@@ -709,7 +705,8 @@ export async function attributeCommand(deps: SubmitDeps, args: string): Promise<
 
 export async function receiptCommand(deps: SubmitDeps, args: string): Promise<CommandReply> {
   const session = deps.registry();
-  if (!session) return { level: "warning", message: "No approval registry is open in this session." };
+  if (!session)
+    return { level: "warning", message: "No approval registry is open in this session." };
   const view = sessionView(session);
   const id = args.trim();
 

@@ -1,9 +1,6 @@
 import { createGalaxyContext } from "@galaxyproject/galaxy-ops";
 import { describe, expect, it, vi } from "vitest";
-import {
-  classifySubmitError,
-  createGalaxySubmitter,
-} from "../extensions/orbit/galaxy-submitter";
+import { classifySubmitError, createGalaxySubmitter } from "../extensions/orbit/galaxy-submitter";
 import { GalaxyApiError } from "../extensions/orbit/galaxy-api";
 import type { Spec } from "../extensions/orbit/registry";
 

@@ -27,15 +27,28 @@ import * as notebookWriter from "../extensions/orbit/notebook-writer";
 import { findJobBlocks } from "../extensions/orbit/galaxy-job-block";
 import { findInvocationBlocks } from "../extensions/orbit/notebook-writer";
 import { readAttemptRecord } from "../extensions/orbit/galaxy-provenance";
-import { gatherRunFacts, evaluateRegistryAttempts, resetRegistryEvaluator } from "../extensions/orbit/registry-evaluator";
+import {
+  gatherRunFacts,
+  evaluateRegistryAttempts,
+  resetRegistryEvaluator,
+} from "../extensions/orbit/registry-evaluator";
 import {
   closeSessionRegistry,
   openSessionRegistry,
   type SessionRegistry,
 } from "../extensions/orbit/registry-runtime";
-import { canonicalJson, specRevision, type Attempt, type Registry } from "../extensions/orbit/registry";
+import {
+  canonicalJson,
+  specRevision,
+  type Attempt,
+  type Registry,
+} from "../extensions/orbit/registry";
 import { liveApproval } from "../extensions/orbit/registry-proposal";
-import type { SubmitOutcome, Submitter, TemplateSnapshot } from "../extensions/orbit/registry-submitter";
+import type {
+  SubmitOutcome,
+  Submitter,
+  TemplateSnapshot,
+} from "../extensions/orbit/registry-submitter";
 import { createGalaxyContext } from "@galaxyproject/galaxy-ops";
 import { createGalaxySubmitter } from "../extensions/orbit/galaxy-submitter";
 import { GalaxyApiError } from "../extensions/orbit/galaxy-api";
@@ -154,7 +167,10 @@ describe("loom_submit happy paths", () => {
     const deps = makeDeps({ fetchTemplate, submit });
     const { proposalId, specRevision, attemptId } = await proposeAndApprove(deps);
 
-    const res = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res.ok).toBe(true);
     expect(fetchTemplate).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(1);
@@ -211,7 +227,10 @@ describe("loom_submit happy paths", () => {
       }),
     );
 
-    const res = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res.ok).toBe(true);
     expect(findJobBlocks(fs.readFileSync(nb, "utf-8")).map((b) => b.jobId)).toEqual([
       "job-m-1",
@@ -282,7 +301,10 @@ describe("loom_submit happy paths", () => {
       predicate: { kind: "manual" },
     });
 
-    const res = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res.ok).toBe(true);
 
     const attempt = session!.store.snapshot().attempts[attemptId];
@@ -321,13 +343,16 @@ describe("pre-dispatch checks, revocation, crash safety, and /attribute", () => 
       body: {
         ...(UDT_SNAPSHOT.body as Record<string, unknown>),
         representation: {
-          ...((UDT_SNAPSHOT.body as Record<string, any>).representation),
+          ...(UDT_SNAPSHOT.body as Record<string, any>).representation,
           command: "rm -rf /tmp/changed",
         },
       },
     };
 
-    const res = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res.ok).toBe(false);
     expect(submit).not.toHaveBeenCalled();
     expect(session!.store.snapshot().attempts[attemptId].reservation).toBeUndefined();
@@ -335,18 +360,19 @@ describe("pre-dispatch checks, revocation, crash safety, and /attribute", () => 
 
   it("blocks dispatch with not_live if /revoke runs while fetchTemplate is in flight", async () => {
     const submit = vi.fn();
-    let depsRef: SubmitDeps;
     const deps = makeDeps({
       fetchTemplate: async () => {
-        await revokeCommand(depsRef, proposalId);
+        await revokeCommand(deps, proposalId);
         return snapshot;
       },
       submit,
     });
-    depsRef = deps;
     const { proposalId, specRevision } = await proposeAndApprove(deps);
 
-    const res = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res.ok).toBe(false);
     expect(res.details.reason).toBe("not_live");
     expect(submit).not.toHaveBeenCalled();
@@ -368,12 +394,18 @@ describe("pre-dispatch checks, revocation, crash safety, and /attribute", () => 
 
     vi.spyOn(notebookWriter, "writeNotebook").mockRejectedValueOnce(new Error("ENOSPC: disk full"));
 
-    const res1 = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res1 = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res1.ok).toBe(true);
     expect(session!.store.snapshot().attempts[attemptId].reservation?.state).toBe("submitted");
     expect(session!.store.snapshot().attempts[attemptId].submission?.job_id).toBe("job-crash-1");
 
-    const res2 = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res2 = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res2.ok).toBe(false);
     expect(res2.details.reason).toBe("already_submitted");
     expect(submit).toHaveBeenCalledTimes(1);
@@ -394,7 +426,9 @@ describe("pre-dispatch checks, revocation, crash safety, and /attribute", () => 
     });
     expect(res1.ok).toBe(false);
     expect(res1.details.state).toBe("submission_unknown");
-    expect(session!.store.snapshot().attempts[first.attemptId].reservation?.state).toBe("submission_unknown");
+    expect(session!.store.snapshot().attempts[first.attemptId].reservation?.state).toBe(
+      "submission_unknown",
+    );
 
     const retryBlocked = await executeLoomSubmit(deps, {
       proposal_id: first.proposalId,
@@ -411,7 +445,11 @@ describe("pre-dispatch checks, revocation, crash safety, and /attribute", () => 
     const afterJob = session!.store.snapshot().attempts[first.attemptId];
     expect(afterJob.reservation?.state).toBe("submitted");
     expect(afterJob.submission?.job_id).toBe("job-found-99");
-    expect(session!.store.snapshot().exceptions.some((e) => e.attempt_id === first.attemptId && e.scope === "submission_check")).toBe(true);
+    expect(
+      session!.store
+        .snapshot()
+        .exceptions.some((e) => e.attempt_id === first.attemptId && e.scope === "submission_check"),
+    ).toBe(true);
 
     // Path B: /attribute none
     const second = await proposeAndApprove(deps, toolParams({ step_anchor: "plan-a-step-2" }));
@@ -419,9 +457,14 @@ describe("pre-dispatch checks, revocation, crash safety, and /attribute", () => 
       proposal_id: second.proposalId,
       spec_revision: second.specRevision,
     });
-    const attrNone = await attributeCommand(deps, `${second.attemptId} none confirmed absent in Galaxy`);
+    const attrNone = await attributeCommand(
+      deps,
+      `${second.attemptId} none confirmed absent in Galaxy`,
+    );
     expect(attrNone.level).toBe("info");
-    expect(session!.store.snapshot().attempts[second.attemptId].reservation?.state).toBe("released");
+    expect(session!.store.snapshot().attempts[second.attemptId].reservation?.state).toBe(
+      "released",
+    );
 
     const receipt = await receiptCommand(deps, first.attemptId);
     expect(receipt.level).toBe("info");
@@ -502,7 +545,10 @@ describe("version mismatch, bounded released retry, and /approve handoff", () =>
     const deps = makeDeps({ fetchTemplate: async () => snapshot, submit });
     const { proposalId, specRevision, attemptId } = await proposeAndApprove(deps);
 
-    const res = await executeLoomSubmit(deps, { proposal_id: proposalId, spec_revision: specRevision });
+    const res = await executeLoomSubmit(deps, {
+      proposal_id: proposalId,
+      spec_revision: specRevision,
+    });
     expect(res.ok).toBe(true);
     const attempt = session!.store.snapshot().attempts[attemptId];
     expect(attempt.submission?.check.outcome).toBe("mismatch");
@@ -526,15 +572,21 @@ describe("version mismatch, bounded released retry, and /approve handoff", () =>
     const deps1 = makeDeps({ fetchTemplate: async () => snapshot, submit: submit1 });
     const first = await proposeAndApprove(deps1);
 
-    const r1 = await executeLoomSubmit(deps1, { proposal_id: first.proposalId, spec_revision: first.specRevision });
+    const r1 = await executeLoomSubmit(deps1, {
+      proposal_id: first.proposalId,
+      spec_revision: first.specRevision,
+    });
     expect(r1.ok).toBe(false);
     expect(r1.details.state).toBe("released");
 
-    const r2 = await executeLoomSubmit(deps1, { proposal_id: first.proposalId, spec_revision: first.specRevision });
+    const r2 = await executeLoomSubmit(deps1, {
+      proposal_id: first.proposalId,
+      spec_revision: first.specRevision,
+    });
     expect(r2.ok).toBe(true);
     expect(submit1).toHaveBeenCalledTimes(2);
-    const sibling = Object.values(session!.store.snapshot().attempts).find(
-      (a) => a.rerun_of?.includes(first.attemptId),
+    const sibling = Object.values(session!.store.snapshot().attempts).find((a) =>
+      a.rerun_of?.includes(first.attemptId),
     );
     expect(sibling?.submission?.job_id).toBe("job-retry-ok");
 
@@ -546,9 +598,26 @@ describe("version mismatch, bounded released retry, and /approve handoff", () =>
     const deps2 = makeDeps({ fetchTemplate: async () => snapshot, submit: submit2 });
     const second = await proposeAndApprove(deps2, toolParams({ step_anchor: "plan-a-step-2" }));
 
-    expect((await executeLoomSubmit(deps2, { proposal_id: second.proposalId, spec_revision: second.specRevision })).ok).toBe(false);
-    expect((await executeLoomSubmit(deps2, { proposal_id: second.proposalId, spec_revision: second.specRevision })).ok).toBe(false);
-    const third = await executeLoomSubmit(deps2, { proposal_id: second.proposalId, spec_revision: second.specRevision });
+    expect(
+      (
+        await executeLoomSubmit(deps2, {
+          proposal_id: second.proposalId,
+          spec_revision: second.specRevision,
+        })
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        await executeLoomSubmit(deps2, {
+          proposal_id: second.proposalId,
+          spec_revision: second.specRevision,
+        })
+      ).ok,
+    ).toBe(false);
+    const third = await executeLoomSubmit(deps2, {
+      proposal_id: second.proposalId,
+      spec_revision: second.specRevision,
+    });
     expect(third.ok).toBe(false);
     expect(third.details.reason).toBe("retry_limit_reached");
     expect(submit2).toHaveBeenCalledTimes(2);
@@ -583,7 +652,9 @@ describe("version mismatch, bounded released retry, and /approve handoff", () =>
     await approveHandler!(`${prop.proposal.proposalId} --yes`, ctx);
 
     const live = liveApproval(session!.store.snapshot(), prop.proposal.proposalId)!;
-    expect(sent).toEqual([approvedRunPrompt(prop.proposal.proposalId, live.approval!.spec_revision)]);
+    expect(sent).toEqual([
+      approvedRunPrompt(prop.proposal.proposalId, live.approval!.spec_revision),
+    ]);
     expect(sent[0]).toContain("loom_submit");
     expect(sent[0]).toContain(prop.proposal.proposalId);
     expect(sent[0]).toContain(live.approval!.spec_revision);
@@ -648,10 +719,16 @@ describe("ungated submission capture, dedupe, and noteProposalBinding guard", ()
   }
 
   it("does NOT record raw Desktop run_tool into the registry when TRUSTED_RECORD is off", async () => {
-    await handleSubmissionResult("tc-raw-desktop", "run_tool", rawRunToolResult("job-raw-1"), false, {
-      args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
-      stepAnchor: "plan-a-step-1",
-    });
+    await handleSubmissionResult(
+      "tc-raw-desktop",
+      "run_tool",
+      rawRunToolResult("job-raw-1"),
+      false,
+      {
+        args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
+        stepAnchor: "plan-a-step-1",
+      },
+    );
 
     expect(Object.keys(session!.store.snapshot().attempts)).toHaveLength(0);
     expect(findJobBlocks(fs.readFileSync(nb, "utf-8")).map((b) => b.jobId)).toEqual(["job-raw-1"]);
@@ -659,10 +736,16 @@ describe("ungated submission capture, dedupe, and noteProposalBinding guard", ()
 
   it("records ungated raw run_tool when LOOM_TRUSTED_RECORD=1 and evaluateAttempt tolerates approval-less attempts", async () => {
     process.env.LOOM_TRUSTED_RECORD = "1";
-    await handleSubmissionResult("tc-raw-strict", "run_tool", rawRunToolResult("job-strict-1"), false, {
-      args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
-      stepAnchor: "plan-a-step-1",
-    });
+    await handleSubmissionResult(
+      "tc-raw-strict",
+      "run_tool",
+      rawRunToolResult("job-strict-1"),
+      false,
+      {
+        args: { tool_id: TOOL_ID, history_id: "df8fe5ddadbf3ab1" },
+        stepAnchor: "plan-a-step-1",
+      },
+    );
 
     const attempts = Object.values(session!.store.snapshot().attempts);
     expect(attempts).toHaveLength(1);
@@ -812,7 +895,11 @@ describe("self-review integration regressions", () => {
         source: "galaxy",
       },
       [],
-      { now: "2026-12-05T22:01:00.000Z", factsRef: ".loom/state/templates/f1.json", templateFrozen: true },
+      {
+        now: "2026-12-05T22:01:00.000Z",
+        factsRef: ".loom/state/templates/f1.json",
+        templateFrozen: true,
+      },
     );
     expect(runningEval.check.outcome).toBe("mismatch");
     expect(runningEval.check.diff).toHaveLength(1);
@@ -833,14 +920,20 @@ describe("self-review integration regressions", () => {
             tool_version: TOOL_SNAPSHOT.version,
             state: "ok",
             inputs: [{ name: "reads", id: "4b6e2f1a9c3d5e70", src: "hda" }],
-            outputs: [{ name: "out", id: "out-mis-1", src: "hda", ext: "fastqsanger", state: "ok" }],
+            outputs: [
+              { name: "out", id: "out-mis-1", src: "hda", ext: "fastqsanger", state: "ok" },
+            ],
             params: { threads: "4" },
           },
         ],
         source: "galaxy",
       },
       [],
-      { now: "2026-12-05T22:02:00.000Z", factsRef: ".loom/state/templates/f2.json", templateFrozen: true },
+      {
+        now: "2026-12-05T22:02:00.000Z",
+        factsRef: ".loom/state/templates/f2.json",
+        templateFrozen: true,
+      },
     );
     expect(doneEval.check.outcome).toBe("mismatch");
     expect(doneEval.evaluation.conformity).toBe("nonconformant");
@@ -856,15 +949,24 @@ describe("self-review integration regressions", () => {
 
     // Unresolved submission_unknown -> /approve must refuse
     const first = await proposeAndApprove(deps);
-    await executeLoomSubmit(deps, { proposal_id: first.proposalId, spec_revision: first.specRevision });
+    await executeLoomSubmit(deps, {
+      proposal_id: first.proposalId,
+      spec_revision: first.specRevision,
+    });
     const reapproveBlocked = await approveCommand(deps, `${first.proposalId} --yes`);
     expect(reapproveBlocked.approved).toBeUndefined();
     expect(reapproveBlocked.message).toMatch(/submission_unknown|attribute/i);
 
     // Exhausted retries -> /approve must supersede into a fresh live approval (not unchanged)
     const second = await proposeAndApprove(deps, toolParams({ step_anchor: "plan-a-step-2" }));
-    await executeLoomSubmit(deps, { proposal_id: second.proposalId, spec_revision: second.specRevision });
-    await executeLoomSubmit(deps, { proposal_id: second.proposalId, spec_revision: second.specRevision });
+    await executeLoomSubmit(deps, {
+      proposal_id: second.proposalId,
+      spec_revision: second.specRevision,
+    });
+    await executeLoomSubmit(deps, {
+      proposal_id: second.proposalId,
+      spec_revision: second.specRevision,
+    });
     const reapproved = await approveCommand(deps, `${second.proposalId} --yes`);
     expect(reapproved.approved).toBe(second.proposalId);
     expect(reapproved.specRevision).toBeDefined();
@@ -993,7 +1095,11 @@ describe("self-review integration regressions", () => {
       ids: { job_ids: ["job-collide-1", "job-foreign-2"] },
       origin: "submission" as const,
       seeds: { "job-collide-1": { tool_id: TOOL_ID, tool_version: "0.0.1" } },
-      enrichment: { state: "pending" as const, attempts: 0, updated_at: "2026-12-05T20:00:00.000Z" },
+      enrichment: {
+        state: "pending" as const,
+        attempts: 0,
+        updated_at: "2026-12-05T20:00:00.000Z",
+      },
       jobs: {},
     };
     const fetched: string[] = [];
@@ -1031,7 +1137,11 @@ describe("self-review integration regressions", () => {
         server_verified: true,
         check: { outcome: "conformant_by_construction", mode: "deny" },
         request_digest: "a".repeat(64),
-        dispatch_recheck: { template_digest_ok: true, definition_digest_ok: true, at: "2026-12-05T22:00:00.000Z" },
+        dispatch_recheck: {
+          template_digest_ok: true,
+          definition_digest_ok: true,
+          at: "2026-12-05T22:00:00.000Z",
+        },
       },
       dir,
       { attemptId: "01J000000000000000000000AA", serverUrl: SERVER },
@@ -1050,7 +1160,11 @@ describe("self-review integration regressions", () => {
         server_verified: true,
         check: { outcome: "conformant_by_construction", mode: "deny" },
         request_digest: "a".repeat(64),
-        dispatch_recheck: { template_digest_ok: true, definition_digest_ok: true, at: "2026-12-05T22:00:00.000Z" },
+        dispatch_recheck: {
+          template_digest_ok: true,
+          definition_digest_ok: true,
+          at: "2026-12-05T22:00:00.000Z",
+        },
       },
       dir,
       { serverUrl: SERVER },
@@ -1068,7 +1182,11 @@ describe("self-review integration regressions", () => {
         server_verified: true,
         check: { outcome: "conformant_by_construction", mode: "deny" },
         request_digest: "a".repeat(64),
-        dispatch_recheck: { template_digest_ok: true, definition_digest_ok: true, at: "2026-12-05T22:00:00.000Z" },
+        dispatch_recheck: {
+          template_digest_ok: true,
+          definition_digest_ok: true,
+          at: "2026-12-05T22:00:00.000Z",
+        },
       },
       dir,
       { serverUrl: SERVER },
@@ -1078,14 +1196,15 @@ describe("self-review integration regressions", () => {
   });
 
   it("wires executeLoomSubmit end-to-end with real createGalaxySubmitter and handles UDT + /attribute invocation", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          jobs: [{ id: "job-real-ctx", tool_version: UDT_SNAPSHOT.version }],
-          outputs: [{ id: "out-real-ctx" }],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [{ id: "job-real-ctx", tool_version: UDT_SNAPSHOT.version }],
+            outputs: [{ id: "out-real-ctx" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
     );
     snapshot = UDT_SNAPSHOT;
     const realSubmitter = createGalaxySubmitter({
@@ -1137,8 +1256,13 @@ describe("self-review integration regressions", () => {
     });
     expect(wfRes.ok).toBe(false);
     expect(wfRes.details.state).toBe("submission_unknown");
-    const attrInv = await attributeCommand(wfDeps, `${wf.attemptId} invocation inv-found-1 verified in Galaxy`);
+    const attrInv = await attributeCommand(
+      wfDeps,
+      `${wf.attemptId} invocation inv-found-1 verified in Galaxy`,
+    );
     expect(attrInv.level).toBe("info");
-    expect(session!.store.snapshot().attempts[wf.attemptId].submission?.invocation_id).toBe("inv-found-1");
+    expect(session!.store.snapshot().attempts[wf.attemptId].submission?.invocation_id).toBe(
+      "inv-found-1",
+    );
   });
 });

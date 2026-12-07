@@ -217,9 +217,9 @@ describe("shouldBlockTool", () => {
       ),
     ).toBeUndefined();
     for (const rawTool of ["run_tool", "invoke_workflow", "run_user_tool"]) {
-      expect(
-        shouldBlockTool(rawTool, {}, allowlist, cwd, "trustedRecord"),
-      ).toMatchObject({ block: true });
+      expect(shouldBlockTool(rawTool, {}, allowlist, cwd, "trustedRecord")).toMatchObject({
+        block: true,
+      });
     }
   });
 
@@ -398,7 +398,9 @@ describe("web-mode-gate registration (default export)", () => {
       const handler = loadHandler();
       expect(await handler({ toolName: "loom_submit", input: {} })).toBeUndefined();
       expect(await handler({ toolName: "run_tool", input: {} })).toMatchObject({ block: true });
-      expect(await handler({ toolName: "invoke_workflow", input: {} })).toMatchObject({ block: true });
+      expect(await handler({ toolName: "invoke_workflow", input: {} })).toMatchObject({
+        block: true,
+      });
     } finally {
       if (saved === undefined) delete process.env.ORBIT_TRUSTED_RECORD;
       else process.env.ORBIT_TRUSTED_RECORD = saved;

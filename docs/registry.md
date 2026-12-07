@@ -373,23 +373,23 @@ real import graph to hold that line.
 
 ## Status
 
-| Piece                                                                                     | State                                                                       |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Schema, parser, canonical JSON, migrations hook                                           | built (#548)                                                                |
-| Signed atomic store, own/stale/import load, templates store                               | built (#548)                                                                |
-| Writer lock with fencing                                                                  | built (#548)                                                                |
-| Import rule, server quarantine                                                            | built (#548)                                                                |
-| `computeHandoffEligible`                                                                  | built (#548, rules settled in #558; `conformant_by_reconcile` in slice 4)   |
-| `Submitter` port and `galaxy-submitter.ts` adapter                                        | built (#548 + slice 3)                                                                      |
-| `loom_propose`, `orbit-proposal` block, `/approve`, `/revoke`, `/pending`                 | built (#561); Orbit proposal card not yet                                                   |
-| `loom_submit`, reservation, `submission_unknown`, `/attribute`, `/receipt`, ungated opt-in| built (slice 3); ungated capture opts in via `TRUSTED_RECORD=1` / `evidenceGate.recordUngated` |
-| Evaluation writer, plural `job_ids` evaluation, block rendering, `active_at_shutdown`     | built (slice 4 + slice 3)                                                                   |
-| `conformant_by_reconcile` for imported attempts                                           | built for tools (slice 4); workflows, collections, UDTs stay `unverified`                   |
-| Evidence gate reads `handoff_eligible`; `/override` as a registry exception               | built (slice 4); default `deny` since the 2026-10-10 audit                                  |
-| Desktop floors                                                                            | built (slice 4)                                                                             |
-| `trustedRecord` allowlist                                                                 | built, opt-in (slice 4); schema-digest pinning and Galaxy 27.0 `act`-tier wiring are follow-ups |
-| Page carrier, reconcile after pull and resume                                             | built (slice 4); cap not measured against usegalaxy.eu                      |
-| `/attest`                                                                                 | not built; a manual predicate can only be attested by a hand-made exception |
+| Piece                                                                                      | State                                                                                           |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Schema, parser, canonical JSON, migrations hook                                            | built (#548)                                                                                    |
+| Signed atomic store, own/stale/import load, templates store                                | built (#548)                                                                                    |
+| Writer lock with fencing                                                                   | built (#548)                                                                                    |
+| Import rule, server quarantine                                                             | built (#548)                                                                                    |
+| `computeHandoffEligible`                                                                   | built (#548, rules settled in #558; `conformant_by_reconcile` in slice 4)                       |
+| `Submitter` port and `galaxy-submitter.ts` adapter                                         | built (#548 + slice 3)                                                                          |
+| `loom_propose`, `orbit-proposal` block, `/approve`, `/revoke`, `/pending`                  | built (#561); Orbit proposal card not yet                                                       |
+| `loom_submit`, reservation, `submission_unknown`, `/attribute`, `/receipt`, ungated opt-in | built (slice 3); ungated capture opts in via `TRUSTED_RECORD=1` / `evidenceGate.recordUngated`  |
+| Evaluation writer, plural `job_ids` evaluation, block rendering, `active_at_shutdown`      | built (slice 4 + slice 3)                                                                       |
+| `conformant_by_reconcile` for imported attempts                                            | built for tools (slice 4); workflows, collections, UDTs stay `unverified`                       |
+| Evidence gate reads `handoff_eligible`; `/override` as a registry exception                | built (slice 4); default `deny` since the 2026-10-10 audit                                      |
+| Desktop floors                                                                             | built (slice 4)                                                                                 |
+| `trustedRecord` allowlist                                                                  | built, opt-in (slice 4); schema-digest pinning and Galaxy 27.0 `act`-tier wiring are follow-ups |
+| Page carrier, reconcile after pull and resume                                              | built (slice 4); cap not measured against usegalaxy.eu                                          |
+| `/attest`                                                                                  | not built; a manual predicate can only be attested by a hand-made exception                     |
 
 ## Decisions
 

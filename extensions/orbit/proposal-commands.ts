@@ -900,7 +900,9 @@ element, on a multiple input it takes them all in one job.`,
       // session after the last one, so a turn started here either collides with
       // the next message or is cut off; there the next message has to say go.
       if (r.approved && ctx.mode !== "print" && ctx.mode !== "json") {
-        pi.sendUserMessage(approvedRunPrompt(r.approved, r.specRevision), { deliverAs: "followUp" });
+        pi.sendUserMessage(approvedRunPrompt(r.approved, r.specRevision), {
+          deliverAs: "followUp",
+        });
       }
     },
   });

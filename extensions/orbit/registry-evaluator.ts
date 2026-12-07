@@ -263,7 +263,13 @@ export async function gatherRunFacts(
       const steps = await walkInvocationJobs(inv, deps.getInvocation);
       const jobs: RunJob[] = [];
       for (const s of steps) {
-        const { history_id: _h, ...job } = await jobFacts(deps, s.jobId, records, s.toolVersion, scope);
+        const { history_id: _h, ...job } = await jobFacts(
+          deps,
+          s.jobId,
+          records,
+          s.toolVersion,
+          scope,
+        );
         jobs.push(job);
       }
       const done = INVOCATION_SCHEDULING_DONE.has(inv.state);

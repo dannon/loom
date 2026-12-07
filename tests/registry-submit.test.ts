@@ -803,7 +803,10 @@ describe("self-review regression guards", () => {
       draft.attempts[freshId] = {
         ...structuredClone(draft.attempts[approved.attemptId]),
         attempt_id: freshId,
-        approval: { ...structuredClone(draft.attempts[approved.attemptId].approval!), status: "live" },
+        approval: {
+          ...structuredClone(draft.attempts[approved.attemptId].approval!),
+          status: "live",
+        },
         reservation: undefined,
       };
     });
