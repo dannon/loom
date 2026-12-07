@@ -1,0 +1,2216 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/tools/hisat2",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "hisat2",
+            "name": "HISAT2",
+            "version": "2.2.1+galaxy1",
+            "description": "A fast and sensitive alignment program",
+            "inputs": [
+              {
+                "name": "reference_genome",
+                "type": "conditional",
+                "test_param": {
+                  "name": "source",
+                  "type": "select",
+                  "label": "Source for the reference genome",
+                  "value": "indexed",
+                  "options": [
+                    ["Use a built-in genome", "indexed", true],
+                    ["Use a genome from history", "history", false]
+                  ]
+                },
+                "cases": [
+                  {
+                    "value": "indexed",
+                    "inputs": [
+                      {
+                        "name": "index",
+                        "type": "select",
+                        "label": "Select a reference genome",
+                        "value": "hg38",
+                        "optional": false,
+                        "options": [
+                          ["Human (hg38)", "hg38", true],
+                          ["Mouse (mm10)", "mm10", false]
+                        ],
+                        "data_table": "hisat2_indexes"
+                      }
+                    ]
+                  },
+                  {
+                    "value": "history",
+                    "inputs": [
+                      {
+                        "name": "history_item",
+                        "type": "data",
+                        "label": "Select the reference genome",
+                        "extensions": ["fasta"],
+                        "optional": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "library",
+                "type": "conditional",
+                "test_param": {
+                  "name": "type",
+                  "type": "select",
+                  "label": "Single-end or paired-end reads?",
+                  "value": "single",
+                  "options": [
+                    ["Individual unpaired reads", "single", true],
+                    ["Individual paired-end reads", "paired", false]
+                  ]
+                },
+                "cases": [
+                  {
+                    "value": "single",
+                    "inputs": [
+                      {
+                        "name": "input_1",
+                        "type": "data",
+                        "label": "FASTA/Q file",
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
+                        "optional": false
+                      }
+                    ]
+                  },
+                  {
+                    "value": "paired",
+                    "inputs": [
+                      {
+                        "name": "input_1",
+                        "type": "data",
+                        "label": "Forward reads (R1)",
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
+                        "optional": false
+                      },
+                      {
+                        "name": "input_2",
+                        "type": "data",
+                        "label": "Reverse reads (R2)",
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
+                        "optional": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "adv",
+                "type": "section",
+                "title": "Advanced options",
+                "expanded": false,
+                "inputs": [
+                  {
+                    "name": "opt_param_1",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 1",
+                    "help": "Fine-tuning option 1 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 1,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-1"
+                  },
+                  {
+                    "name": "opt_param_2",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 2",
+                    "help": "Fine-tuning option 2 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 2,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-2"
+                  },
+                  {
+                    "name": "opt_param_3",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 3",
+                    "help": "Fine-tuning option 3 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 3,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-3"
+                  },
+                  {
+                    "name": "opt_param_4",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 4",
+                    "help": "Fine-tuning option 4 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 4,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-4"
+                  },
+                  {
+                    "name": "opt_param_5",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 5",
+                    "help": "Fine-tuning option 5 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 5,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-5"
+                  },
+                  {
+                    "name": "opt_param_6",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 6",
+                    "help": "Fine-tuning option 6 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 6,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-6"
+                  },
+                  {
+                    "name": "opt_param_7",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 7",
+                    "help": "Fine-tuning option 7 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 7,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-7"
+                  },
+                  {
+                    "name": "opt_param_8",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 8",
+                    "help": "Fine-tuning option 8 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 8,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-8"
+                  },
+                  {
+                    "name": "opt_param_9",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 9",
+                    "help": "Fine-tuning option 9 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 9,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-9"
+                  },
+                  {
+                    "name": "opt_param_10",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 10",
+                    "help": "Fine-tuning option 10 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 10,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-10"
+                  },
+                  {
+                    "name": "opt_param_11",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 11",
+                    "help": "Fine-tuning option 11 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 11,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-11"
+                  },
+                  {
+                    "name": "opt_param_12",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 12",
+                    "help": "Fine-tuning option 12 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 12,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-12"
+                  },
+                  {
+                    "name": "opt_param_13",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 13",
+                    "help": "Fine-tuning option 13 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 13,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-13"
+                  },
+                  {
+                    "name": "opt_param_14",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 14",
+                    "help": "Fine-tuning option 14 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 14,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-14"
+                  },
+                  {
+                    "name": "opt_param_15",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 15",
+                    "help": "Fine-tuning option 15 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 15,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-15"
+                  },
+                  {
+                    "name": "opt_param_16",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 16",
+                    "help": "Fine-tuning option 16 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 16,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-16"
+                  },
+                  {
+                    "name": "opt_param_17",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 17",
+                    "help": "Fine-tuning option 17 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 17,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-17"
+                  },
+                  {
+                    "name": "opt_param_18",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 18",
+                    "help": "Fine-tuning option 18 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 18,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-18"
+                  },
+                  {
+                    "name": "opt_param_19",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 19",
+                    "help": "Fine-tuning option 19 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 19,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-19"
+                  },
+                  {
+                    "name": "opt_param_20",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 20",
+                    "help": "Fine-tuning option 20 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 20,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-20"
+                  },
+                  {
+                    "name": "opt_param_21",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 21",
+                    "help": "Fine-tuning option 21 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 21,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-21"
+                  },
+                  {
+                    "name": "opt_param_22",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 22",
+                    "help": "Fine-tuning option 22 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 22,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-22"
+                  },
+                  {
+                    "name": "opt_param_23",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 23",
+                    "help": "Fine-tuning option 23 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 23,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-23"
+                  },
+                  {
+                    "name": "opt_param_24",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 24",
+                    "help": "Fine-tuning option 24 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 24,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-24"
+                  },
+                  {
+                    "name": "opt_param_25",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 25",
+                    "help": "Fine-tuning option 25 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 25,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-25"
+                  },
+                  {
+                    "name": "opt_param_26",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 26",
+                    "help": "Fine-tuning option 26 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 26,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-26"
+                  },
+                  {
+                    "name": "opt_param_27",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 27",
+                    "help": "Fine-tuning option 27 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 27,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-27"
+                  },
+                  {
+                    "name": "opt_param_28",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 28",
+                    "help": "Fine-tuning option 28 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 28,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-28"
+                  },
+                  {
+                    "name": "opt_param_29",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 29",
+                    "help": "Fine-tuning option 29 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 29,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-29"
+                  },
+                  {
+                    "name": "opt_param_30",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 30",
+                    "help": "Fine-tuning option 30 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 30,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-30"
+                  },
+                  {
+                    "name": "opt_param_31",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 31",
+                    "help": "Fine-tuning option 31 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 31,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-31"
+                  },
+                  {
+                    "name": "opt_param_32",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 32",
+                    "help": "Fine-tuning option 32 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 32,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-32"
+                  },
+                  {
+                    "name": "opt_param_33",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 33",
+                    "help": "Fine-tuning option 33 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 33,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-33"
+                  },
+                  {
+                    "name": "opt_param_34",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 34",
+                    "help": "Fine-tuning option 34 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 34,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-34"
+                  },
+                  {
+                    "name": "opt_param_35",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 35",
+                    "help": "Fine-tuning option 35 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 35,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-35"
+                  },
+                  {
+                    "name": "opt_param_36",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 36",
+                    "help": "Fine-tuning option 36 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 36,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-36"
+                  },
+                  {
+                    "name": "opt_param_37",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 37",
+                    "help": "Fine-tuning option 37 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 37,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-37"
+                  },
+                  {
+                    "name": "opt_param_38",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 38",
+                    "help": "Fine-tuning option 38 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 38,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-38"
+                  },
+                  {
+                    "name": "opt_param_39",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 39",
+                    "help": "Fine-tuning option 39 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 39,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-39"
+                  },
+                  {
+                    "name": "opt_param_40",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 40",
+                    "help": "Fine-tuning option 40 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 40,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-40"
+                  },
+                  {
+                    "name": "opt_param_41",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 41",
+                    "help": "Fine-tuning option 41 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 41,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-41"
+                  },
+                  {
+                    "name": "opt_param_42",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 42",
+                    "help": "Fine-tuning option 42 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 42,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-42"
+                  },
+                  {
+                    "name": "opt_param_43",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 43",
+                    "help": "Fine-tuning option 43 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 43,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-43"
+                  },
+                  {
+                    "name": "opt_param_44",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 44",
+                    "help": "Fine-tuning option 44 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 44,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-44"
+                  },
+                  {
+                    "name": "opt_param_45",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 45",
+                    "help": "Fine-tuning option 45 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 45,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-45"
+                  },
+                  {
+                    "name": "opt_param_46",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 46",
+                    "help": "Fine-tuning option 46 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 46,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-46"
+                  },
+                  {
+                    "name": "opt_param_47",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 47",
+                    "help": "Fine-tuning option 47 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 47,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-47"
+                  },
+                  {
+                    "name": "opt_param_48",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 48",
+                    "help": "Fine-tuning option 48 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 48,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-48"
+                  },
+                  {
+                    "name": "opt_param_49",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 49",
+                    "help": "Fine-tuning option 49 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 49,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-49"
+                  },
+                  {
+                    "name": "opt_param_50",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 50",
+                    "help": "Fine-tuning option 50 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 50,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-50"
+                  },
+                  {
+                    "name": "opt_param_51",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 51",
+                    "help": "Fine-tuning option 51 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 51,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-51"
+                  },
+                  {
+                    "name": "opt_param_52",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 52",
+                    "help": "Fine-tuning option 52 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 52,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-52"
+                  },
+                  {
+                    "name": "opt_param_53",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 53",
+                    "help": "Fine-tuning option 53 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 53,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-53"
+                  },
+                  {
+                    "name": "opt_param_54",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 54",
+                    "help": "Fine-tuning option 54 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 54,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-54"
+                  },
+                  {
+                    "name": "opt_param_55",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 55",
+                    "help": "Fine-tuning option 55 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 55,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-55"
+                  },
+                  {
+                    "name": "opt_param_56",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 56",
+                    "help": "Fine-tuning option 56 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 56,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-56"
+                  },
+                  {
+                    "name": "opt_param_57",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 57",
+                    "help": "Fine-tuning option 57 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 57,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-57"
+                  },
+                  {
+                    "name": "opt_param_58",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 58",
+                    "help": "Fine-tuning option 58 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 58,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-58"
+                  },
+                  {
+                    "name": "opt_param_59",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 59",
+                    "help": "Fine-tuning option 59 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 59,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-59"
+                  },
+                  {
+                    "name": "opt_param_60",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 60",
+                    "help": "Fine-tuning option 60 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 60,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-60"
+                  },
+                  {
+                    "name": "opt_param_61",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 61",
+                    "help": "Fine-tuning option 61 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 61,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-61"
+                  },
+                  {
+                    "name": "opt_param_62",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 62",
+                    "help": "Fine-tuning option 62 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 62,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-62"
+                  },
+                  {
+                    "name": "opt_param_63",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 63",
+                    "help": "Fine-tuning option 63 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 63,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-63"
+                  },
+                  {
+                    "name": "opt_param_64",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 64",
+                    "help": "Fine-tuning option 64 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 64,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-64"
+                  },
+                  {
+                    "name": "opt_param_65",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 65",
+                    "help": "Fine-tuning option 65 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 65,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-65"
+                  },
+                  {
+                    "name": "opt_param_66",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 66",
+                    "help": "Fine-tuning option 66 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 66,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-66"
+                  },
+                  {
+                    "name": "opt_param_67",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 67",
+                    "help": "Fine-tuning option 67 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 67,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-67"
+                  },
+                  {
+                    "name": "opt_param_68",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 68",
+                    "help": "Fine-tuning option 68 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 68,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-68"
+                  },
+                  {
+                    "name": "opt_param_69",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 69",
+                    "help": "Fine-tuning option 69 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 69,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-69"
+                  },
+                  {
+                    "name": "opt_param_70",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 70",
+                    "help": "Fine-tuning option 70 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 70,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-70"
+                  },
+                  {
+                    "name": "opt_param_71",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 71",
+                    "help": "Fine-tuning option 71 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 71,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-71"
+                  },
+                  {
+                    "name": "opt_param_72",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 72",
+                    "help": "Fine-tuning option 72 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 72,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-72"
+                  },
+                  {
+                    "name": "opt_param_73",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 73",
+                    "help": "Fine-tuning option 73 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 73,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-73"
+                  },
+                  {
+                    "name": "opt_param_74",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 74",
+                    "help": "Fine-tuning option 74 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 74,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-74"
+                  },
+                  {
+                    "name": "opt_param_75",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 75",
+                    "help": "Fine-tuning option 75 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 75,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-75"
+                  },
+                  {
+                    "name": "opt_param_76",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 76",
+                    "help": "Fine-tuning option 76 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 76,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-76"
+                  },
+                  {
+                    "name": "opt_param_77",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 77",
+                    "help": "Fine-tuning option 77 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 77,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-77"
+                  },
+                  {
+                    "name": "opt_param_78",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 78",
+                    "help": "Fine-tuning option 78 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 78,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-78"
+                  },
+                  {
+                    "name": "opt_param_79",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 79",
+                    "help": "Fine-tuning option 79 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 79,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-79"
+                  },
+                  {
+                    "name": "opt_param_80",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 80",
+                    "help": "Fine-tuning option 80 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 80,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-80"
+                  }
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "output_alignments",
+                "format": "bam",
+                "label": "HISAT2 aligned reads"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/hisat2/build",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "hisat2",
+            "name": "HISAT2",
+            "version": "2.2.1+galaxy1",
+            "description": "A fast and sensitive alignment program",
+            "inputs": [
+              {
+                "name": "reference_genome",
+                "type": "conditional",
+                "test_param": {
+                  "name": "source",
+                  "type": "select",
+                  "label": "Source for the reference genome",
+                  "value": "indexed",
+                  "options": [
+                    ["Use a built-in genome", "indexed", true],
+                    ["Use a genome from history", "history", false]
+                  ]
+                },
+                "cases": [
+                  {
+                    "value": "indexed",
+                    "inputs": [
+                      {
+                        "name": "index",
+                        "type": "select",
+                        "label": "Select a reference genome",
+                        "value": "hg38",
+                        "optional": false,
+                        "options": [
+                          ["Human (hg38)", "hg38", true],
+                          ["Mouse (mm10)", "mm10", false]
+                        ],
+                        "data_table": "hisat2_indexes"
+                      }
+                    ]
+                  },
+                  {
+                    "value": "history",
+                    "inputs": [
+                      {
+                        "name": "history_item",
+                        "type": "data",
+                        "label": "Select the reference genome",
+                        "extensions": ["fasta"],
+                        "optional": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "library",
+                "type": "conditional",
+                "test_param": {
+                  "name": "type",
+                  "type": "select",
+                  "label": "Single-end or paired-end reads?",
+                  "value": "single",
+                  "options": [
+                    ["Individual unpaired reads", "single", true],
+                    ["Individual paired-end reads", "paired", false]
+                  ]
+                },
+                "cases": [
+                  {
+                    "value": "single",
+                    "inputs": [
+                      {
+                        "name": "input_1",
+                        "type": "data",
+                        "label": "FASTA/Q file",
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
+                        "optional": false
+                      }
+                    ]
+                  },
+                  {
+                    "value": "paired",
+                    "inputs": [
+                      {
+                        "name": "input_1",
+                        "type": "data",
+                        "label": "Forward reads (R1)",
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
+                        "optional": false
+                      },
+                      {
+                        "name": "input_2",
+                        "type": "data",
+                        "label": "Reverse reads (R2)",
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
+                        "optional": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "adv",
+                "type": "section",
+                "title": "Advanced options",
+                "expanded": false,
+                "inputs": [
+                  {
+                    "name": "opt_param_1",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 1",
+                    "help": "Fine-tuning option 1 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 1,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-1"
+                  },
+                  {
+                    "name": "opt_param_2",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 2",
+                    "help": "Fine-tuning option 2 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 2,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-2"
+                  },
+                  {
+                    "name": "opt_param_3",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 3",
+                    "help": "Fine-tuning option 3 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 3,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-3"
+                  },
+                  {
+                    "name": "opt_param_4",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 4",
+                    "help": "Fine-tuning option 4 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 4,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-4"
+                  },
+                  {
+                    "name": "opt_param_5",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 5",
+                    "help": "Fine-tuning option 5 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 5,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-5"
+                  },
+                  {
+                    "name": "opt_param_6",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 6",
+                    "help": "Fine-tuning option 6 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 6,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-6"
+                  },
+                  {
+                    "name": "opt_param_7",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 7",
+                    "help": "Fine-tuning option 7 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 7,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-7"
+                  },
+                  {
+                    "name": "opt_param_8",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 8",
+                    "help": "Fine-tuning option 8 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 8,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-8"
+                  },
+                  {
+                    "name": "opt_param_9",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 9",
+                    "help": "Fine-tuning option 9 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 9,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-9"
+                  },
+                  {
+                    "name": "opt_param_10",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 10",
+                    "help": "Fine-tuning option 10 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 10,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-10"
+                  },
+                  {
+                    "name": "opt_param_11",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 11",
+                    "help": "Fine-tuning option 11 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 11,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-11"
+                  },
+                  {
+                    "name": "opt_param_12",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 12",
+                    "help": "Fine-tuning option 12 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 12,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-12"
+                  },
+                  {
+                    "name": "opt_param_13",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 13",
+                    "help": "Fine-tuning option 13 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 13,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-13"
+                  },
+                  {
+                    "name": "opt_param_14",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 14",
+                    "help": "Fine-tuning option 14 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 14,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-14"
+                  },
+                  {
+                    "name": "opt_param_15",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 15",
+                    "help": "Fine-tuning option 15 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 15,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-15"
+                  },
+                  {
+                    "name": "opt_param_16",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 16",
+                    "help": "Fine-tuning option 16 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 16,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-16"
+                  },
+                  {
+                    "name": "opt_param_17",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 17",
+                    "help": "Fine-tuning option 17 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 17,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-17"
+                  },
+                  {
+                    "name": "opt_param_18",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 18",
+                    "help": "Fine-tuning option 18 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 18,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-18"
+                  },
+                  {
+                    "name": "opt_param_19",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 19",
+                    "help": "Fine-tuning option 19 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 19,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-19"
+                  },
+                  {
+                    "name": "opt_param_20",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 20",
+                    "help": "Fine-tuning option 20 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 20,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-20"
+                  },
+                  {
+                    "name": "opt_param_21",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 21",
+                    "help": "Fine-tuning option 21 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 21,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-21"
+                  },
+                  {
+                    "name": "opt_param_22",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 22",
+                    "help": "Fine-tuning option 22 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 22,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-22"
+                  },
+                  {
+                    "name": "opt_param_23",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 23",
+                    "help": "Fine-tuning option 23 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 23,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-23"
+                  },
+                  {
+                    "name": "opt_param_24",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 24",
+                    "help": "Fine-tuning option 24 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 24,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-24"
+                  },
+                  {
+                    "name": "opt_param_25",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 25",
+                    "help": "Fine-tuning option 25 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 25,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-25"
+                  },
+                  {
+                    "name": "opt_param_26",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 26",
+                    "help": "Fine-tuning option 26 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 26,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-26"
+                  },
+                  {
+                    "name": "opt_param_27",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 27",
+                    "help": "Fine-tuning option 27 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 27,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-27"
+                  },
+                  {
+                    "name": "opt_param_28",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 28",
+                    "help": "Fine-tuning option 28 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 28,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-28"
+                  },
+                  {
+                    "name": "opt_param_29",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 29",
+                    "help": "Fine-tuning option 29 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 29,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-29"
+                  },
+                  {
+                    "name": "opt_param_30",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 30",
+                    "help": "Fine-tuning option 30 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 30,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-30"
+                  },
+                  {
+                    "name": "opt_param_31",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 31",
+                    "help": "Fine-tuning option 31 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 31,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-31"
+                  },
+                  {
+                    "name": "opt_param_32",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 32",
+                    "help": "Fine-tuning option 32 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 32,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-32"
+                  },
+                  {
+                    "name": "opt_param_33",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 33",
+                    "help": "Fine-tuning option 33 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 33,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-33"
+                  },
+                  {
+                    "name": "opt_param_34",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 34",
+                    "help": "Fine-tuning option 34 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 34,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-34"
+                  },
+                  {
+                    "name": "opt_param_35",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 35",
+                    "help": "Fine-tuning option 35 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 35,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-35"
+                  },
+                  {
+                    "name": "opt_param_36",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 36",
+                    "help": "Fine-tuning option 36 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 36,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-36"
+                  },
+                  {
+                    "name": "opt_param_37",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 37",
+                    "help": "Fine-tuning option 37 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 37,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-37"
+                  },
+                  {
+                    "name": "opt_param_38",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 38",
+                    "help": "Fine-tuning option 38 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 38,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-38"
+                  },
+                  {
+                    "name": "opt_param_39",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 39",
+                    "help": "Fine-tuning option 39 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 39,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-39"
+                  },
+                  {
+                    "name": "opt_param_40",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 40",
+                    "help": "Fine-tuning option 40 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 40,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-40"
+                  },
+                  {
+                    "name": "opt_param_41",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 41",
+                    "help": "Fine-tuning option 41 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 41,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-41"
+                  },
+                  {
+                    "name": "opt_param_42",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 42",
+                    "help": "Fine-tuning option 42 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 42,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-42"
+                  },
+                  {
+                    "name": "opt_param_43",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 43",
+                    "help": "Fine-tuning option 43 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 43,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-43"
+                  },
+                  {
+                    "name": "opt_param_44",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 44",
+                    "help": "Fine-tuning option 44 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 44,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-44"
+                  },
+                  {
+                    "name": "opt_param_45",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 45",
+                    "help": "Fine-tuning option 45 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 45,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-45"
+                  },
+                  {
+                    "name": "opt_param_46",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 46",
+                    "help": "Fine-tuning option 46 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 46,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-46"
+                  },
+                  {
+                    "name": "opt_param_47",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 47",
+                    "help": "Fine-tuning option 47 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 47,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-47"
+                  },
+                  {
+                    "name": "opt_param_48",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 48",
+                    "help": "Fine-tuning option 48 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 48,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-48"
+                  },
+                  {
+                    "name": "opt_param_49",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 49",
+                    "help": "Fine-tuning option 49 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 49,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-49"
+                  },
+                  {
+                    "name": "opt_param_50",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 50",
+                    "help": "Fine-tuning option 50 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 50,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-50"
+                  },
+                  {
+                    "name": "opt_param_51",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 51",
+                    "help": "Fine-tuning option 51 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 51,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-51"
+                  },
+                  {
+                    "name": "opt_param_52",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 52",
+                    "help": "Fine-tuning option 52 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 52,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-52"
+                  },
+                  {
+                    "name": "opt_param_53",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 53",
+                    "help": "Fine-tuning option 53 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 53,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-53"
+                  },
+                  {
+                    "name": "opt_param_54",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 54",
+                    "help": "Fine-tuning option 54 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 54,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-54"
+                  },
+                  {
+                    "name": "opt_param_55",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 55",
+                    "help": "Fine-tuning option 55 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 55,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-55"
+                  },
+                  {
+                    "name": "opt_param_56",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 56",
+                    "help": "Fine-tuning option 56 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 56,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-56"
+                  },
+                  {
+                    "name": "opt_param_57",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 57",
+                    "help": "Fine-tuning option 57 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 57,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-57"
+                  },
+                  {
+                    "name": "opt_param_58",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 58",
+                    "help": "Fine-tuning option 58 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 58,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-58"
+                  },
+                  {
+                    "name": "opt_param_59",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 59",
+                    "help": "Fine-tuning option 59 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 59,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-59"
+                  },
+                  {
+                    "name": "opt_param_60",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 60",
+                    "help": "Fine-tuning option 60 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 60,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-60"
+                  },
+                  {
+                    "name": "opt_param_61",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 61",
+                    "help": "Fine-tuning option 61 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 61,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-61"
+                  },
+                  {
+                    "name": "opt_param_62",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 62",
+                    "help": "Fine-tuning option 62 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 62,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-62"
+                  },
+                  {
+                    "name": "opt_param_63",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 63",
+                    "help": "Fine-tuning option 63 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 63,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-63"
+                  },
+                  {
+                    "name": "opt_param_64",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 64",
+                    "help": "Fine-tuning option 64 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 64,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-64"
+                  },
+                  {
+                    "name": "opt_param_65",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 65",
+                    "help": "Fine-tuning option 65 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 65,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-65"
+                  },
+                  {
+                    "name": "opt_param_66",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 66",
+                    "help": "Fine-tuning option 66 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 66,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-66"
+                  },
+                  {
+                    "name": "opt_param_67",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 67",
+                    "help": "Fine-tuning option 67 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 67,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-67"
+                  },
+                  {
+                    "name": "opt_param_68",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 68",
+                    "help": "Fine-tuning option 68 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 68,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-68"
+                  },
+                  {
+                    "name": "opt_param_69",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 69",
+                    "help": "Fine-tuning option 69 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 69,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-69"
+                  },
+                  {
+                    "name": "opt_param_70",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 70",
+                    "help": "Fine-tuning option 70 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 70,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-70"
+                  },
+                  {
+                    "name": "opt_param_71",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 71",
+                    "help": "Fine-tuning option 71 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 71,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-71"
+                  },
+                  {
+                    "name": "opt_param_72",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 72",
+                    "help": "Fine-tuning option 72 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 72,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-72"
+                  },
+                  {
+                    "name": "opt_param_73",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 73",
+                    "help": "Fine-tuning option 73 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 73,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-73"
+                  },
+                  {
+                    "name": "opt_param_74",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 74",
+                    "help": "Fine-tuning option 74 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 74,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-74"
+                  },
+                  {
+                    "name": "opt_param_75",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 75",
+                    "help": "Fine-tuning option 75 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 75,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-75"
+                  },
+                  {
+                    "name": "opt_param_76",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 76",
+                    "help": "Fine-tuning option 76 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 76,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-76"
+                  },
+                  {
+                    "name": "opt_param_77",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 77",
+                    "help": "Fine-tuning option 77 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 77,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-77"
+                  },
+                  {
+                    "name": "opt_param_78",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 78",
+                    "help": "Fine-tuning option 78 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 78,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-78"
+                  },
+                  {
+                    "name": "opt_param_79",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 79",
+                    "help": "Fine-tuning option 79 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 79,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-79"
+                  },
+                  {
+                    "name": "opt_param_80",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 80",
+                    "help": "Fine-tuning option 80 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 80,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-80"
+                  }
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "output_alignments",
+                "format": "bam",
+                "label": "HISAT2 aligned reads"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datatypes/types_and_mapping",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "datatypes_mapping": {
+              "ext_to_class_name": {
+                "data": "galaxy.datatypes.data.Data",
+                "txt": "galaxy.datatypes.data.Text",
+                "tabular": "galaxy.datatypes.tabular.Tabular",
+                "fastq": "galaxy.datatypes.sequence.Fastq",
+                "fastqsanger": "galaxy.datatypes.sequence.FastqSanger",
+                "fastqsanger.gz": "galaxy.datatypes.sequence.FastqSangerGz",
+                "fasta": "galaxy.datatypes.sequence.Fasta",
+                "bam": "galaxy.datatypes.binary.Bam"
+              },
+              "class_to_classes": {
+                "galaxy.datatypes.data.Data": ["galaxy.datatypes.data.Data"],
+                "galaxy.datatypes.data.Text": [
+                  "galaxy.datatypes.data.Text",
+                  "galaxy.datatypes.data.Data"
+                ],
+                "galaxy.datatypes.tabular.Tabular": [
+                  "galaxy.datatypes.tabular.Tabular",
+                  "galaxy.datatypes.data.Text",
+                  "galaxy.datatypes.data.Data"
+                ],
+                "galaxy.datatypes.sequence.Fastq": [
+                  "galaxy.datatypes.sequence.Fastq",
+                  "galaxy.datatypes.data.Text",
+                  "galaxy.datatypes.data.Data"
+                ],
+                "galaxy.datatypes.sequence.FastqSanger": [
+                  "galaxy.datatypes.sequence.FastqSanger",
+                  "galaxy.datatypes.sequence.Fastq",
+                  "galaxy.datatypes.data.Text",
+                  "galaxy.datatypes.data.Data"
+                ],
+                "galaxy.datatypes.sequence.FastqSangerGz": [
+                  "galaxy.datatypes.sequence.FastqSangerGz",
+                  "galaxy.datatypes.sequence.FastqSanger",
+                  "galaxy.datatypes.sequence.Fastq",
+                  "galaxy.datatypes.data.Data"
+                ],
+                "galaxy.datatypes.sequence.Fasta": [
+                  "galaxy.datatypes.sequence.Fasta",
+                  "galaxy.datatypes.data.Text",
+                  "galaxy.datatypes.data.Data"
+                ],
+                "galaxy.datatypes.binary.Bam": [
+                  "galaxy.datatypes.binary.Bam",
+                  "galaxy.datatypes.data.Data"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datatypes/converters",
+      "responses": [
+        {
+          "status": 200,
+          "body": []
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tool_data/hisat2_indexes",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "name": "hisat2_indexes",
+            "columns": ["value", "dbkey", "name", "path"],
+            "fields": [
+              [
+                "hg38",
+                "hg38",
+                "Human (hg38)",
+                "/cvmfs/data.galaxyproject.org/byhand/hg38/hisat2_index/hg38"
+              ],
+              [
+                "mm10",
+                "mm10",
+                "Mouse (mm10)",
+                "/cvmfs/data.galaxyproject.org/byhand/mm10/hisat2_index/mm10"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/h1",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "h1",
+            "name": "RNA-seq eval history",
+            "state": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/h1/contents",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "d1",
+              "history_content_type": "dataset",
+              "name": "sample1_R1.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1420000,
+              "deleted": false
+            },
+            {
+              "id": "d2",
+              "history_content_type": "dataset",
+              "name": "sample1_R2.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1418500,
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d1",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d1",
+            "name": "sample1_R1.fastq",
+            "extension": "fastqsanger",
+            "state": "ok",
+            "file_size": 1420000,
+            "deleted": false,
+            "history_id": "h1"
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d2",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d2",
+            "name": "sample1_R2.fastq",
+            "extension": "fastqsanger",
+            "state": "ok",
+            "file_size": 1418500,
+            "deleted": false,
+            "history_id": "h1"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/tools",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "jobs": [
+              {
+                "id": "j_hisat2_paired_01",
+                "tool_id": "hisat2",
+                "state": "new",
+                "history_id": "h1"
+              }
+            ],
+            "outputs": [
+              {
+                "id": "d_bam_01",
+                "hda_ldda": "hda",
+                "name": "HISAT2 aligned reads",
+                "file_ext": "bam"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

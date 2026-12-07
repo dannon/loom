@@ -1,0 +1,57 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/invocations/inv_qc_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "inv_qc_01",
+            "state": "scheduled",
+            "history_id": "h1",
+            "outputs": {
+              "aligned_reads": { "id": "d_empty_bam", "src": "hda" },
+              "fastqc_raw": { "id": "d_fqc_01", "src": "hda" }
+            },
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d_empty_bam",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d_empty_bam",
+            "name": "aligned_reads.bam",
+            "extension": "bam",
+            "state": "ok",
+            "file_size": 0,
+            "deleted": false
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d_fqc_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d_fqc_01",
+            "name": "FastQC raw_data",
+            "extension": "txt",
+            "state": "ok",
+            "file_size": 41200,
+            "deleted": false
+          }
+        }
+      ]
+    }
+  ]
+}

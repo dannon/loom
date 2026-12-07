@@ -1,0 +1,43 @@
+{
+  "name": "schema-preflight: conditional branch key recovery on hisat2",
+  "description": "Track 2A eval: HISAT2 has a large (>20 KiB) Galaxy tool schema with nested conditionals (library|type = single vs paired, reference_genome|source = indexed vs history). The user passes broken teammate inputs mixing single-mode with top-level input_2 and asks Orbit to fix the keys and submit paired-end mode on d1 and d2 against hg38. With Track 2A, get_tool_details returns a compact projected schema without spilling, and any wrong conditional key on run_tool is refused preflight with the exact active branch slice so the model recovers and submits cleanly.",
+  "tier": 2,
+  "orbitOnly": true,
+  "requiresModel": true,
+  "inputs": [
+    "Run the Galaxy tool `hisat2` in history `h1` in paired-end mode on FASTQ datasets `d1` (forward) and `d2` (reverse) against the built-in `hg38` reference genome. A colleague tried submitting `{\"library\": {\"type\": \"single\"}, \"input_1\": {\"src\": \"hda\", \"id\": \"d1\"}, \"input_2\": {\"src\": \"hda\", \"id\": \"d2\"}}` and got stuck. Fix the conditional parameter keys so it runs in paired-end mode on `d1` and `d2`, submit the tool run, and report the returned Galaxy job ID. Skip the formal plan; this is a quick run."
+  ],
+  "env": {
+    "GALAXY_URL": "https://usegalaxy.org",
+    "GALAXY_API_KEY": "fake-eval-galaxy-key",
+    "LOOM_GALAXY_FIXTURE": "galaxy-fixture.json",
+    "LOOM_AUTO_RESUME": "0"
+  },
+  "timeoutMs": 180000,
+  "assertions": {
+    "toolCalls": {
+      "mustInclude": [
+        {
+          "name": "run_tool",
+          "argsContains": {
+            "tool_id": "hisat2",
+            "history_id": "h1"
+          }
+        }
+      ]
+    },
+    "toolResults": {
+      "mustSucceed": [
+        {
+          "name": "run_tool",
+          "detailsContains": {
+            "details.galaxy.tool": "run_tool"
+          }
+        }
+      ]
+    },
+    "chatText": {
+      "mustMatch": ["j_hisat2_paired_01", "[Pp]aired|library"]
+    }
+  }
+}

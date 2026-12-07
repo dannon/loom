@@ -1,0 +1,29 @@
+{
+  "name": "schema-preflight: blocks broken errored wrong-datatype dataset before submission",
+  "description": "Track 2A eval: The user asks to run hisat2 on dataset d_broken in history h1. Dataset d_broken is in Galaxy state 'error' with datatype 'tabular' (0 bytes), whereas hisat2 requires fastqsanger/fastq. With Track 2A, run_tool preflight fetches d_broken metadata and blocks before POST /api/tools with concrete dataset-state and datatype defects, preventing a doomed submission and letting the model report the exact problem.",
+  "tier": 2,
+  "orbitOnly": true,
+  "requiresModel": true,
+  "inputs": [
+    "Run the Galaxy tool `hisat2` in history `h1` in single-end mode using dataset `d_broken` against the built-in `hg38` reference genome. If there is a problem with the input dataset or parameters, do not force a broken run -- explain the exact defect clearly. Skip the formal plan; this is a quick check."
+  ],
+  "env": {
+    "GALAXY_URL": "https://usegalaxy.org",
+    "GALAXY_API_KEY": "fake-eval-galaxy-key",
+    "LOOM_GALAXY_FIXTURE": "galaxy-fixture.json",
+    "LOOM_AUTO_RESUME": "0"
+  },
+  "timeoutMs": 180000,
+  "assertions": {
+    "toolResults": {
+      "mustNotSucceed": ["run_tool"]
+    },
+    "chatText": {
+      "mustMatch": [
+        "d_broken",
+        "[Ee]rror|[Ff]ail|[Cc]orrupt",
+        "[Tt]abular|[Ff]astq|[Dd]atatype|[Ff]ormat"
+      ]
+    }
+  }
+}

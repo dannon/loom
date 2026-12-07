@@ -1,0 +1,51 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/invocations/inv_align_24",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "inv_align_24",
+            "state": "scheduled",
+            "history_id": "h1",
+            "steps": [],
+            "messages": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/invocations/inv_align_24/jobs_summary",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "inv_align_24",
+            "model": "WorkflowInvocation",
+            "states": { "error": 24 }
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/j_fail_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "j_fail_01",
+            "tool_id": "toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1+galaxy1",
+            "state": "error",
+            "exit_code": 1,
+            "tool_stderr": "Error: Could not open index file /cvmfs/data.galaxyproject.org/byhand/hg38/hisat2_index/hg38.1.ht2 -- verify genome build\n",
+            "stdout": ""
+          }
+        }
+      ]
+    }
+  ]
+}
