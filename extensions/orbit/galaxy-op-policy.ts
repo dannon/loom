@@ -16,7 +16,11 @@ import { sectionsHeaded } from "../../shared/markdown-sections.js";
 import { pageContentHash } from "../../shared/page-content-hash.js";
 import { installedCapabilityProfile } from "../../shared/capability-profile-installed.js";
 import { ELISION_MARKER } from "../../shared/record-excerpt.js";
-import { clearAutoFollowUpTurn, isAutoFollowUpTurnActive } from "./auto-resume-turn";
+import {
+  AUTO_CANCEL_REFUSAL_REASON,
+  clearAutoFollowUpTurn,
+  isAutoFollowUpTurnActive,
+} from "./auto-resume-turn";
 import { galaxyGet, getGalaxyConfig } from "./galaxy-api";
 import { malformedIdsRefusal, pageBody } from "./galaxy-page-ops";
 import type { RecordStore } from "./record-store";
@@ -445,10 +449,7 @@ async function withRunBlocks<T>(
  */
 async function refuseAutoCancel(): Promise<string | undefined> {
   if (!isAutoFollowUpTurnActive()) return undefined;
-  return (
-    "Refused: automatic follow-up turns cannot cancel Galaxy workflow invocations -- " +
-    "report the failure summary and wait for explicit user confirmation first."
-  );
+  return AUTO_CANCEL_REFUSAL_REASON;
 }
 
 /**

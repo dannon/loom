@@ -42,7 +42,7 @@ const RENAME_RETRIES = 5;
 let ledgerWriteSeq = 0;
 let desktopFileLedger: { dir: string; ledger: SubmissionLedger } | null = null;
 
-function atomicRenameSync(src: string, dst: string): void {
+async function atomicRename(src: string, dst: string): Promise<void> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < RENAME_RETRIES; attempt++) {
     try {
@@ -52,6 +52,9 @@ function atomicRenameSync(src: string, dst: string): void {
       lastErr = err;
       const code = (err as NodeJS.ErrnoException | undefined)?.code;
       if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") break;
+      if (attempt + 1 < RENAME_RETRIES) {
+        await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+      }
     }
   }
   throw lastErr;
@@ -67,8 +70,16 @@ function parsePersistedLedgerState(raw: string): LedgerState {
   if (!obj.events || typeof obj.events !== "object" || Array.isArray(obj.events)) {
     throw new Error("missing events map");
   }
+  for (const list of Object.values(obj.events as Record<string, unknown>)) {
+    if (!Array.isArray(list)) throw new Error("malformed events entry");
+  }
   if (!obj.histories || typeof obj.histories !== "object" || Array.isArray(obj.histories)) {
     throw new Error("missing histories map");
+  }
+  for (const entry of Object.values(obj.histories as Record<string, unknown>)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("malformed histories entry");
+    }
   }
   return {
     entries: obj.entries as LedgerState["entries"],
@@ -127,7 +138,7 @@ export function openDesktopFileSubmissionLedger(analysisDir: string): {
     let renamed = false;
     try {
       fs.writeFileSync(tmpPath, JSON.stringify(nextState), "utf8");
-      atomicRenameSync(tmpPath, ledgerPath);
+      await atomicRename(tmpPath, ledgerPath);
       renamed = true;
     } finally {
       if (!renamed) {

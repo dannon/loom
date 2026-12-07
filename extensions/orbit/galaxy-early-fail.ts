@@ -7,8 +7,10 @@
  * alerts (`autoCancel: false`) so Orbit never cancels Galaxy runs without
  * explicit user confirmation.
  *
- * Zero external imports, zero Node builtins, zero Node-only globals.
+ * Zero third-party imports, zero Node builtins, zero Node-only globals.
  */
+
+import { normalizeGalaxyUrl } from "../../shared/galaxy-url.js";
 
 export interface CohortJobInput {
   jobId: string;
@@ -40,14 +42,28 @@ export interface EarlyFailAlert {
 const DEFAULT_MIN_COHORT_SIZE = 3;
 const DEFAULT_MIN_FAILED = 2;
 const MAX_SAMPLE_IDS = 6;
+const MAX_ALERT_LABEL_CHARS = 120;
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\))/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_RE = /[\r\n\t\u0000-\u001f\u007f-\u009f]+/g;
+const AUTO_FOLLOW_UP_MARKER_RE = /\[Orbit automatic Galaxy follow-up\]/gi;
+
+function sanitizeAlertText(raw: string, maxChars = MAX_ALERT_LABEL_CHARS): string {
+  const cleaned = raw
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(CONTROL_CHARS_RE, " ")
+    .replace(/`{3,}/g, "'''")
+    .replace(AUTO_FOLLOW_UP_MARKER_RE, "[Orbit follow-up marker]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, Math.max(0, maxChars - 3))}...`;
+}
 
 function normalizeServerUrl(url: string | undefined): string {
   if (!url) return "";
-  let out = url.trim().split(/[?#]/, 1)[0].trim().replace(/\/+$/, "").toLowerCase();
-  while (out.endsWith("/api")) {
-    out = out.slice(0, -4).replace(/\/+$/, "");
-  }
-  return out;
+  return normalizeGalaxyUrl(url).toLowerCase();
 }
 
 /**
@@ -120,16 +136,21 @@ export function detectJobCohortEarlyFailures(
     if (failedCount < minFailed && !meetsSmallCohortRule) continue;
 
     const sampleFailedIds = failedIds.slice(0, MAX_SAMPLE_IDS);
-    const sampleActivePreview = activeJobIds.slice(0, MAX_SAMPLE_IDS).join(", ");
+    const sampleActivePreview = activeJobIds
+      .slice(0, MAX_SAMPLE_IDS)
+      .map((id) => sanitizeAlertText(id, 64))
+      .join(", ");
     const remainingActiveSuffix =
       activeJobIds.length > MAX_SAMPLE_IDS
         ? ` (+${activeJobIds.length - MAX_SAMPLE_IDS} more)`
         : "";
-    const historyPart = bucket.historyId ? ` in Galaxy history ${bucket.historyId}` : "";
-    const displayLabel = label || bucket.attemptId;
+    const safeHistory = bucket.historyId ? sanitizeAlertText(bucket.historyId, 64) : "";
+    const historyPart = safeHistory ? ` in Galaxy history ${safeHistory}` : "";
+    const safeAttemptId = sanitizeAlertText(bucket.attemptId, 64);
+    const displayLabel = sanitizeAlertText(label || bucket.attemptId);
 
     const cancelOffer =
-      `${failedCount} of ${totalCount} mapped jobs in "${displayLabel}" (attempt ${bucket.attemptId}${historyPart}) ` +
+      `${failedCount} of ${totalCount} mapped jobs in "${displayLabel}" (attempt ${safeAttemptId}${historyPart}) ` +
       `have already failed while ${activeCount} are still running (active job IDs: ${sampleActivePreview}${remainingActiveSuffix}). ` +
       `Never auto-cancel running jobs -- diagnose the failed jobs first and ask the user to confirm before cancelling any remaining jobs.`;
 
@@ -169,9 +190,10 @@ export function enrichInvocationFailingAlert(inv: {
 }): EarlyFailAlert | null {
   if (inv.failedCount <= 0 || inv.activeCount <= 0) return null;
 
-  const displayLabel = inv.label.trim() || inv.invocationId;
+  const displayLabel = sanitizeAlertText(inv.label || inv.invocationId);
+  const safeInvId = sanitizeAlertText(inv.invocationId, 64);
   const cancelOffer =
-    `${inv.failedCount} of ${inv.totalCount} jobs in workflow "${displayLabel}" (invocation ${inv.invocationId}) ` +
+    `${inv.failedCount} of ${inv.totalCount} jobs in workflow "${displayLabel}" (invocation ${safeInvId}) ` +
     `have already failed while ${inv.activeCount} are still active. ` +
     `Do not cancel automatically -- report the failure diagnosis and ask the user to confirm before calling cancel_workflow_invocation.`;
 

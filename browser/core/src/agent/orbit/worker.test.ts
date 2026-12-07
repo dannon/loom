@@ -32,6 +32,11 @@ function galaxy(
   let jobHold: Promise<void> | undefined;
   let jobAsked = 0;
   let requireKey: string | undefined;
+  let rejectAllJobs = false;
+  let lastJobKey: string | null | undefined;
+  let lastProbeKey: string | null | undefined;
+  let nextJobId = JOB;
+  const cancelledInvocations: string[] = [];
   const job = { state: "running" };
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -63,15 +68,34 @@ function galaxy(
       return json({ ...stored, content_editor: stored.content, content_format: "markdown" });
     }
     if (path === "/api/tools" && request.method === "POST") {
-      return json({ jobs: [{ id: JOB, tool_id: "cat1", history_id: "h1" }], outputs: [] });
+      return json({ jobs: [{ id: nextJobId, tool_id: "cat1", history_id: "h1" }], outputs: [] });
+    }
+    if (path === "/api/probe-auth") {
+      lastProbeKey = request.headers.get("x-api-key");
+      return json({
+        echo_key: lastProbeKey ?? "",
+      });
+    }
+    const cancelMatch = path.match(/^\/api\/invocations\/([^/]+)$/);
+    if (cancelMatch && request.method === "DELETE") {
+      cancelledInvocations.push(cancelMatch[1]);
+      return json({ id: cancelMatch[1], state: "cancelled" });
     }
     if (path.startsWith("/api/jobs/")) {
+      const requestedJobId = path.slice("/api/jobs/".length) || JOB;
       jobAsked += 1;
+      lastJobKey = request.headers.get("x-api-key");
       if (jobHold) await jobHold;
-      if (requireKey && request.headers.get("x-api-key") !== requireKey) {
+      if (rejectAllJobs || (requireKey && lastJobKey !== requireKey)) {
         return json({ err_msg: "Invalid API key" }, 401);
       }
-      return json({ id: JOB, state: job.state, tool_id: "cat1", history_id: "h1", outputs: {} });
+      return json({
+        id: requestedJobId,
+        state: job.state,
+        tool_id: "cat1",
+        history_id: "h1",
+        outputs: {},
+      });
     }
     return json({});
   };
@@ -80,8 +104,21 @@ function galaxy(
     puts,
     job,
     handle,
+    cancelledInvocations,
     setRequireKey(key: string | undefined) {
       requireKey = key;
+    },
+    setRejectAllJobs(reject: boolean) {
+      rejectAllJobs = reject;
+    },
+    setNextJobId(id: string) {
+      nextJobId = id;
+    },
+    get lastJobKey() {
+      return lastJobKey;
+    },
+    get lastProbeKey() {
+      return lastProbeKey;
     },
     get jobAsked() {
       return jobAsked;
@@ -802,5 +839,211 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
       timeout: 10_000,
     });
     await vi.waitFor(() => expect(seen("settled")).toHaveLength(1), { timeout: 10_000 });
+  });
+
+  it("scrubs rotated galaxy_key in redaction and refreshes shell.clients credentials after switch", async () => {
+    const oldKey = "old-secret-key-11111111";
+    const rotatedKey = "new-secret-key-99999999";
+    const { fake, send, seen, prompts } = await worker(
+      [() => toolCall("probe_galaxy", {}), () => text("checked")],
+      ["llm", "read", "write"],
+      { poll_ms: 5, galaxy_key: oldKey },
+      [],
+      {
+        tools: () => [
+          {
+            name: "probe_galaxy",
+            description: "Call Galaxy via shell.clients and return echoed key",
+            parameters: { type: "object", properties: {} },
+            capability: "read",
+            run: async (
+              _args: unknown,
+              ctx: { galaxy: { get: (p: string) => Promise<{ echo_key?: string }> } },
+            ) => {
+              const res = await ctx.galaxy.get("api/probe-auth");
+              return `key=${res.echo_key ?? "none"}`;
+            },
+          },
+        ],
+      },
+    );
+
+    send({ type: "switch", id: 93, config: { galaxy_key: rotatedKey } });
+    await vi.waitFor(() => expect(seen("reply").some((r) => r.id === 93)).toBe(true), {
+      timeout: 10_000,
+    });
+
+    send({ type: "submit", text: "check version" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+    expect(fake.lastProbeKey).toBe(rotatedKey);
+    // The tool ran and its echoed rotated key was redacted before reaching the model.
+    expect(prompts[1]).toContain("key=");
+    expect(prompts[1]).not.toContain(rotatedKey);
+  });
+
+  it("wakes an auth-paused cookie-auth watch on reconnect open and switches from API key to cookie auth", async () => {
+    const { fake, send, seen, prompts } = await worker(
+      [
+        () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }),
+        () => text("submitted"),
+      ],
+      ["llm", "read", "write"],
+      { poll_ms: 5, galaxy_key: "api-key-12345678" },
+    );
+    send({ type: "submit", text: "run cat on it" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+
+    // Force 401 so watch parks.
+    fake.setRejectAllJobs(true);
+    await vi.waitFor(
+      () =>
+        expect(
+          seen("notice").some((n) => n.level === "warning" && String(n.text).includes("HTTP 401")),
+        ).toBe(true),
+      { timeout: 10_000 },
+    );
+
+    // Reconnect open with galaxy_key omitted (cookie auth) must drop the API key header and wake immediately.
+    fake.setRejectAllJobs(false);
+    send({
+      type: "open",
+      request: {
+        pyodideURL: "",
+        config: {
+          galaxy_root: `${GALAXY}/`,
+          ai_base_url: LLM,
+          ai_model: "m",
+          ai_api_key: "k",
+          capabilities: ["llm", "read", "write"],
+          credentials: "include",
+        },
+        placement: { historyId: "h1" },
+      },
+    });
+    const askedBefore = fake.jobAsked;
+    await vi.waitFor(() => expect(fake.jobAsked).toBeGreaterThan(askedBefore), { timeout: 10_000 });
+    expect(fake.lastJobKey).toBeNull();
+
+    // Now simulate cookie expiry -> 401 pause -> cookie re-login reconnect open wakes immediately.
+    fake.setRejectAllJobs(true);
+    await new Promise((r) => setTimeout(r, 40));
+    const parkedCount = fake.jobAsked;
+    await new Promise((r) => setTimeout(r, 40));
+    expect(fake.jobAsked).toBe(parkedCount);
+
+    fake.setRejectAllJobs(false);
+    fake.job.state = "ok";
+    send({
+      type: "open",
+      request: {
+        pyodideURL: "",
+        config: {
+          galaxy_root: `${GALAXY}/`,
+          ai_base_url: LLM,
+          ai_model: "m",
+          ai_api_key: "k",
+          capabilities: ["llm", "read", "write"],
+          credentials: "include",
+        },
+        placement: { historyId: "h1" },
+      },
+    });
+    await vi.waitFor(() => expect(seen("settled")).toHaveLength(1), { timeout: 10_000 });
+  });
+
+  it("refuses cancel_workflow_invocation on a watch follow-up without confirm, and allows it on a user turn after a held follow-up", async () => {
+    const { fake, send, seen, posted, prompts } = await worker(
+      [
+        // Turn 1: user submits job
+        () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }, "call_1"),
+        () => text("submitted"),
+        // Turn 2 (automatic watch follow-up): model tries to cancel -> must be refused without confirm!
+        () => toolCall("cancel_workflow_invocation", { invocation_id: "inv-auto-1" }, "call_2"),
+        () => text("I cannot auto-cancel; please confirm."),
+        // Turn 3 (after Stop holds a follow-up, user writes "yes, cancel it"): cancel MUST proceed to confirm and succeed!
+        () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }, "call_3"),
+        () => text("submitted second"),
+        () => toolCall("cancel_workflow_invocation", { invocation_id: "inv-user-2" }, "call_4"),
+        () => text("cancelled on your request"),
+      ],
+      ["llm", "read", "write"],
+      { poll_ms: 5 },
+    );
+
+    const runEndCount = () =>
+      posted.filter(
+        (m) =>
+          m.type === "events" &&
+          (m.events as Array<{ type: string }>).some((e) => e.type === "run_end"),
+      ).length;
+
+    send({ type: "submit", text: "run cat" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+
+    // Job finishes -> watch delivers automatic follow-up -> model tries cancel_workflow_invocation.
+    fake.job.state = "error";
+    await vi.waitFor(() => expect(prompts).toHaveLength(4), { timeout: 10_000 });
+    await vi.waitFor(() => expect(runEndCount()).toBeGreaterThanOrEqual(2), { timeout: 10_000 });
+    expect(seen("confirm")).toEqual([]);
+    expect(fake.cancelledInvocations).toEqual([]);
+    expect(prompts[3]).toMatch(/cannot cancel|confirm/i);
+
+    // Submit a second distinct job, wait for the run to end, then Stop so its follow-up is held.
+    fake.setNextJobId("aaaa000000000002");
+    fake.job.state = "running";
+    const endedBeforeSecond = runEndCount();
+    send({ type: "submit", text: "run cat again" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(6), { timeout: 10_000 });
+    await vi.waitFor(() => expect(runEndCount()).toBeGreaterThan(endedBeforeSecond), {
+      timeout: 10_000,
+    });
+    send({ type: "stop" });
+    // Let the queued stop handler finish runtime.hold() before transitioning the job.
+    await new Promise((r) => setTimeout(r, 50));
+    const fromStop = posted.length;
+    fake.job.state = "error";
+    await vi.waitFor(() => expect(seen("settled")).toHaveLength(2), { timeout: 10_000 });
+    await vi.waitFor(
+      () =>
+        expect(posted.slice(fromStop).some((m) => m.type === "held" && m.held === "paused")).toBe(
+          true,
+        ),
+      { timeout: 10_000 },
+    );
+
+    send({ type: "submit", text: "yes, cancel it" });
+    await vi.waitFor(() => expect(seen("confirm")).toHaveLength(1), { timeout: 10_000 });
+    const ask = seen("confirm")[0] as unknown as { id: number };
+    send({ type: "confirmed", id: ask.id, approved: true });
+    await vi.waitFor(() => expect(fake.cancelledInvocations).toEqual(["inv-user-2"]), {
+      timeout: 10_000,
+    });
+  });
+
+  it("parks an unbound background watch on 401 without spamming notices until reconnect", async () => {
+    const { fake, send, seen, prompts } = await worker(
+      [
+        () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }),
+        () => text("submitted"),
+      ],
+      ["llm", "read", "write"],
+      { poll_ms: 5 },
+    );
+    send({ type: "submit", text: "run cat on it" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+
+    // Reset moves the first conversation to unbound background polling.
+    send({ type: "reset" });
+    const snapshots = () =>
+      seen("events").filter((m) => (m.events as Message[])[0]?.type === "snapshot");
+    await vi.waitFor(() => expect(snapshots()).toHaveLength(2), { timeout: 10_000 });
+
+    fake.setRejectAllJobs(true);
+    await new Promise((r) => setTimeout(r, 60));
+    const parkedAsked = fake.jobAsked;
+    await new Promise((r) => setTimeout(r, 60));
+    // Unbound background watch parked on 401 (not spinning) and emitted no warning notice on the new conversation.
+    expect(fake.jobAsked).toBe(parkedAsked);
+    expect(seen("notice").filter((n) => String(n.text).includes("HTTP 401"))).toEqual([]);
   });
 });

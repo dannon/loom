@@ -9,6 +9,10 @@
 
 export const AUTO_FOLLOW_UP_PREFIX = "[Orbit automatic Galaxy follow-up]";
 
+export const AUTO_CANCEL_REFUSAL_REASON =
+  "Refused: automatic follow-up turns cannot cancel Galaxy workflow invocations -- " +
+  "report the failure summary and wait for explicit user confirmation first.";
+
 let autoFollowUpTurnActive = false;
 
 export function isAutoFollowUpTurnActive(): boolean {

@@ -340,6 +340,10 @@ export function createFollowUpDelivery(
         // Browser worker's durable watch submits poller follow-ups directly to
         // conversation.submit(), bypassing deliver(); recognize them here.
         markAutoFollowUpTurnStart();
+      } else {
+        // Any real user message (including one following a held follow-up written ahead of it)
+        // clears the automatic-turn cancel guard.
+        clearAutoFollowUpTurn();
       }
     },
     agentStarted() {
@@ -357,7 +361,9 @@ export function createFollowUpDelivery(
       armFlush();
     },
     userInput() {
-      clearAutoFollowUpTurn();
+      // Never clear the cancel guard mid-turn while an automatic follow-up turn is still
+      // executing; queued input will clear it once recorded or after agentSettled.
+      if (!busy) clearAutoFollowUpTurn();
       dropTransient("input");
       consecutive = 0;
       stopped = false;

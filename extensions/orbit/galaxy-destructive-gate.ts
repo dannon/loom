@@ -19,6 +19,7 @@ import {
 import type { GalaxyToolFamily } from "../../shared/galaxy-tool-family.js";
 import { appendActivityEvent } from "./activity";
 import { redactArgs } from "./activity-hooks";
+import { AUTO_CANCEL_REFUSAL_REASON, isAutoFollowUpTurnActive } from "./auto-resume-turn";
 import { registeredGalaxyTools } from "./galaxy-tool-source";
 import { getNotebookPath } from "./state";
 
@@ -78,6 +79,10 @@ export function registerGalaxyDestructiveGate(
     if (name === undefined) return;
     // pi has already run the tool's prepareArguments, so `deleted` is a boolean here.
     const input = (event.input ?? {}) as Record<string, unknown>;
+    if (name === "cancel_workflow_invocation" && isAutoFollowUpTurnActive()) {
+      audit(event.toolName, input, "deny", AUTO_CANCEL_REFUSAL_REASON, "blocked:auto-follow-up");
+      return { block: true, reason: AUTO_CANCEL_REFUSAL_REASON };
+    }
     const op = classifyArgs ? classifyGalaxyDestructive(name, input) : null;
     if (!op && !hinted(name)) return;
     const ids = idsOf(input);

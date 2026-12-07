@@ -151,35 +151,55 @@ const pageKey = (id: ConversationId) => `${env.root}/${id}/notebook.md`;
 const { wake, wakeAll, woken, forget, clear: clearWakeups } = wakeups();
 
 /**
- * Update Orbit's Galaxy transport and wake parked watches only when Galaxy credentials or root
- * actually change -- never on unrelated duplicate opens or model-only switches.
+ * Update Orbit's Galaxy transport and wake parked watches when Galaxy credentials or root change.
+ * - On full `open`, `config.galaxy_key` / `config.credentials` are authoritative (so omitting
+ *   `galaxy_key` switches from API key to cookie auth), and cookie-auth reconnects always wake
+ *   parked watches so a browser re-login recovers immediately.
+ * - On partial `switch`, omitted Galaxy fields keep their current values and model-only switches
+ *   never wake an auth-paused watch.
  */
-function refreshGalaxyCredentials(config: Partial<OpenRequest["config"]>): boolean {
+function refreshGalaxyCredentials(
+  config: Partial<OpenRequest["config"]>,
+  mode: "open" | "switch",
+): boolean {
   if (!activeGalaxyCreds) return false;
-  const nextRoot = config.galaxy_root ?? activeGalaxyCreds.root;
-  const nextKey = config.galaxy_key !== undefined ? config.galaxy_key : activeGalaxyCreds.key;
+  const nextRootRaw = config.galaxy_root ?? activeGalaxyCreds.root;
+  const nextKey =
+    mode === "open"
+      ? config.galaxy_key
+      : config.galaxy_key !== undefined
+        ? config.galaxy_key
+        : activeGalaxyCreds.key;
   const nextCreds =
-    config.credentials !== undefined ? config.credentials : activeGalaxyCreds.credentials;
+    mode === "open"
+      ? config.credentials
+      : config.credentials !== undefined
+        ? config.credentials
+        : activeGalaxyCreds.credentials;
+  const nextGalaxy = connectGalaxy({ root: nextRootRaw, credentials: nextCreds });
   const changed =
-    nextRoot !== activeGalaxyCreds.root ||
+    nextGalaxy.root !== activeGalaxyCreds.root ||
     nextKey !== activeGalaxyCreds.key ||
     nextCreds !== activeGalaxyCreds.credentials;
-  if (!changed) return false;
-  const nextGalaxy = connectGalaxy({ root: nextRoot, credentials: nextCreds });
-  const nextUrl = new URL(nextGalaxy.root, env.base()).href.replace(/\/+$/, "");
-  activeGalaxyCreds = { root: nextRoot, key: nextKey, credentials: nextCreds };
-  setGalaxyTransport({
-    fetch: galaxyFetch({
-      root: nextGalaxy.root,
-      key: nextKey,
-      credentials: nextCreds,
-      maxRetryWaitMs: RETRY_BUDGET_MS,
-    }),
-    credentials: () => ({ url: nextUrl, apiKey: nextKey ?? "cookie" }),
-  });
-  clearAuthBlocked();
-  wakeAll();
-  return true;
+  if (changed) {
+    const nextUrl = new URL(nextGalaxy.root, env.base()).href.replace(/\/+$/, "");
+    activeGalaxyCreds = { root: nextGalaxy.root, key: nextKey, credentials: nextCreds };
+    setGalaxyTransport({
+      fetch: galaxyFetch({
+        root: nextGalaxy.root,
+        key: nextKey,
+        credentials: nextCreds,
+        maxRetryWaitMs: RETRY_BUDGET_MS,
+      }),
+      credentials: () => ({ url: nextUrl, apiKey: nextKey ?? "cookie" }),
+    });
+  }
+  if (changed || (mode === "open" && nextKey === undefined)) {
+    clearAuthBlocked();
+    wakeAll();
+    return true;
+  }
+  return false;
 }
 
 let watch: ReturnType<typeof orbitWatch>;
@@ -393,7 +413,7 @@ async function open(request: OpenRequest) {
   // Once booted, a second open (the other-tab handover or credential reconnect) finds the brain
   // here already; only refresh transport and wake parked watches when Galaxy credentials changed.
   if (orbit) {
-    refreshGalaxyCredentials(request.config);
+    refreshGalaxyCredentials(request.config, "open");
     return;
   }
   if (opening && !request.steal) return;
@@ -437,10 +457,11 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     key: request.config.galaxy_key,
     credentials: request.config.credentials,
   };
+  activeGalaxyCreds = { ...galaxyOptions };
   // The browser's own tools read the conversation a call runs in when it runs.
   const shell: ShellToolHost = {
     clients: (signal) => ({
-      galaxy: connectGalaxy({ ...galaxyOptions, signal }),
+      galaxy: connectGalaxy({ ...(activeGalaxyCreds ?? galaxyOptions), signal }),
       web: connectWeb(signal),
       python: { ...python, run: (code) => python.run(code, signal) },
     }),
@@ -460,11 +481,6 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     const id = conversation?.id;
     const prior = id ? await shell.artifacts(id) : [];
     return { ...shell.clients(undefined), artifacts: { prior, produced: [] } };
-  };
-  activeGalaxyCreds = {
-    root: request.config.galaxy_root,
-    key: request.config.galaxy_key,
-    credentials: request.config.credentials,
   };
   orbit = bootOrbit({
     capabilities,
@@ -506,10 +522,13 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     },
     ownSkills: ownSkillFiles(flavor.skills ?? {}, brand.id),
     readSkill: env.readSkill,
-    secrets: () =>
-      [runtime?.apiKey, request.config.galaxy_key].filter(
-        (s): s is string => typeof s === "string",
+    secrets: () => [
+      ...new Set(
+        [runtime?.apiKey, request.config.galaxy_key, activeGalaxyCreds?.key].filter(
+          (s): s is string => typeof s === "string",
+        ),
       ),
+    ],
     ui: {
       ask: async (request, id, signal) =>
         request.kind === "confirm" ? ask(request.title, request.message, id, signal) : undefined,
@@ -715,7 +734,7 @@ async function handle(data: PageMessage) {
   } else if (data.type === "switch") {
     await reply(data.id, async () => {
       const result = await runtime!.switchModel(conversation!, data.config);
-      refreshGalaxyCredentials(data.config);
+      refreshGalaxyCredentials(data.config, "switch");
       return result;
     });
   } else if (data.type === "export") {

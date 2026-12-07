@@ -669,6 +669,37 @@ describe("the Orbit watch under auth expiry and closed-tab recovery", () => {
     await vi.waitFor(async () => expect(await w.active()).toBe(false));
   });
 
+  it("wakes an actually unbound auth-parked watch immediately on wakeAll", async () => {
+    let bgCalls = 0;
+    let authBroken = true;
+    const w = await setup((_n, id) => tick(key(id)), {
+      pollMs: 5,
+      authReprobeMs: 60_000,
+      background: async () => {
+        bgCalls++;
+        if (authBroken) {
+          return { busy: true, authError: { status: 401, message: "Invalid API key" } };
+        }
+        return { busy: false };
+      },
+    });
+
+    w.bind(undefined);
+    await w.ensure();
+    await vi.waitFor(() => expect(bgCalls).toBe(1));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bgCalls).toBe(1);
+
+    // Wake while STILL unbound -> background re-polls immediately without waiting 60s.
+    authBroken = false;
+    w.wakeAll();
+    await vi.waitFor(() => expect(bgCalls).toBe(2));
+
+    w.bind(w.conversation.id);
+    w.wake(w.conversation.id);
+    await vi.waitFor(async () => expect(await w.active()).toBe(false));
+  });
+
   it("cleans up wake state when a watch finishes via forget", async () => {
     const { wakeAll, woken, forget } = wakeups();
     const id = 21 as unknown as ConversationId;

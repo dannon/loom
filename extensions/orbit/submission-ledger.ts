@@ -63,6 +63,8 @@ export interface TerminalEventInput {
   notebookAnchor?: string;
   detail?: string;
   key: string;
+  /** When set on a terminal job event, prunes any kept delivered early_fail alert for that cohort. */
+  closedCohortId?: string;
 }
 
 export interface TerminalEvent extends TerminalEventInput {
@@ -284,11 +286,31 @@ export function createMemoryLedger(
         event.state = "delivered";
         if (keepsAfterDelivery(event)) continue;
         keyed.delete(key);
-        // The run ended, so its failure can't be seen again: the kept key has done its job.
+        // The run (or mapped cohort) ended, so its mid-flight alert can't recur: drop the kept key.
         for (const [kept, other] of keyed) {
-          if (other.id === event.id && other.kind === event.kind && keepsAfterDelivery(other)) {
+          if (!keepsAfterDelivery(other)) continue;
+          const matchesRun = other.id === event.id && other.kind === event.kind;
+          const matchesClosedCohort =
+            event.closedCohortId !== undefined &&
+            other.kind === "job" &&
+            other.outcome === "early_fail" &&
+            other.id === event.closedCohortId;
+          if (matchesRun || matchesClosedCohort) {
             keyed.delete(kept);
           }
+        }
+      }
+      // Bound retained delivered early_fail keys per record so orphaned cohorts can never grow unbounded.
+      const keptEarlyFailKeys = [...keyed.entries()]
+        .filter(([, e]) => e.state === "delivered" && e.outcome === "early_fail")
+        .map(([k]) => k);
+      const maxKeptEarlyFail = 100;
+      if (keptEarlyFailKeys.length > maxKeptEarlyFail) {
+        for (const staleKey of keptEarlyFailKeys.slice(
+          0,
+          keptEarlyFailKeys.length - maxKeptEarlyFail,
+        )) {
+          keyed.delete(staleKey);
         }
       }
       await persisted();

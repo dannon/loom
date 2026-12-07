@@ -389,6 +389,19 @@ export async function assembleWakeUpDossierBatch(
 
   try {
     const collect = async () => {
+      // Individual failed job IDs already represented as their own follow-up entries in this batch.
+      // Exclude them from cohort early_fail totals/targets so batch failure counts never double-count.
+      const individualFailedJobIds = new Set<string>(
+        followUps
+          .filter(
+            (f) =>
+              f.kind === "job" &&
+              (f.outcome === "failed" || f.outcome === "failing") &&
+              isSafeId(f.id),
+          )
+          .map((f) => f.id),
+      );
+
       // Phase 1: Inspect each run (job or invocation)
       await runBounded(
         followUps.map((f, idx) => ({ f, idx })),
@@ -405,15 +418,25 @@ export async function assembleWakeUpDossierBatch(
           }
           if (f.kind === "job") {
             if (f.outcome === "early_fail") {
-              // Cohort early_fail uses attemptId as f.id; inspect the cohort's sampleFailedIds.
+              // Cohort early_fail uses attemptId as f.id; inspect non-overlapping sampleFailedIds.
               const alert = f.earlyFail;
               if (alert) {
-                runDossiers[idx].totalFailedJobs = alert.failedCount;
                 const safeSampleIds = alert.sampleFailedIds.filter(isSafeId);
-                for (const jobId of safeSampleIds) {
+                const overlapCount = safeSampleIds.filter((id) =>
+                  individualFailedJobIds.has(id),
+                ).length;
+                const nonOverlappingSampleIds = safeSampleIds.filter(
+                  (id) => !individualFailedJobIds.has(id),
+                );
+                const remainingFailedCount = Math.max(0, alert.failedCount - overlapCount);
+                runDossiers[idx].totalFailedJobs = remainingFailedCount;
+                for (const jobId of nonOverlappingSampleIds) {
                   invocationFailedTargets.push({ runIdx: idx, jobId });
                 }
-                const unlistedFailed = alert.failedCount - safeSampleIds.length;
+                const unlistedFailed = Math.max(
+                  0,
+                  remainingFailedCount - nonOverlappingSampleIds.length,
+                );
                 if (unlistedFailed > 0) {
                   runOmissions[idx].push({
                     scope: "job",

@@ -713,6 +713,18 @@ async function tickJobs(
     const status = jobStatusFromGalaxyState(state);
     const polledAt = new Date().toISOString();
     const label = job.label || job.toolId || job.jobId;
+    let closedCohortId: string | undefined;
+    if (job.attemptId) {
+      const latestBeforeReserve = (await readNotebookOrNull(nbPath)) ?? content;
+      const otherActiveInCohort = findJobBlocks(latestBeforeReserve).some(
+        (j) =>
+          j.attemptId === job.attemptId &&
+          j.jobId !== job.jobId &&
+          j.status === "in_progress" &&
+          sameGalaxyServer(j.galaxyServerUrl, currentServer),
+      );
+      if (!otherActiveInCohort) closedCohortId = job.attemptId;
+    }
     // Reserved before the block moves, so a crash between the write and the follow-up leaves
     // something for the next tick to find; confirmed only once the write shows it moved.
     const event = await reserve({
@@ -726,6 +738,7 @@ async function tickJobs(
       notebookAnchor: job.notebookAnchor,
       detail: state,
       key: terminalEventKey("job", job.jobId, status),
+      ...(closedCohortId ? { closedCohortId } : {}),
     });
     if (!event) continue;
     let persisted: { written: boolean; priorStatus?: JobYaml["status"] };
@@ -803,8 +816,9 @@ async function settle(event: TerminalEventInput, how: "confirm" | "void"): Promi
  * Settle what a tick that died left reserved, against what the record now says. The block shows
  * the reserved status: the write landed and nobody announced it, so confirm. Still in flight: the
  * write never happened; leave it for this tick's poll to reuse. Anything else -- gone, or ended
- * some other way -- voids it. A mid-flight failure can't be read off the block, so it is voided
- * and this tick reports it afresh.
+ * some other way -- voids it. Mid-flight failure alerts ("failing" / "early_fail") stay on an
+ * in-flight block, so they are confirmed while the underlying invocation or cohort is still in
+ * progress and voided once it has gone terminal or vanished.
  */
 async function settleLeftovers(nbPath: string, content: string): Promise<void> {
   let leftovers: TerminalEvent[];
@@ -1386,7 +1400,7 @@ async function deliverEvents(
             inv?.totalJobs !== undefined
               ? Math.max(0, inv.totalJobs - completedCount - failedCount)
               : 0;
-          const activeCount = Math.max(activeFromDetail, activeFromTotals, 1);
+          const activeCount = inv?.totalJobs !== undefined ? activeFromTotals : activeFromDetail;
           const totalCount = Math.max(
             inv?.totalJobs ?? 0,
             completedCount + failedCount + activeCount,
@@ -1449,6 +1463,7 @@ async function deliverEvents(
   // another notebook mid-assembly, leave these events undelivered for that record's next tick.
   if (!current() || getNotebookPath() !== tickNotebook) {
     run.resumePrompt = undefined;
+    run.earlyFailAlerts = undefined;
     return [];
   }
   if (underWorker()) return events;
