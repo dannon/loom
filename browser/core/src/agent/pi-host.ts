@@ -1599,7 +1599,9 @@ export function createPiHost(options: PiHostOptions): PiHost {
 
   // ── host-driven seams ──────────────────────────────────────────────────────────────────────
 
-  const branchOf = async (b: Pick<Bound, "conversation" | "context">): Promise<SessionBranchEntry[]> => {
+  const branchOf = async (
+    b: Pick<Bound, "conversation" | "context">,
+  ): Promise<SessionBranchEntry[]> => {
     const view = await b.conversation.context(b.context);
     let parentId: string | null = null;
     return view.entries.flatMap((e, i): SessionBranchEntry[] => {

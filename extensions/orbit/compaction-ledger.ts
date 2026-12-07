@@ -119,7 +119,8 @@ function safeToken(raw: unknown, fallback = "invalid-id"): string {
 function formatTarget(attempt: Attempt): string {
   const spec = attempt.approval?.spec_snapshot;
   if (!spec) return safeToken(attempt.kind, "unknown");
-  const id = spec.target.tool_id ?? spec.target.workflow_id ?? spec.target.tool_uuid ?? attempt.kind;
+  const id =
+    spec.target.tool_id ?? spec.target.workflow_id ?? spec.target.tool_uuid ?? attempt.kind;
   return sanitize(`${id}@${spec.target.version}`, 80);
 }
 
@@ -245,7 +246,7 @@ function verifiedDatasetsFromFacts(
       if (ds.ext !== undefined && typeof ds.ext !== "string") continue;
       const ext =
         typeof ds.ext === "string" && ds.ext !== "unknown" && ds.ext.length > 0
-          ? validId(ds.ext) ?? undefined
+          ? (validId(ds.ext) ?? undefined)
           : undefined;
       byId.set(id, ext ? { id, ext } : { id });
     }

@@ -1,10 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  ORBIT_LEDGER_CONTEXT_TYPE,
-  setupContextInjection,
-} from "../extensions/orbit/context";
+import { ORBIT_LEDGER_CONTEXT_TYPE, setupContextInjection } from "../extensions/orbit/context";
 import {
   closeSessionRegistry,
   openSessionRegistry,

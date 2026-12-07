@@ -8,7 +8,12 @@ import {
   renderCompactionLedger,
   type LedgerRunFacts,
 } from "../extensions/orbit/compaction-ledger";
-import { specRevision, type Attempt, type Registry, type Spec } from "../extensions/orbit/registry-schema";
+import {
+  specRevision,
+  type Attempt,
+  type Registry,
+  type Spec,
+} from "../extensions/orbit/registry-schema";
 
 const SERVER = "https://usegalaxy.org";
 const HISTORY = "df8fe5ddadbf3ab1";
@@ -459,7 +464,8 @@ describe("compaction-ledger (Review Focus #6)", () => {
       surrogateStep,
       ...Array.from(
         { length: 80 },
-        (_, i) => `- [ ] ${i + 2}. **Step ${i + 2} 日本語 🧬** {#plan-a-step-${i + 2}} -- ${"x".repeat(140)}`,
+        (_, i) =>
+          `- [ ] ${i + 2}. **Step ${i + 2} 日本語 🧬** {#plan-a-step-${i + 2}} -- ${"x".repeat(140)}`,
       ),
     ].join("\n");
     const notebook = `# Analysis\n\n## Plan A: Huge Plan [remote]\n\n${hugePlanSteps}\n`;
@@ -531,7 +537,9 @@ describe("compaction-ledger (Review Focus #6)", () => {
     // Must not import registry-schema at runtime (which pulls in Node crypto)
     expect(src).not.toMatch(/^\s*import\s+(?!type\b)[^;]*from\s+["']\.\/registry-schema["']/m);
     // Must not import Node builtins at runtime
-    expect(src).not.toMatch(/^\s*import\s+(?!type\b)[^;]*from\s+["'](?:node:)?(?:fs|path|crypto|os|child_process)["']/m);
+    expect(src).not.toMatch(
+      /^\s*import\s+(?!type\b)[^;]*from\s+["'](?:node:)?(?:fs|path|crypto|os|child_process)["']/m,
+    );
   });
 
   it("preserves full 64-hex specRevision and evaluates liveApprovals per proposal lineage (excluding submitted, active, and exhausted retries)", () => {

@@ -10,11 +10,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getState, getNotebookPath, getCurrentHistoryId, setCurrentHistoryId } from "./state";
 import { recordStore } from "./record-store";
-import {
-  buildCompactionLedger,
-  isLedgerEmpty,
-  renderCompactionLedger,
-} from "./compaction-ledger";
+import { buildCompactionLedger, isLedgerEmpty, renderCompactionLedger } from "./compaction-ledger";
 import { getSessionRegistry, sessionView } from "./registry-runtime";
 import { isTeamDispatchEnabled } from "./teams/is-enabled";
 import { isSessionIndexEnabled } from "./session-index/is-enabled";
@@ -154,7 +150,8 @@ function pageNotebookExcerpt(
     if (galaxyReadOnly()) {
       return {
         elided: false,
-        block: "\n## Notebook (project log)\n\nThis read-only conversation keeps no notebook page.\n",
+        block:
+          "\n## Notebook (project log)\n\nThis read-only conversation keeps no notebook page.\n",
       };
     }
     if (store.unavailable) {
