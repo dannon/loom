@@ -64,8 +64,16 @@ interface OutputRef {
   src: "hda" | "hdca";
   id: string;
   slotName?: string;
+  stepSlotName?: string;
   toolId?: string;
 }
+
+const HTML_OR_ARCHIVE_SLOT_RE = /(?:^|[_\W])(?:html|webpage)(?:$|[_\W])|\.html?$|\.zip$/i;
+const TERMINAL_HDCA_ERROR_STATES: ReadonlySet<string> = new Set([
+  "error",
+  "failed_metadata",
+  "discarded",
+]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -85,29 +93,39 @@ function preClassifyOutputQcPriority(entry: {
   src: "hda" | "hdca";
   id: string;
   slotName?: string;
+  stepSlotName?: string;
   toolId?: string;
 }): number {
   if (entry.src !== "hda") return 99;
-  const match = matchQcCandidate({
-    datasetId: entry.id,
-    name: entry.slotName,
-    toolId: entry.toolId,
-  });
-  if (match) {
-    return "unparseableReason" in match ? 99 : match.priority;
-  }
-  const slot = entry.slotName ?? "";
+  const candidateNames = [entry.stepSlotName, entry.slotName].filter(
+    (n): n is string => typeof n === "string" && n.length > 0,
+  );
+  // If either the workflow label or underlying step output slot indicates HTML/webpage/zip,
+  // never promote it into prioritized QC metadata slots.
+  if (candidateNames.some((n) => HTML_OR_ARCHIVE_SLOT_RE.test(n))) return 99;
+
   const tool = entry.toolId ?? "";
-  const isHtmlOrArchive = /\.html?$|\bwebpage\b|\bhtml\b|\.zip$/i.test(slot);
-  if (!isHtmlOrArchive) {
-    if (/\bmultiqc\b/i.test(tool) || /multiqc/i.test(slot)) {
-      return /json/i.test(slot) ? 2 : 1;
+  let best = 99;
+  const namesToCheck = candidateNames.length > 0 ? candidateNames : [""];
+  for (const name of namesToCheck) {
+    const match = matchQcCandidate({
+      datasetId: entry.id,
+      name,
+      toolId: entry.toolId,
+    });
+    if (match) {
+      if ("unparseableReason" in match) return 99;
+      if (match.priority < best) best = match.priority;
+      continue;
     }
-    if (/\bfastqc\b/i.test(tool) || /fastqc/i.test(slot)) {
-      return 3;
+    if (/\bmultiqc\b/i.test(tool) || /multiqc/i.test(name)) {
+      const p = /json/i.test(name) ? 2 : 1;
+      if (p < best) best = p;
+    } else if (/\bfastqc\b/i.test(tool) || /fastqc/i.test(name)) {
+      if (3 < best) best = 3;
     }
   }
-  return 99;
+  return best;
 }
 
 function walkCollectionElements(
@@ -129,7 +147,11 @@ function walkCollectionElements(
     }
     const elState = str(obj.state);
     const elSize = typeof obj.file_size === "number" ? obj.file_size : null;
-    if ((elState && elState !== "ok") || obj.deleted || obj.purged) {
+    if (
+      (elState !== undefined && TERMINAL_HDCA_ERROR_STATES.has(elState)) ||
+      obj.deleted ||
+      obj.purged
+    ) {
       errorCount++;
     } else if (elState === "ok" && elSize === 0) {
       emptyCount++;
@@ -302,7 +324,11 @@ export async function assembleWakeUpDossierBatch(
     if (!authError || (authError.status === 403 && err.status === 401)) {
       authError = err;
     }
-    controller.abort(new Error(`auth_error_${err.status}`));
+    // Only HTTP 401 is unconditionally credential-level; HTTP 403 can be per-resource,
+    // so leave the batch controller alive for sibling fetches while still surfacing authError.
+    if (err.status === 401) {
+      controller.abort(new Error(`auth_error_${err.status}`));
+    }
   };
 
   let resolveAbort!: () => void;
@@ -312,7 +338,7 @@ export async function assembleWakeUpDossierBatch(
   if (controller.signal.aborted) resolveAbort();
   else controller.signal.addEventListener("abort", () => resolveAbort(), { once: true });
 
-  const shouldStop = () => controller.signal.aborted || authError !== undefined;
+  const shouldStop = () => controller.signal.aborted || authError?.status === 401;
 
   const runDossiers: RunDossier[] = followUps.map((f) => ({
     kind: f.kind,
@@ -352,6 +378,9 @@ export async function assembleWakeUpDossierBatch(
     const auth = extractAuthError(err);
     if (auth) {
       recordAuthError(auth);
+      if (auth.status === 403 && !controller.signal.aborted) {
+        targetOmissions.push({ scope, reason: "http_403", id });
+      }
       return;
     }
     if (controller.signal.aborted) return;
@@ -376,6 +405,7 @@ export async function assembleWakeUpDossierBatch(
           }
           if (f.kind === "job") {
             const expectedFailed = f.outcome === "failed" || f.outcome === "failing";
+            let reservedSlot = false;
             if (expectedFailed) {
               runDossiers[idx].totalFailedJobs = 1;
               if (failedJobsReserved >= DOSSIER_MAX_FAILED_JOBS_BATCH) {
@@ -387,9 +417,11 @@ export async function assembleWakeUpDossierBatch(
                 return;
               }
               failedJobsReserved++;
+              reservedSlot = true;
             }
             try {
               const job = await galaxyGetJobDetails(f.id, controller.signal, { full: true });
+              if (shouldStop()) return;
               const isFailed = expectedFailed || job.state === "error" || job.state === "failed";
               if (isFailed) {
                 runDossiers[idx].totalFailedJobs = 1;
@@ -425,6 +457,7 @@ export async function assembleWakeUpDossierBatch(
                 });
               }
             } catch (err) {
+              if (reservedSlot) failedJobsReserved = Math.max(0, failedJobsReserved - 1);
               handleError(err, runOmissions[idx], "job", f.id);
             }
             return;
@@ -433,23 +466,41 @@ export async function assembleWakeUpDossierBatch(
           // Invocation
           try {
             const inv = await galaxyGetInvocation(f.id, controller.signal);
+            if (shouldStop()) return;
             const msgs = extractInvocationMessages(inv);
             if (msgs.length > 0) runDossiers[idx].invocationMessages = msgs;
 
             const failedIds: string[] = [];
             const seenFailedIds = new Set<string>();
-            const seenRunOutputs = new Set<string>();
+            const seenRunOutputs = new Map<string, OutputRef>();
 
             const addOut = (
               src: "hda" | "hdca",
               id: string,
               slotName?: string,
               toolId?: string,
+              fromStep = false,
             ) => {
               const key = `${src}:${id}`;
-              if (seenRunOutputs.has(key)) return;
-              seenRunOutputs.add(key);
-              outputRefs.push({ runIdx: idx, src, id, slotName, toolId });
+              const existing = seenRunOutputs.get(key);
+              if (existing) {
+                if (!existing.toolId && toolId) existing.toolId = toolId;
+                if (fromStep && slotName && !existing.stepSlotName) {
+                  existing.stepSlotName = slotName;
+                } else if (!fromStep && slotName && !existing.slotName) {
+                  existing.slotName = slotName;
+                }
+                return;
+              }
+              const created: OutputRef = {
+                runIdx: idx,
+                src,
+                id,
+                ...(fromStep ? { stepSlotName: slotName } : { slotName }),
+                toolId,
+              };
+              seenRunOutputs.set(key, created);
+              outputRefs.push(created);
             };
 
             const invRaw = inv as unknown as Record<string, unknown>;
@@ -475,10 +526,10 @@ export async function assembleWakeUpDossierBatch(
                 }
               }
               for (const ref of extractRefsFromMap(s.outputs, "hda")) {
-                addOut(ref.src, ref.id, ref.name, stepToolId);
+                addOut(ref.src, ref.id, ref.name, stepToolId, true);
               }
               for (const ref of extractRefsFromMap(s.output_collections, "hdca")) {
-                addOut("hdca", ref.id, ref.name, stepToolId);
+                addOut("hdca", ref.id, ref.name, stepToolId, true);
               }
             }
 
@@ -492,6 +543,7 @@ export async function assembleWakeUpDossierBatch(
                   `/invocations/${encodeURIComponent(f.id)}/jobs_summary`,
                   controller.signal,
                 );
+                if (shouldStop()) return;
                 if (isPlainObject(rawSummary?.states)) {
                   summaryStates = rawSummary.states;
                 }
@@ -499,6 +551,13 @@ export async function assembleWakeUpDossierBatch(
                 const auth = extractAuthError(err);
                 if (auth) {
                   recordAuthError(auth);
+                  if (auth.status === 403 && !controller.signal.aborted) {
+                    runOmissions[idx].push({
+                      scope: "invocation",
+                      reason: "http_403",
+                      id: f.id,
+                    });
+                  }
                 } else if (!controller.signal.aborted) {
                   runOmissions[idx].push({
                     scope: "invocation",
@@ -508,6 +567,8 @@ export async function assembleWakeUpDossierBatch(
                 }
               }
             }
+
+            if (shouldStop()) return;
 
             const summaryErrorCount =
               typeof summaryStates?.error === "number" && Number.isFinite(summaryStates.error)
@@ -563,6 +624,7 @@ export async function assembleWakeUpDossierBatch(
           const full =
             target.prefetched ??
             (await galaxyGetJobDetails(target.jobId, controller.signal, { full: true }));
+          if (shouldStop()) return;
           const inputEntries = extractRefsFromMap(full.inputs, "hda")
             .filter((r) => r.src === "hda")
             .slice(0, 4);
@@ -597,6 +659,7 @@ export async function assembleWakeUpDossierBatch(
           id: string;
           runIndices: number[];
           slotName?: string;
+          stepSlotName?: string;
           toolId?: string;
           prePriority: number;
           order: number;
@@ -610,14 +673,15 @@ export async function assembleWakeUpDossierBatch(
           if (!existing.runIndices.includes(ref.runIdx)) existing.runIndices.push(ref.runIdx);
           if (!existing.toolId && ref.toolId) existing.toolId = ref.toolId;
           if (!existing.slotName && ref.slotName) existing.slotName = ref.slotName;
-          const nextPriority = preClassifyOutputQcPriority(existing);
-          if (nextPriority < existing.prePriority) existing.prePriority = nextPriority;
+          if (!existing.stepSlotName && ref.stepSlotName) existing.stepSlotName = ref.stepSlotName;
+          existing.prePriority = preClassifyOutputQcPriority(existing);
         } else {
           const entry = {
             src: ref.src,
             id: ref.id,
             runIndices: [ref.runIdx],
             slotName: ref.slotName,
+            stepSlotName: ref.stepSlotName,
             toolId: ref.toolId,
             prePriority: preClassifyOutputQcPriority(ref),
             order: discoveryOrder++,
@@ -675,6 +739,7 @@ export async function assembleWakeUpDossierBatch(
         if (entry.src === "hda") {
           try {
             const ds = await galaxyGetDataset(entry.id, controller.signal);
+            if (shouldStop()) return;
             datasetMetaCache.set(entry.id, ds);
             const state = str(ds.state);
             const fileSize = typeof ds.file_size === "number" ? ds.file_size : null;
@@ -714,20 +779,21 @@ export async function assembleWakeUpDossierBatch(
               `/dataset_collections/${encodeURIComponent(entry.id)}`,
               controller.signal,
             );
+            if (shouldStop()) return;
             const elements = Array.isArray(hdca.elements) ? hdca.elements : [];
             const elementCount =
               typeof hdca.element_count === "number" ? hdca.element_count : elements.length;
             const walked = walkCollectionElements(elements);
-            let summaryNonOkCount = 0;
+            let summaryErrorCount = 0;
             if (isPlainObject(hdca.elements_states)) {
               for (const [elState, rawCount] of Object.entries(hdca.elements_states)) {
                 if (
-                  elState !== "ok" &&
+                  TERMINAL_HDCA_ERROR_STATES.has(elState) &&
                   typeof rawCount === "number" &&
                   Number.isFinite(rawCount) &&
                   rawCount > 0
                 ) {
-                  summaryNonOkCount += rawCount;
+                  summaryErrorCount += rawCount;
                 }
               }
             }
@@ -737,9 +803,12 @@ export async function assembleWakeUpDossierBatch(
               hdca.elements_deleted > 0
                 ? hdca.elements_deleted
                 : 0;
+            // Deleted errored elements can appear in both elements_states and elements_deleted,
+            // so take the max rather than summing to avoid double-counting.
             const elementErrorCount = Math.max(
               walked.errorCount,
-              summaryNonOkCount + elementsDeleted,
+              summaryErrorCount,
+              elementsDeleted,
             );
             const elementEmptyCount = walked.emptyCount;
             const deleted = Boolean(hdca.deleted);
@@ -782,6 +851,7 @@ export async function assembleWakeUpDossierBatch(
       await runBounded(uniqueInputIds, DOSSIER_MAX_CONCURRENCY, shouldStop, async (id) => {
         try {
           const ds = await galaxyGetDataset(id, controller.signal);
+          if (shouldStop()) return;
           datasetMetaCache.set(id, ds);
         } catch (err) {
           const auth = extractAuthError(err);
@@ -855,6 +925,7 @@ export async function assembleWakeUpDossierBatch(
       await runBounded(selectedQc, DOSSIER_MAX_CONCURRENCY, shouldStop, async (cand) => {
         try {
           const head = await galaxyGetDatasetHead(cand.datasetId, cand.maxBytes, controller.signal);
+          if (shouldStop()) return;
           const parsed: QcParseResult =
             cand.format === "fastqc_data"
               ? parseFastqcData(cand.datasetId, head.text, { truncated: head.truncated })

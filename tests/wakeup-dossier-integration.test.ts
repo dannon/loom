@@ -129,6 +129,48 @@ describe("galaxyGetDatasetHead", () => {
     expect(res.bytesRead).toBe(10);
     expect(res.truncated).toBe(true);
   });
+
+  it("treats HTTP 416 with Content-Range bytes */0 as an empty non-truncated dataset", async () => {
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async () =>
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */0" },
+        }),
+    });
+    const res = await galaxyGetDatasetHead("ds-zero", 1024);
+    expect(res).toEqual({ text: "", truncated: false, bytesRead: 0, totalBytes: 0 });
+  });
+
+  it("detects exact-boundary EOF vs overflow on headerless streams without Content-Range or Content-Length", async () => {
+    const streamOf = (chunks: string[]) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const c of chunks) controller.enqueue(new TextEncoder().encode(c));
+          controller.close();
+        },
+      });
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async () => new Response(streamOf(["A".repeat(60), "B".repeat(40)]), { status: 200 }),
+    });
+    const exact = await galaxyGetDatasetHead("ds-hdrless-exact", 100);
+    expect(exact.truncated).toBe(false);
+    expect(exact.bytesRead).toBe(100);
+    expect(exact.totalBytes).toBeNull();
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async () =>
+        new Response(streamOf(["A".repeat(60), "B".repeat(40), "C"]), { status: 200 }),
+    });
+    const oneOver = await galaxyGetDatasetHead("ds-hdrless-over", 100);
+    expect(oneOver.truncated).toBe(true);
+    expect(oneOver.bytesRead).toBe(100);
+    expect(oneOver.totalBytes).toBeNull();
+  });
 });
 
 describe("assembleWakeUpDossierBatch", () => {
@@ -473,6 +515,343 @@ describe("assembleWakeUpDossierBatch", () => {
     });
     expect(run.emptyOutputIds).toContain(HDCA_ID);
     expect(run.nonOkOutputIds).toContain(HDCA_ID);
+  });
+
+  it("does not abort sibling fetches on per-resource HTTP 403 and records http_403 omission", async () => {
+    const JOB_ID = "a500000000000001";
+    const DS_FORBIDDEN = "b500000000000001";
+    const DS_OK = "b500000000000002";
+    const DS_QC = "b500000000000003";
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/jobs/${JOB_ID}`) {
+          return jsonResp({
+            id: JOB_ID,
+            state: "ok",
+            tool_id: "fastqc",
+            outputs: {
+              secret_out: { id: DS_FORBIDDEN, src: "hda" },
+              normal_out: { id: DS_OK, src: "hda" },
+              text_file: { id: DS_QC, src: "hda" },
+            },
+          });
+        }
+        if (path === `/api/datasets/${DS_FORBIDDEN}`) {
+          return jsonResp({ err_msg: "Dataset access denied" }, 403);
+        }
+        if (path === `/api/datasets/${DS_OK}`) {
+          await new Promise((r) => setTimeout(r, 15));
+          return jsonResp({
+            id: DS_OK,
+            name: "reads.txt",
+            extension: "txt",
+            state: "ok",
+            file_size: 2048,
+          });
+        }
+        if (path === `/api/datasets/${DS_QC}`) {
+          await new Promise((r) => setTimeout(r, 15));
+          return jsonResp({
+            id: DS_QC,
+            name: "FastQC on data 1: RawData",
+            extension: "txt",
+            state: "ok",
+            file_size: SAMPLE_FASTQC_DATA.length,
+          });
+        }
+        if (path === `/api/datasets/${DS_QC}/display`) {
+          return new Response(SAMPLE_FASTQC_DATA, { status: 200 });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch, authError } = await assembleWakeUpDossierBatch([
+      { kind: "job", id: JOB_ID, label: "fastqc", outcome: "completed" },
+    ]);
+    expect(authError).toMatchObject({ status: 403 });
+    expect(batch.runs[0].outputs.map((o) => o.id)).toEqual(expect.arrayContaining([DS_OK, DS_QC]));
+    expect(batch.runs[0].qcResults).toHaveLength(1);
+    expect(batch.omissions).toContainEqual(
+      expect.objectContaining({
+        scope: "output",
+        reason: "http_403",
+        count: 1,
+        sampleIds: [DS_FORBIDDEN],
+      }),
+    );
+  });
+
+  it("does not let html_report or html_file steal prioritized QC slots from general_stats or raw_data", async () => {
+    const INV_ID = "a600000000000001";
+    const MQC_STATS = "b600000000000099";
+    const FQC_RAW = "b600000000000098";
+    const headFetched: string[] = [];
+
+    const outputs: Record<string, { id: string; src: string }> = {};
+    for (let i = 0; i < 20; i++) {
+      outputs[`multiqc_html_report_${i}`] = {
+        id: `b6000000000000${String(i).padStart(2, "0")}`,
+        src: "hda",
+      };
+    }
+    outputs.fastqc_html_file = { id: "b600000000000050", src: "hda" };
+    outputs.multiqc_general_stats = { id: MQC_STATS, src: "hda" };
+    outputs.fastqc_raw_data = { id: FQC_RAW, src: "hda" };
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/invocations/${INV_ID}`) {
+          return jsonResp({
+            id: INV_ID,
+            state: "scheduled",
+            workflow_id: "c600000000000001",
+            history_id: "d600000000000001",
+            outputs,
+            steps: [],
+          });
+        }
+        if (path === `/api/invocations/${INV_ID}/jobs_summary`) {
+          return jsonResp({ id: INV_ID, model: "WorkflowInvocation", states: { ok: 23 } });
+        }
+        if (path === `/api/datasets/${MQC_STATS}`) {
+          return jsonResp({
+            id: MQC_STATS,
+            name: "MultiQC on data: Stats",
+            extension: "tabular",
+            state: "ok",
+            file_size: SAMPLE_MULTIQC_TSV.length,
+          });
+        }
+        if (path === `/api/datasets/${FQC_RAW}`) {
+          return jsonResp({
+            id: FQC_RAW,
+            name: "FastQC on data: RawData",
+            extension: "txt",
+            state: "ok",
+            file_size: SAMPLE_FASTQC_DATA.length,
+          });
+        }
+        const m = path.match(/^\/api\/datasets\/(b6000000000000\d\d)$/);
+        if (m) {
+          return jsonResp({
+            id: m[1],
+            name: "MultiQC Webpage",
+            extension: "html",
+            state: "ok",
+            file_size: 5000,
+          });
+        }
+        const disp = path.match(/^\/api\/datasets\/([^/]+)\/display$/);
+        if (disp) {
+          headFetched.push(disp[1]);
+          return new Response(disp[1] === MQC_STATS ? SAMPLE_MULTIQC_TSV : SAMPLE_FASTQC_DATA, {
+            status: 200,
+          });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch } = await assembleWakeUpDossierBatch([
+      { kind: "invocation", id: INV_ID, label: "wf", outcome: "completed" },
+    ]);
+    expect(headFetched).toEqual([MQC_STATS, FQC_RAW]);
+    expect(batch.runs[0].qcResults.map((q) => q.datasetId)).toEqual([MQC_STATS, FQC_RAW]);
+  });
+
+  it("preserves step-level toolId and slotName on labelled workflow outputs past index 20", async () => {
+    const INV_ID = "a700000000000001";
+    const MQC_ID = "b700000000000099";
+    const headFetched: string[] = [];
+
+    const invOutputs: Record<string, { id: string; src: string }> = {};
+    for (let i = 0; i < 22; i++) {
+      invOutputs[`sample_bam_${i}`] = {
+        id: `b7000000000000${String(i).padStart(2, "0")}`,
+        src: "hda",
+      };
+    }
+    // Generic workflow output label that doesn't mention multiqc!
+    invOutputs.qc_summary = { id: MQC_ID, src: "hda" };
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/invocations/${INV_ID}`) {
+          return jsonResp({
+            id: INV_ID,
+            state: "scheduled",
+            workflow_id: "c700000000000001",
+            history_id: "d700000000000001",
+            outputs: invOutputs,
+            steps: [
+              {
+                id: "s-mqc",
+                order_index: 1,
+                jobs: [
+                  {
+                    id: "e700000000000001",
+                    state: "ok",
+                    tool_id: "toolshed.g2.bx.psu.edu/repos/iuc/multiqc/multiqc/1.24",
+                  },
+                ],
+                outputs: { general_stats: { id: MQC_ID, src: "hda" } },
+              },
+            ],
+          });
+        }
+        if (path === `/api/invocations/${INV_ID}/jobs_summary`) {
+          return jsonResp({ id: INV_ID, model: "WorkflowInvocation", states: { ok: 23 } });
+        }
+        if (path === `/api/datasets/${MQC_ID}`) {
+          return jsonResp({
+            id: MQC_ID,
+            name: "Cohort QC table",
+            extension: "tabular",
+            state: "ok",
+            file_size: SAMPLE_MULTIQC_TSV.length,
+          });
+        }
+        const m = path.match(/^\/api\/datasets\/(b7000000000000\d\d)$/);
+        if (m) {
+          return jsonResp({
+            id: m[1],
+            name: `aligned_${m[1]}.bam`,
+            extension: "bam",
+            state: "ok",
+            file_size: 4096,
+          });
+        }
+        if (path === `/api/datasets/${MQC_ID}/display`) {
+          headFetched.push(MQC_ID);
+          return new Response(SAMPLE_MULTIQC_TSV, { status: 200 });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch } = await assembleWakeUpDossierBatch([
+      { kind: "invocation", id: INV_ID, label: "wf", outcome: "completed" },
+    ]);
+    expect(headFetched).toEqual([MQC_ID]);
+    expect(batch.runs[0].qcResults.map((q) => q.datasetId)).toEqual([MQC_ID]);
+  });
+
+  it("ignores active non-terminal HDCA states and avoids double-counting deleted errored elements", async () => {
+    const JOB_ID = "a800000000000001";
+    const HDCA_ID = "b800000000000001";
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/jobs/${JOB_ID}`) {
+          return jsonResp({
+            id: JOB_ID,
+            state: "ok",
+            tool_id: "bwa",
+            output_collections: { out_col: { id: HDCA_ID, src: "hdca" } },
+          });
+        }
+        if (path === `/api/dataset_collections/${HDCA_ID}`) {
+          return jsonResp({
+            id: HDCA_ID,
+            name: "Mid-flight collection",
+            collection_type: "list",
+            element_count: 6,
+            elements_states: { ok: 2, running: 2, queued: 1, error: 1 },
+            elements_deleted: 1,
+            elements: [
+              { object: { state: "ok", file_size: 100 } },
+              { object: { state: "running", file_size: 0 } },
+              { object: { state: "queued", file_size: 0 } },
+              { object: { state: "error", deleted: true, file_size: 0 } },
+            ],
+          });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch } = await assembleWakeUpDossierBatch([
+      { kind: "job", id: JOB_ID, label: "bwa", outcome: "completed" },
+    ]);
+    // Running and queued elements are NOT errors, and the single deleted errored element is counted once (1, not 2).
+    expect(batch.runs[0].outputs[0].elementErrorCount).toBe(1);
+    expect(batch.runs[0].outputs[0].elementEmptyCount).toBeUndefined();
+    expect(batch.runs[0].nonOkOutputIds).toContain(HDCA_ID);
+    expect(batch.runs[0].emptyOutputIds).not.toContain(HDCA_ID);
+  });
+
+  it("does not mutate the returned batch after timeout and releases failed-job budget on fetch error", async () => {
+    // M3: Late straggler after batch timeout must not mutate the returned batch.
+    let releaseLate!: () => void;
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async () => {
+        await new Promise<void>((r) => {
+          releaseLate = r;
+        });
+        return jsonResp({
+          id: "a900000000000001",
+          state: "error",
+          tool_id: "hisat2",
+          exit_code: 1,
+          tool_stderr: "late error",
+        });
+      },
+    });
+    const timedOutRes = await assembleWakeUpDossierBatch(
+      [{ kind: "job", id: "a900000000000001", label: "late", outcome: "failed" }],
+      { timeoutMs: 20 },
+    );
+    expect(timedOutRes.batch.runs[0].sampledFailedJobs).toBe(0);
+    releaseLate();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(timedOutRes.batch.runs[0].sampledFailedJobs).toBe(0);
+
+    // M5: If one standalone failed-job fetch throws 500, its slot is released so 6 healthy failed jobs still sample.
+    const FAIL_500 = "aa10000000000000";
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/jobs/${FAIL_500}`) {
+          return jsonResp({ err_msg: "server error" }, 500);
+        }
+        const m = path.match(/^\/api\/jobs\/([0-9a-f]+)$/);
+        if (m) {
+          return jsonResp({
+            id: m[1],
+            state: "error",
+            tool_id: "hisat2",
+            exit_code: 1,
+            tool_stderr: "real failure",
+          });
+        }
+        return jsonResp({ err_msg: "not found" }, 404);
+      },
+    });
+    const batchFollowUps = [
+      { kind: "job" as const, id: FAIL_500, label: "flaky", outcome: "failed" as const },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        kind: "job" as const,
+        id: `aa1000000000000${i + 1}`,
+        label: `j-${i + 1}`,
+        outcome: "failed" as const,
+      })),
+    ];
+    const m5Res = await assembleWakeUpDossierBatch(batchFollowUps);
+    expect(m5Res.batch.sampledFailedAcrossBatch).toBe(6);
+    expect(m5Res.batch.omissions).toContainEqual(
+      expect.objectContaining({ scope: "job", reason: "fetch_failed", sampleIds: [FAIL_500] }),
+    );
   });
 
   it("propagates HTTP 401 in authError instead of hiding it as an anonymous http omission", async () => {

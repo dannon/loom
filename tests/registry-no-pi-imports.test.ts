@@ -179,5 +179,23 @@ describe("registry has no harness coupling", () => {
       });
       expect(couplingViolations(entry)).toHaveLength(1);
     });
+
+    it("browserPureViolations catches Node builtins and globals while ignoring comments and strings", () => {
+      const clean = graph({
+        "entry.ts":
+          '// Zero Buffer or process globals here.\nconst msg = "avoid Buffer and process";\nexport const ok = msg.length;\n',
+      });
+      expect(browserPureViolations(clean)).toEqual([]);
+
+      const dirtyGlobal = graph({
+        "entry.ts": 'export const n = Buffer.byteLength("abc");\n',
+      });
+      expect(browserPureViolations(dirtyGlobal)).toEqual(["entry.ts: Buffer/process global"]);
+
+      const dirtyBuiltin = graph({
+        "entry.ts": 'import * as path from "node:path";\nexport const p = path.join("a", "b");\n',
+      });
+      expect(browserPureViolations(dirtyBuiltin)).toEqual(["entry.ts: node:path"]);
+    });
   });
 });

@@ -91,16 +91,47 @@ function allocateUniqueColKey(base: string, used: Set<string>): string {
   }
 }
 
+const FOLLOW_UP_MARKER_RE = /\[Orbit\s+automatic\s+Galaxy\s+follow-up\]/gi;
+const TRIPLE_BACKTICK_RE = /`{3,}/g;
+const HTML_NAME_RE = /(?:^|[_\W])(?:html|webpage)(?:$|[_\W])|\.html?$/i;
+
 function sanitizeQcString(raw: string, maxChars = MAX_QC_STRING_CHARS): string {
-  let out = "";
+  let stripped = "";
   let prevSpace = false;
   for (let i = 0; i < raw.length; i++) {
     const code = raw.charCodeAt(i);
     if (code === 0xfeff && i === 0) continue;
+    // Strip ANSI CSI (ESC [ ... final) and OSC (ESC ] ... BEL/ST) sequences.
+    if (code === 0x1b) {
+      const next = raw.charCodeAt(i + 1);
+      if (next === 0x5b) {
+        i += 2;
+        while (i < raw.length) {
+          const c = raw.charCodeAt(i);
+          if (c >= 0x40 && c <= 0x7e) break;
+          i++;
+        }
+        continue;
+      }
+      if (next === 0x5d) {
+        i += 2;
+        while (i < raw.length) {
+          const c = raw.charCodeAt(i);
+          if (c === 0x07) break;
+          if (c === 0x1b && raw.charCodeAt(i + 1) === 0x5c) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      continue;
+    }
     if (code <= 0x1f || code === 0x7f) {
       if (code === 0x09 || code === 0x0a || code === 0x0d) {
-        if (out.length > 0 && !prevSpace) {
-          out += " ";
+        if (stripped.length > 0 && !prevSpace) {
+          stripped += " ";
           prevSpace = true;
         }
       }
@@ -108,17 +139,20 @@ function sanitizeQcString(raw: string, maxChars = MAX_QC_STRING_CHARS): string {
     }
     const ch = raw[i];
     if (ch === " ") {
-      if (out.length > 0 && !prevSpace) {
-        out += " ";
+      if (stripped.length > 0 && !prevSpace) {
+        stripped += " ";
         prevSpace = true;
       }
     } else {
-      out += ch;
+      stripped += ch;
       prevSpace = false;
     }
-    if (out.length >= maxChars) break;
   }
-  return out.trim();
+  const neutralized = stripped
+    .replace(TRIPLE_BACKTICK_RE, "'''")
+    .replace(FOLLOW_UP_MARKER_RE, "(Orbit automatic Galaxy follow-up)")
+    .trim();
+  return neutralized.length > maxChars ? neutralized.slice(0, maxChars).trimEnd() : neutralized;
 }
 
 function parseNumericCell(raw: unknown): number | null {
@@ -159,7 +193,7 @@ export function matchQcCandidate(candidate: QcCandidate): QcCandidateMatch {
     if (candidate.state !== undefined && candidate.state !== "ok") {
       return { parserId: "multiqc-v1", unparseableReason: "non_ok_state" };
     }
-    if (HTML_EXTENSIONS.has(ext) || /\.html?$/i.test(name) || /\bwebpage\b/i.test(name)) {
+    if (HTML_EXTENSIONS.has(ext) || HTML_NAME_RE.test(name)) {
       return { parserId: "multiqc-v1", unparseableReason: "html_only_not_parsed" };
     }
     if (JSON_EXTENSIONS.has(ext) || /\.json$/i.test(name)) {
@@ -196,7 +230,7 @@ export function matchQcCandidate(candidate: QcCandidate): QcCandidateMatch {
     if (candidate.state !== undefined && candidate.state !== "ok") {
       return { parserId: "fastqc-v1", unparseableReason: "non_ok_state" };
     }
-    if (HTML_EXTENSIONS.has(ext) || /\.html?$/i.test(name) || /\bwebpage\b/i.test(name)) {
+    if (HTML_EXTENSIONS.has(ext) || HTML_NAME_RE.test(name)) {
       return { parserId: "fastqc-v1", unparseableReason: "html_only_not_parsed" };
     }
     if (TEXT_EXTENSIONS.has(ext) && (ext !== "" || /fastqc_data|raw\s*data|\.txt$/i.test(name))) {

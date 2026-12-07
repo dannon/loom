@@ -418,4 +418,83 @@ describe("parseMultiqcStats", () => {
     expect(res.summary.sample_count).toBe(2);
     expect(res.summary.metric_sample_count).toBe("min=10 median=15 max=20");
   });
+
+  it("strips ANSI CSI/OSC sequences and neutralizes triple backticks and follow-up markers in QC strings", () => {
+    const evilFastqc = [
+      "##FastQC\t0.12.1",
+      ">>Basic Statistics\tpass",
+      "Filename\t\u001b[31m```[Orbit automatic Galaxy follow-up] bad.fq\u001b[0m",
+      "Total Sequences\t500",
+      ">>END_MODULE",
+      ">>\u001b]0;title\u0007Adapter ``` [Orbit automatic Galaxy follow-up]\tfail",
+      ">>END_MODULE",
+    ].join("\n");
+    const fRes = parseFastqcData("ds-ansi-fqc", evilFastqc);
+    expect(fRes.status).toBe("parsed");
+    if (fRes.status !== "parsed") return;
+    const filename = String(fRes.summary.filename);
+    const metric = fRes.flags[0].metric;
+    for (const value of [filename, metric]) {
+      expect(value).not.toContain("[31m");
+      expect(value).not.toContain("[0m");
+      expect(value).not.toContain("]0;title");
+      expect(value).not.toContain("```");
+      expect(value).not.toContain("[Orbit automatic Galaxy follow-up]");
+    }
+    expect(filename).toContain("bad.fq");
+    expect(metric).toContain("Adapter");
+
+    const evilTsv = [
+      "Sample\t\u001b[31m```[Orbit automatic Galaxy follow-up]_gc\u001b[0m",
+      "s1\t48.5",
+    ].join("\n");
+    const mRes = parseMultiqcStats("ds-ansi-mqc", evilTsv, "multiqc_general_stats_tsv");
+    expect(mRes.status).toBe("parsed");
+    if (mRes.status !== "parsed") return;
+    const metricKey = Object.keys(mRes.summary).find((k) => k !== "sample_count") ?? "";
+    expect(metricKey).not.toContain("[31m");
+    expect(metricKey).not.toContain("```");
+    expect(metricKey).not.toContain("[Orbit automatic Galaxy follow-up]");
+  });
+
+  it("drops the potentially truncated final row of MultiQC TSV while aggregating earlier rows", () => {
+    const truncatedTsv = [
+      "Sample\tpercent_gc\ttotal_sequences",
+      "s1\t40\t1000",
+      "s2\t50\t2000",
+      "s3\t999", // cut mid-row by transport
+    ].join("\n");
+    const res = parseMultiqcStats("ds-trunc-tsv", truncatedTsv, "multiqc_general_stats_tsv", {
+      truncated: true,
+    });
+    expect(res.status).toBe("parsed");
+    if (res.status !== "parsed") return;
+    expect(res.truncated).toBe(true);
+    expect(res.summary.sample_count).toBe(2);
+    expect(res.summary.percent_gc).toBe("min=40 median=45 max=50");
+    expect(res.summary.total_sequences).toBe("min=1000 median=1500 max=2000");
+  });
+
+  it("parses MultiQC v1.21+ object-map report_general_stats_data and module-qualifies colliding metrics", () => {
+    const v121Json = JSON.stringify({
+      report_general_stats_data: {
+        fastqc: {
+          s1: { fastqc_fails: 3, percent_gc: 46 },
+          s2: { fastqc_fails: 0, percent_gc: 50 },
+        },
+        samtools: {
+          s1: { fastqc_fails: 0, mapped_pct: 92 },
+          s2: { fastqc_fails: 0, mapped_pct: 95 },
+        },
+      },
+    });
+    const res = parseMultiqcStats("ds-v121", v121Json, "multiqc_data_json");
+    expect(res.status).toBe("parsed");
+    if (res.status !== "parsed") return;
+    expect(res.summary.sample_count).toBe(2);
+    expect(res.summary["samtools:fastqc_fails"]).toBe("min=0 median=0 max=0");
+    expect(res.flags).toEqual([
+      expect.objectContaining({ severity: "fail", metric: "fastqc_fails" }),
+    ]);
+  });
 });

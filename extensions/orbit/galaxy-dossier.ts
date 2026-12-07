@@ -659,20 +659,27 @@ function formatFailureGroupBlock(g: FailureGroup): string {
 function formatQcLine(qc: Extract<QcParseResult, { status: "parsed" }>): string {
   const metrics = Object.entries(qc.summary)
     .slice(0, 6)
-    .map(([k, v]) => `${k}=${v}`)
+    .map(
+      ([k, v]) =>
+        `${sanitizeDossierBlock(k, { singleLine: true, maxChars: 80 })}=${sanitizeDossierBlock(String(v), { singleLine: true, maxChars: 80 })}`,
+    )
     .join(", ");
   const flagsPart =
     qc.flags.length > 0
       ? ` flags=[${qc.flags
           .slice(0, 4)
-          .map((f) => `${f.severity.toUpperCase()}:${f.metric}`)
+          .map(
+            (f) =>
+              `${f.severity.toUpperCase()}:${sanitizeDossierBlock(f.metric, { singleLine: true, maxChars: 80 })}`,
+          )
           .join(", ")}${qc.flags.length > 4 ? ` +${qc.flags.length - 4}` : ""}]`
       : " flags=none";
   const tags: string[] = [];
   if (qc.truncated) tags.push("TRUNCATED");
   if (qc.rowCapReached) tags.push("ROW_CAP");
   const tagPart = tags.length > 0 ? ` [${tags.join(",")}]` : "";
-  return `- ${qc.parserId} (${qc.datasetId})${tagPart}: ${metrics}${flagsPart}`;
+  const safeId = sanitizeDossierBlock(qc.datasetId, { singleLine: true, maxChars: 64 });
+  return `- ${qc.parserId} (${safeId})${tagPart}: ${metrics}${flagsPart}`;
 }
 
 function formatOutputLine(o: OutputInventoryItem): string {
@@ -728,8 +735,9 @@ export function renderWakeUpDossierBatch(
       const redacted = redactSecrets(msg, 200);
       if (!redacted) continue;
       const clean = sanitizeDossierBlock(redacted, { singleLine: true, maxChars: 160 });
-      if (clean && !invocationMessages.includes(clean)) {
-        invocationMessages.push(`${run.id}: ${clean}`);
+      const formatted = clean ? `${run.id}: ${clean}` : "";
+      if (formatted && !invocationMessages.includes(formatted)) {
+        invocationMessages.push(formatted);
       }
     }
     for (const id of run.emptyOutputIds) {
