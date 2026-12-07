@@ -145,7 +145,8 @@ beforeEach(() => {
   }).session;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await notebookWriter.withNotebookLock(nb, async () => {});
   vi.restoreAllMocks();
   closeSessionRegistry();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
