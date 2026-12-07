@@ -13,7 +13,7 @@ import {
 } from "../extensions/orbit/galaxy-poller";
 import { renderJobYaml } from "../extensions/orbit/galaxy-job-block";
 import { resetState, setNotebookPath } from "../extensions/orbit/state";
-import { setSubmissionLedger } from "../extensions/orbit/submission-ledger";
+import { setSubmissionLedger, submissionLedger } from "../extensions/orbit/submission-ledger";
 import { profileFromEnv, setCapabilityProfile } from "../shared/capability-profile.js";
 
 const SAMPLE_MULTIQC_TSV = [
@@ -225,6 +225,256 @@ describe("assembleWakeUpDossierBatch", () => {
     );
   });
 
+  it("reads galaxy-ops job_states to separate totalFailedJobs from sampledFailedJobs", async () => {
+    const INV_ID = "a100000000000001";
+    const JOB_1 = "a100000000000011";
+    const JOB_2 = "a100000000000012";
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/invocations/${INV_ID}`) {
+          return jsonResp({
+            id: INV_ID,
+            state: "scheduled",
+            workflow_id: "c100000000000001",
+            history_id: "d100000000000001",
+            steps: [
+              {
+                id: "s1",
+                order_index: 0,
+                jobs: [
+                  { id: JOB_1, state: "error", tool_id: "hisat2" },
+                  { id: JOB_2, state: "error", tool_id: "hisat2" },
+                ],
+              },
+            ],
+          });
+        }
+        if (path === `/api/invocations/${INV_ID}/jobs_summary`) {
+          // galaxy-ops attaches this as `job_states` on InvocationDetail.
+          return jsonResp({
+            id: INV_ID,
+            model: "WorkflowInvocation",
+            states: { error: 40, ok: 10 },
+          });
+        }
+        if (path === `/api/jobs/${JOB_1}` || path === `/api/jobs/${JOB_2}`) {
+          return jsonResp({
+            id: path.endsWith(JOB_1) ? JOB_1 : JOB_2,
+            state: "error",
+            tool_id: "hisat2",
+            exit_code: 1,
+            tool_stderr: "Fatal error: missing index",
+          });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch, authError } = await assembleWakeUpDossierBatch([
+      { kind: "invocation", id: INV_ID, label: "wf", outcome: "failed" },
+    ]);
+    expect(authError).toBeUndefined();
+    expect(batch.totalFailedAcrossBatch).toBe(40);
+    expect(batch.sampledFailedAcrossBatch).toBe(2);
+    expect(batch.runs[0].totalFailedJobs).toBe(40);
+    expect(batch.omissions).toContainEqual(
+      expect.objectContaining({ scope: "job", reason: "failed_job_sample_cap", count: 38 }),
+    );
+  });
+
+  it("caps standalone failed job fetches to 6 before calling galaxyGetJobDetails on a 100-job batch", async () => {
+    let jobDetailsCalls = 0;
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        const m = path.match(/^\/api\/jobs\/([0-9a-f]+)$/);
+        if (m) {
+          jobDetailsCalls++;
+          return jsonResp({
+            id: m[1],
+            state: "error",
+            tool_id: "hisat2",
+            exit_code: 137,
+            tool_stderr: "Killed (OOM)",
+          });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const followUps = Array.from({ length: 100 }, (_, i) => ({
+      kind: "job" as const,
+      id: `aa0000000000${String(i).padStart(4, "0")}`,
+      label: `job-${i}`,
+      outcome: "failed" as const,
+    }));
+
+    const { batch, authError } = await assembleWakeUpDossierBatch(followUps);
+    expect(authError).toBeUndefined();
+    expect(jobDetailsCalls).toBe(6);
+    expect(batch.totalFailedAcrossBatch).toBe(100);
+    expect(batch.sampledFailedAcrossBatch).toBe(6);
+    expect(batch.omissions).toContainEqual(
+      expect.objectContaining({ scope: "job", reason: "failed_job_sample_cap", count: 94 }),
+    );
+  });
+
+  it("selects MultiQC at output index 25 ahead of 25 preceding FastQC outputs before the 20-output cap", async () => {
+    const headFetched: string[] = [];
+    const INV_ID = "a200000000000001";
+    const MQC_ID = "b200000000000099";
+    const fqcId = (i: number) => `b2000000000000${String(i).padStart(2, "0")}`;
+    const outputs: Record<string, { id: string; src: string }> = {};
+    for (let i = 0; i < 25; i++) {
+      outputs[`fastqc_${i}`] = { id: fqcId(i), src: "hda" };
+    }
+    outputs.multiqc_stats = { id: MQC_ID, src: "hda" };
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/invocations/${INV_ID}`) {
+          return jsonResp({
+            id: INV_ID,
+            state: "scheduled",
+            workflow_id: "c200000000000001",
+            history_id: "d200000000000001",
+            outputs,
+            steps: [],
+          });
+        }
+        if (path === `/api/invocations/${INV_ID}/jobs_summary`) {
+          return jsonResp({ id: INV_ID, model: "WorkflowInvocation", states: { ok: 26 } });
+        }
+        if (path === `/api/datasets/${MQC_ID}`) {
+          return jsonResp({
+            id: MQC_ID,
+            name: "MultiQC on collection 1: Stats",
+            extension: "tabular",
+            state: "ok",
+            file_size: SAMPLE_MULTIQC_TSV.length,
+          });
+        }
+        const fqcMeta = path.match(/^\/api\/datasets\/(b2000000000000\d\d)$/);
+        if (fqcMeta) {
+          return jsonResp({
+            id: fqcMeta[1],
+            name: `FastQC on data ${fqcMeta[1]}: RawData`,
+            extension: "txt",
+            state: "ok",
+            file_size: SAMPLE_FASTQC_DATA.length,
+          });
+        }
+        const disp = path.match(/^\/api\/datasets\/([^/]+)\/display$/);
+        if (disp) {
+          headFetched.push(disp[1]);
+          return new Response(disp[1] === MQC_ID ? SAMPLE_MULTIQC_TSV : SAMPLE_FASTQC_DATA, {
+            status: 200,
+          });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch, authError } = await assembleWakeUpDossierBatch([
+      { kind: "invocation", id: INV_ID, label: "Big QC wf", outcome: "completed" },
+    ]);
+    expect(authError).toBeUndefined();
+    expect(headFetched).toHaveLength(4);
+    expect(headFetched[0]).toBe(MQC_ID);
+    expect(batch.runs[0].qcResults.some((q) => q.parserId === "multiqc-v1")).toBe(true);
+    expect(batch.omissions).toContainEqual(
+      expect.objectContaining({ scope: "output", reason: "output_inventory_cap", count: 6 }),
+    );
+  });
+
+  it("surfaces HTTP 401/403 isolated to invocation jobs_summary instead of swallowing it", async () => {
+    const INV_ID = "a300000000000001";
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "expired-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/invocations/${INV_ID}`) {
+          return jsonResp({
+            id: INV_ID,
+            state: "scheduled",
+            workflow_id: "c300000000000001",
+            history_id: "d300000000000001",
+            steps: [],
+          });
+        }
+        if (path === `/api/invocations/${INV_ID}/jobs_summary`) {
+          return jsonResp({ err_msg: "API key expired" }, 401);
+        }
+        return jsonResp({ err_msg: "not found" }, 404);
+      },
+    });
+
+    const res = await assembleWakeUpDossierBatch([
+      { kind: "invocation", id: INV_ID, label: "wf", outcome: "completed" },
+    ]);
+    expect(res.authError).toMatchObject({ status: 401 });
+  });
+
+  it("inspects HDCA elements_states for nested errors and records collections with empty elements in emptyOutputIds", async () => {
+    const JOB_ID = "a400000000000001";
+    const HDCA_ID = "b400000000000001";
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        if (path === `/api/jobs/${JOB_ID}`) {
+          return jsonResp({
+            id: JOB_ID,
+            state: "ok",
+            tool_id: "bwa",
+            output_collections: { aligned_list: { id: HDCA_ID, src: "hdca" } },
+          });
+        }
+        if (path === `/api/dataset_collections/${HDCA_ID}`) {
+          return jsonResp({
+            id: HDCA_ID,
+            name: "Aligned pairs",
+            collection_type: "list:paired",
+            element_count: 5,
+            elements_states: { ok: 3, error: 2 },
+            elements: [
+              {
+                object: {
+                  elements: [
+                    { object: { state: "ok", file_size: 0 } },
+                    { object: { state: "ok", file_size: 1024 } },
+                  ],
+                },
+              },
+            ],
+          });
+        }
+        return jsonResp({ err_msg: `unexpected ${path}` }, 404);
+      },
+    });
+
+    const { batch, authError } = await assembleWakeUpDossierBatch([
+      { kind: "job", id: JOB_ID, label: "bwa", outcome: "completed" },
+    ]);
+    expect(authError).toBeUndefined();
+    const run = batch.runs[0];
+    expect(run.outputs[0]).toMatchObject({
+      id: HDCA_ID,
+      src: "hdca",
+      elementCount: 5,
+      elementErrorCount: 2,
+      elementEmptyCount: 1,
+      empty: true,
+    });
+    expect(run.emptyOutputIds).toContain(HDCA_ID);
+    expect(run.nonOkOutputIds).toContain(HDCA_ID);
+  });
+
   it("propagates HTTP 401 in authError instead of hiding it as an anonymous http omission", async () => {
     setGalaxyTransport({
       credentials: () => ({ url: "https://galaxy.test", apiKey: "expired-key" }),
@@ -349,5 +599,77 @@ describe("poller single shared dossier assembly (Desktop + Browser)", () => {
     expect(tick.resumePrompt).toContain("reference index hg38 not found");
     expect(counts.fullJobGets).toBe(1);
     expect(counts.datasetGets).toBe(1);
+  });
+
+  it("keeps events undelivered when the session switches during async dossier assembly", async () => {
+    const JOB_ID = "f100000000000001";
+    let releaseDossierFetch!: () => void;
+    let dossierFetchStarted = false;
+
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://galaxy.test", apiKey: "test-key" }),
+      fetch: async (url) => {
+        const u = new URL(url);
+        if (u.pathname === `/api/jobs/${JOB_ID}`) {
+          if (u.searchParams.get("full") === "true") {
+            if (!dossierFetchStarted) {
+              dossierFetchStarted = true;
+              await new Promise<void>((resolve) => {
+                releaseDossierFetch = resolve;
+              });
+            }
+          }
+          return jsonResp({
+            id: JOB_ID,
+            state: "error",
+            tool_id: "hisat2",
+            exit_code: 1,
+            tool_stderr: "Fatal error: bad reference",
+          });
+        }
+        return jsonResp({ err_msg: "not found" }, 404);
+      },
+    });
+
+    writeFileSync(
+      nb,
+      renderJobYaml({
+        jobId: JOB_ID,
+        galaxyServerUrl: "https://galaxy.test",
+        notebookAnchor: "step-align",
+        label: "hisat2",
+        submittedAt: "2026-12-07T00:00:00Z",
+        status: "in_progress",
+      }),
+    );
+
+    const resumeA = vi.fn();
+    startGalaxyPoller(vi.fn(), resumeA);
+    const firstTick = pollGalaxyNow();
+    await vi.waitFor(() => expect(dossierFetchStarted).toBe(true));
+
+    // Switch session to notebook B while dossier assembly for notebook A is in flight.
+    const nbB = join(dir, "other.md");
+    writeFileSync(nbB, "# Other analysis\n");
+    setNotebookPath(nbB);
+    const resumeB = vi.fn();
+    startGalaxyPoller(vi.fn(), resumeB);
+
+    releaseDossierFetch();
+    const firstResult = await firstTick;
+    expect(firstResult.transitions).toEqual([]);
+    expect(firstResult.resumePrompt).toBeUndefined();
+    expect(resumeA).not.toHaveBeenCalled();
+    expect(resumeB).not.toHaveBeenCalled();
+    expect((await submissionLedger().undelivered(nb)).length).toBe(1);
+
+    // Returning to notebook A delivers the preserved follow-up on the next tick.
+    setNotebookPath(nb);
+    const resumeA2 = vi.fn();
+    startGalaxyPoller(vi.fn(), resumeA2);
+    await pollGalaxyNow();
+    expect(resumeA2).toHaveBeenCalledOnce();
+    expect(resumeA2.mock.calls[0][0]).toContain("bad reference");
+    expect(await submissionLedger().undelivered(nb)).toEqual([]);
   });
 });

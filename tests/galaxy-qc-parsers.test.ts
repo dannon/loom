@@ -359,4 +359,63 @@ describe("parseMultiqcStats", () => {
     expect(res.flags[0].metric.length).toBeLessThanOrEqual(80);
     expect(res.flags[0].metric).not.toMatch(/[\x00-\x1f\x7f]/);
   });
+
+  it("disambiguates colliding MultiQC JSON module metrics and duplicate TSV headers without erasing failures", () => {
+    const collidingJson = JSON.stringify({
+      report_general_stats_data: [
+        { s1: { fastqc_fails: 2, percent_gc: 45 } },
+        { s1: { fastqc_fails: 0, mapped: 90 } },
+      ],
+    });
+    const jsonRes = parseMultiqcStats("ds-col-json", collidingJson, "multiqc_data_json");
+    expect(jsonRes.status).toBe("parsed");
+    if (jsonRes.status !== "parsed") return;
+    expect(jsonRes.flags).toHaveLength(1);
+    expect(jsonRes.flags[0]).toMatchObject({ severity: "fail", metric: "fastqc_fails" });
+    expect(jsonRes.summary["fastqc_fails#2"]).toBe("min=0 median=0 max=0");
+
+    const dupTsv = ["Sample\tfastqc_fails\tfastqc_fails", "s1\t2\t0"].join("\n");
+    const tsvRes = parseMultiqcStats("ds-col-tsv", dupTsv, "multiqc_general_stats_tsv");
+    expect(tsvRes.status).toBe("parsed");
+    if (tsvRes.status !== "parsed") return;
+    expect(tsvRes.flags).toHaveLength(1);
+    expect(tsvRes.flags[0]).toMatchObject({ severity: "fail", metric: "fastqc_fails" });
+    expect(tsvRes.summary["fastqc_fails#2"]).toBe("min=0 median=0 max=0");
+  });
+
+  it("keeps distinct samples sharing an 80-char prefix separate in both TSV and JSON", () => {
+    const prefix = "S".repeat(80);
+    const tsv = [`Sample\tpercent_gc`, `${prefix}_lane1\t42`, `${prefix}_lane2\t58`].join("\n");
+    const tsvRes = parseMultiqcStats("ds-long-tsv", tsv, "multiqc_general_stats_tsv");
+    expect(tsvRes.status).toBe("parsed");
+    if (tsvRes.status !== "parsed") return;
+    expect(tsvRes.summary.sample_count).toBe(2);
+
+    const json = JSON.stringify({
+      report_general_stats_data: [
+        { [`${prefix}_lane1`]: { percent_gc: 42 }, [`${prefix}_lane2`]: { percent_gc: 58 } },
+      ],
+    });
+    const jsonRes = parseMultiqcStats("ds-long-json", json, "multiqc_data_json");
+    expect(jsonRes.status).toBe("parsed");
+    if (jsonRes.status !== "parsed") return;
+    expect(jsonRes.summary.sample_count).toBe(2);
+  });
+
+  it("does not emit failure flags for statistical error columns like standard_error", () => {
+    const tsv = ["Sample\tstandard_error\tstd_error\terror_rate", "s1\t0.25\t0.5\t0.01"].join("\n");
+    const res = parseMultiqcStats("ds-stat-err", tsv, "multiqc_general_stats_tsv");
+    expect(res.status).toBe("parsed");
+    if (res.status !== "parsed") return;
+    expect(res.flags).toEqual([]);
+  });
+
+  it("preserves numeric summary.sample_count when an input metric is also named sample_count", () => {
+    const tsv = ["Sample\tsample_count\tpercent_gc", "s1\t10\t45", "s2\t20\t55"].join("\n");
+    const res = parseMultiqcStats("ds-sc", tsv, "multiqc_general_stats_tsv");
+    expect(res.status).toBe("parsed");
+    if (res.status !== "parsed") return;
+    expect(res.summary.sample_count).toBe(2);
+    expect(res.summary.metric_sample_count).toBe("min=10 median=15 max=20");
+  });
 });

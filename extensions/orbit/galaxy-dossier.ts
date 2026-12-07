@@ -2,7 +2,7 @@
  * Pure batch Wake-Up Dossier grouping, redaction, sanitization, omission
  * coalescing, and strict UTF-8 byte-budgeted rendering.
  *
- * Zero external imports, zero Node builtins, and zero Buffer/process globals so
+ * Zero external imports, zero Node builtins, and zero Node-only globals so
  * Desktop, CLI, Web, and browser workers produce identical bounded dossiers.
  */
 
@@ -585,11 +585,21 @@ function renderOmissionsBlock(
   let used = utf8ByteLength(lines[0]);
   let overflowCount = 0;
 
+  const remainingCounts = new Array<number>(omissions.length + 1).fill(0);
+  for (let i = omissions.length - 1; i >= 0; i--) {
+    remainingCounts[i] = remainingCounts[i + 1] + omissions[i].count;
+  }
+
   for (let i = 0; i < omissions.length; i++) {
     const line = formatOmissionLine(omissions[i]);
     const lineBytes = utf8ByteLength("\n" + line);
-    const remainingEntries = omissions.length - i - 1;
-    const moreReserve = remainingEntries > 0 ? 44 : 0;
+    const worstCaseOverflow = overflowCount + remainingCounts[i + 1];
+    // Compute the exact worst-case overflow marker length dynamically so the
+    // aggregate marker always fits and omissions can never be silently dropped.
+    const moreReserve =
+      worstCaseOverflow > 0
+        ? utf8ByteLength(`\n- [budget] additional_omissions_coalesced (${worstCaseOverflow})`)
+        : 0;
     if (used + lineBytes + moreReserve <= reserveCapBytes) {
       lines.push(line);
       used += lineBytes;
@@ -601,6 +611,11 @@ function renderOmissionsBlock(
     const extra = `- [budget] additional_omissions_coalesced (${overflowCount})`;
     if (used + utf8ByteLength("\n" + extra) <= reserveCapBytes) {
       lines.push(extra);
+    } else {
+      const compact = `- [budget] omitted (${overflowCount})`;
+      if (used + utf8ByteLength("\n" + compact) <= reserveCapBytes) {
+        lines.push(compact);
+      }
     }
   }
   return lines.join("\n");

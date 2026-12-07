@@ -952,7 +952,8 @@ async function runTick(options: PollOptions): Promise<TickRun> {
     // record, so a transition a dead tick persisted but never announced goes
     // out with this one. A tick whose session switched to another record
     // leaves them there for the next tick on this one.
-    if (tickNotebook && current()) run.transitions = await deliverEvents(tickNotebook, run);
+    if (tickNotebook && current())
+      run.transitions = await deliverEvents(tickNotebook, run, current);
     // The count paces the bound record's reconcile; an unshown record's tick runs no capture hook.
     if (options.recordKey === undefined || current()) tickCount++;
     // Reconcile and enrichment read whichever record is bound when they run, so a tick whose
@@ -982,7 +983,11 @@ async function runTick(options: PollOptions): Promise<TickRun> {
  * so reopening it later delivers them then.) Under the
  * worker the durable watch delivers them and marks them itself, so they are only returned.
  */
-async function deliverEvents(tickNotebook: string, run: TickRun): Promise<TerminalEvent[]> {
+async function deliverEvents(
+  tickNotebook: string,
+  run: TickRun,
+  current: () => boolean,
+): Promise<TerminalEvent[]> {
   const ledger = submissionLedger();
   let events: TerminalEvent[];
   try {
@@ -1005,9 +1010,15 @@ async function deliverEvents(tickNotebook: string, run: TickRun): Promise<Termin
       run.resumePrompt = buildResumePrompt(followUps);
     }
   }
+  // Re-verify session ownership after async dossier assembly: if the session switched to
+  // another notebook mid-assembly, leave these events undelivered for that record's next tick.
+  if (!current() || getNotebookPath() !== tickNotebook) {
+    run.resumePrompt = undefined;
+    return [];
+  }
   if (underWorker()) return events;
   const deliver = resume;
-  if (deliver && followUps.length > 0 && getNotebookPath() === tickNotebook) {
+  if (deliver && followUps.length > 0) {
     try {
       deliver(run.resumePrompt ?? buildResumePrompt(followUps));
     } catch (err) {

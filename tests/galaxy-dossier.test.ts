@@ -204,4 +204,33 @@ describe("coalesceOmissions and renderWakeUpDossierBatch", () => {
     expect(utf8Bytes(rendered)).toBeLessThanOrEqual(600);
     expect(rendered).toContain("html_only_not_parsed (12");
   });
+
+  it("never silently drops overflowed omissions when the omission reserve cap is tight", () => {
+    const manyOmissions = Array.from({ length: 12 }, (_, i) => ({
+      scope: "qc" as const,
+      reason: `unparsed_reason_category_${i}_extra_detail`,
+      count: i + 1,
+      sampleIds: [`ds-long-sample-id-${i}`],
+    }));
+    const run: RunDossier = {
+      kind: "job",
+      id: "job-om-overflow",
+      label: "multiqc",
+      outcome: "completed",
+      sampledFailedJobs: 0,
+      failureGroups: [],
+      outputs: [],
+      emptyOutputIds: [],
+      nonOkOutputIds: [],
+      qcResults: [],
+      omissions: manyOmissions,
+    };
+    const batch = buildWakeUpDossierBatch([run]);
+    // Tight budget forces renderOmissionsBlock to coalesce overflow entries into
+    // `additional_omissions_coalesced` -- verify the aggregate marker always fits.
+    const rendered = renderWakeUpDossierBatch(batch, 320);
+    expect(utf8Bytes(rendered)).toBeLessThanOrEqual(320);
+    expect(rendered).toContain("Omissions (not inspected):");
+    expect(rendered).toContain("additional_omissions_coalesced (");
+  });
 });

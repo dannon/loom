@@ -6,7 +6,7 @@
  * prioritizing MultiQC over FastQC). Propagates HTTP 401/403 in `authError`
  * rather than swallowing them into anonymous omissions.
  *
- * Zero Node builtins and zero Buffer/process globals -- bundles cleanly for
+ * Zero Node builtins and zero Node-only globals -- bundles cleanly for
  * browser workers as well as Node/Electron.
  */
 
@@ -63,7 +63,79 @@ interface OutputRef {
   runIdx: number;
   src: "hda" | "hdca";
   id: string;
+  slotName?: string;
   toolId?: string;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function extractInvocationJobStates(
+  invRaw: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (isPlainObject(invRaw.job_states)) return invRaw.job_states;
+  if (isPlainObject(invRaw.jobs_summary) && isPlainObject(invRaw.jobs_summary.states)) {
+    return invRaw.jobs_summary.states;
+  }
+  return null;
+}
+
+function preClassifyOutputQcPriority(entry: {
+  src: "hda" | "hdca";
+  id: string;
+  slotName?: string;
+  toolId?: string;
+}): number {
+  if (entry.src !== "hda") return 99;
+  const match = matchQcCandidate({
+    datasetId: entry.id,
+    name: entry.slotName,
+    toolId: entry.toolId,
+  });
+  if (match) {
+    return "unparseableReason" in match ? 99 : match.priority;
+  }
+  const slot = entry.slotName ?? "";
+  const tool = entry.toolId ?? "";
+  const isHtmlOrArchive = /\.html?$|\bwebpage\b|\bhtml\b|\.zip$/i.test(slot);
+  if (!isHtmlOrArchive) {
+    if (/\bmultiqc\b/i.test(tool) || /multiqc/i.test(slot)) {
+      return /json/i.test(slot) ? 2 : 1;
+    }
+    if (/\bfastqc\b/i.test(tool) || /fastqc/i.test(slot)) {
+      return 3;
+    }
+  }
+  return 99;
+}
+
+function walkCollectionElements(
+  elements: unknown[],
+  depth = 0,
+): { errorCount: number; emptyCount: number } {
+  let errorCount = 0;
+  let emptyCount = 0;
+  if (depth > 4) return { errorCount, emptyCount };
+  for (const el of elements) {
+    if (!isPlainObject(el)) continue;
+    const obj = el.object;
+    if (!isPlainObject(obj)) continue;
+    if (Array.isArray(obj.elements)) {
+      const nested = walkCollectionElements(obj.elements, depth + 1);
+      errorCount += nested.errorCount;
+      emptyCount += nested.emptyCount;
+      continue;
+    }
+    const elState = str(obj.state);
+    const elSize = typeof obj.file_size === "number" ? obj.file_size : null;
+    if ((elState && elState !== "ok") || obj.deleted || obj.purged) {
+      errorCount++;
+    } else if (elState === "ok" && elSize === 0) {
+      emptyCount++;
+    }
+  }
+  return { errorCount, emptyCount };
 }
 
 function isSafeId(value: unknown): value is string {
@@ -258,13 +330,18 @@ export async function assembleWakeUpDossierBatch(
   const runOmissions: RawOmission[][] = followUps.map(() => []);
   const batchOmissions: RawOmission[] = [];
 
-  const failedJobTargets: Array<{
+  const prefetchedFailedTargets: Array<{
     runIdx: number;
     jobId: string;
-    prefetched?: GalaxyJobDetailsResponse;
+    prefetched: GalaxyJobDetailsResponse;
+  }> = [];
+  const invocationFailedTargets: Array<{
+    runIdx: number;
+    jobId: string;
   }> = [];
   const outputRefs: OutputRef[] = [];
   const runFailedEvidence: FailureJobEvidence[][] = followUps.map(() => []);
+  let failedJobsReserved = 0;
 
   const handleError = (
     err: unknown,
@@ -298,22 +375,54 @@ export async function assembleWakeUpDossierBatch(
             return;
           }
           if (f.kind === "job") {
+            const expectedFailed = f.outcome === "failed" || f.outcome === "failing";
+            if (expectedFailed) {
+              runDossiers[idx].totalFailedJobs = 1;
+              if (failedJobsReserved >= DOSSIER_MAX_FAILED_JOBS_BATCH) {
+                runOmissions[idx].push({
+                  scope: "job",
+                  reason: "failed_job_sample_cap",
+                  id: f.id,
+                });
+                return;
+              }
+              failedJobsReserved++;
+            }
             try {
               const job = await galaxyGetJobDetails(f.id, controller.signal, { full: true });
-              const isFailed =
-                f.outcome === "failed" ||
-                f.outcome === "failing" ||
-                job.state === "error" ||
-                job.state === "failed";
+              const isFailed = expectedFailed || job.state === "error" || job.state === "failed";
               if (isFailed) {
                 runDossiers[idx].totalFailedJobs = 1;
-                failedJobTargets.push({ runIdx: idx, jobId: f.id, prefetched: job });
+                if (expectedFailed) {
+                  prefetchedFailedTargets.push({ runIdx: idx, jobId: f.id, prefetched: job });
+                } else if (failedJobsReserved < DOSSIER_MAX_FAILED_JOBS_BATCH) {
+                  failedJobsReserved++;
+                  prefetchedFailedTargets.push({ runIdx: idx, jobId: f.id, prefetched: job });
+                } else {
+                  runOmissions[idx].push({
+                    scope: "job",
+                    reason: "failed_job_sample_cap",
+                    id: f.id,
+                  });
+                }
               }
               for (const ref of extractRefsFromMap(job.outputs, "hda")) {
-                outputRefs.push({ runIdx: idx, src: ref.src, id: ref.id, toolId: job.tool_id });
+                outputRefs.push({
+                  runIdx: idx,
+                  src: ref.src,
+                  id: ref.id,
+                  slotName: ref.name,
+                  toolId: job.tool_id,
+                });
               }
               for (const ref of extractRefsFromMap(job.output_collections, "hdca")) {
-                outputRefs.push({ runIdx: idx, src: "hdca", id: ref.id, toolId: job.tool_id });
+                outputRefs.push({
+                  runIdx: idx,
+                  src: "hdca",
+                  id: ref.id,
+                  slotName: ref.name,
+                  toolId: job.tool_id,
+                });
               }
             } catch (err) {
               handleError(err, runOmissions[idx], "job", f.id);
@@ -331,19 +440,24 @@ export async function assembleWakeUpDossierBatch(
             const seenFailedIds = new Set<string>();
             const seenRunOutputs = new Set<string>();
 
-            const addOut = (src: "hda" | "hdca", id: string, toolId?: string) => {
+            const addOut = (
+              src: "hda" | "hdca",
+              id: string,
+              slotName?: string,
+              toolId?: string,
+            ) => {
               const key = `${src}:${id}`;
               if (seenRunOutputs.has(key)) return;
               seenRunOutputs.add(key);
-              outputRefs.push({ runIdx: idx, src, id, toolId });
+              outputRefs.push({ runIdx: idx, src, id, slotName, toolId });
             };
 
             const invRaw = inv as unknown as Record<string, unknown>;
             for (const ref of extractRefsFromMap(invRaw.outputs, "hda")) {
-              addOut(ref.src, ref.id);
+              addOut(ref.src, ref.id, ref.name);
             }
             for (const ref of extractRefsFromMap(invRaw.output_collections, "hdca")) {
-              addOut("hdca", ref.id);
+              addOut("hdca", ref.id, ref.name);
             }
 
             for (const step of inv.steps ?? []) {
@@ -361,16 +475,40 @@ export async function assembleWakeUpDossierBatch(
                 }
               }
               for (const ref of extractRefsFromMap(s.outputs, "hda")) {
-                addOut(ref.src, ref.id, stepToolId);
+                addOut(ref.src, ref.id, ref.name, stepToolId);
               }
               for (const ref of extractRefsFromMap(s.output_collections, "hdca")) {
-                addOut("hdca", ref.id, stepToolId);
+                addOut("hdca", ref.id, ref.name, stepToolId);
               }
             }
 
-            const summaryStates = (
-              invRaw.jobs_summary as { states?: Record<string, unknown> } | undefined
-            )?.states;
+            // Support both galaxy-ops' `job_states` and raw Galaxy `jobs_summary.states`.
+            // If neither is present (galaxy-ops swallows jobs_summary failures, including
+            // 401/403), query jobs_summary directly so auth failures and counts surface.
+            let summaryStates = extractInvocationJobStates(invRaw);
+            if (!summaryStates && !shouldStop()) {
+              try {
+                const rawSummary = await galaxyGet<{ states?: unknown }>(
+                  `/invocations/${encodeURIComponent(f.id)}/jobs_summary`,
+                  controller.signal,
+                );
+                if (isPlainObject(rawSummary?.states)) {
+                  summaryStates = rawSummary.states;
+                }
+              } catch (err) {
+                const auth = extractAuthError(err);
+                if (auth) {
+                  recordAuthError(auth);
+                } else if (!controller.signal.aborted) {
+                  runOmissions[idx].push({
+                    scope: "invocation",
+                    reason: "jobs_summary_unavailable",
+                    id: f.id,
+                  });
+                }
+              }
+            }
+
             const summaryErrorCount =
               typeof summaryStates?.error === "number" && Number.isFinite(summaryStates.error)
                 ? summaryStates.error
@@ -379,7 +517,7 @@ export async function assembleWakeUpDossierBatch(
             if (totalFailed > 0) runDossiers[idx].totalFailedJobs = totalFailed;
 
             for (const jobId of failedIds) {
-              failedJobTargets.push({ runIdx: idx, jobId });
+              invocationFailedTargets.push({ runIdx: idx, jobId });
             }
             // If Galaxy summary reported more errors than steps listed, account for the gap.
             const unlistedFailed = totalFailed - failedIds.length;
@@ -397,15 +535,22 @@ export async function assembleWakeUpDossierBatch(
       );
 
       // Phase 2: Bounded failed job inspection (max 6 across the entire batch)
-      const sampledTargets = failedJobTargets.slice(0, DOSSIER_MAX_FAILED_JOBS_BATCH);
-      const unsampledTargets = failedJobTargets.slice(DOSSIER_MAX_FAILED_JOBS_BATCH);
-      for (const skipped of unsampledTargets) {
+      const remainingFailedBudget = Math.max(0, DOSSIER_MAX_FAILED_JOBS_BATCH - failedJobsReserved);
+      const sampledInvocationTargets = invocationFailedTargets.slice(0, remainingFailedBudget);
+      const unsampledInvocationTargets = invocationFailedTargets.slice(remainingFailedBudget);
+      for (const skipped of unsampledInvocationTargets) {
         runOmissions[skipped.runIdx].push({
           scope: "job",
           reason: "failed_job_sample_cap",
           id: skipped.jobId,
         });
       }
+
+      const sampledTargets: Array<{
+        runIdx: number;
+        jobId: string;
+        prefetched?: GalaxyJobDetailsResponse;
+      }> = [...prefetchedFailedTargets, ...sampledInvocationTargets];
 
       const failedJobInputRefs: Array<{
         evidence: FailureJobEvidence;
@@ -442,30 +587,75 @@ export async function assembleWakeUpDossierBatch(
         }
       });
 
-      // Phase 3: Bounded output inventory (max 20 unique outputs across the entire batch)
+      // Phase 3: Bounded output inventory (max 20 unique outputs across the entire batch).
+      // Pre-classify QC candidates across ALL output refs BEFORE truncating to 20 so
+      // MultiQC (and top FastQC) outputs appearing past index 20 are never discarded.
       const uniqueOutputMap = new Map<
         string,
-        { src: "hda" | "hdca"; id: string; runIndices: number[]; toolId?: string }
+        {
+          src: "hda" | "hdca";
+          id: string;
+          runIndices: number[];
+          slotName?: string;
+          toolId?: string;
+          prePriority: number;
+          order: number;
+        }
       >();
+      let discoveryOrder = 0;
       for (const ref of outputRefs) {
         const key = `${ref.src}:${ref.id}`;
         const existing = uniqueOutputMap.get(key);
         if (existing) {
           if (!existing.runIndices.includes(ref.runIdx)) existing.runIndices.push(ref.runIdx);
           if (!existing.toolId && ref.toolId) existing.toolId = ref.toolId;
+          if (!existing.slotName && ref.slotName) existing.slotName = ref.slotName;
+          const nextPriority = preClassifyOutputQcPriority(existing);
+          if (nextPriority < existing.prePriority) existing.prePriority = nextPriority;
         } else {
-          uniqueOutputMap.set(key, {
+          const entry = {
             src: ref.src,
             id: ref.id,
             runIndices: [ref.runIdx],
+            slotName: ref.slotName,
             toolId: ref.toolId,
-          });
+            prePriority: preClassifyOutputQcPriority(ref),
+            order: discoveryOrder++,
+          };
+          uniqueOutputMap.set(key, entry);
         }
       }
 
       const allUniqueOutputs = [...uniqueOutputMap.values()];
-      const selectedOutputs = allUniqueOutputs.slice(0, DOSSIER_MAX_OUTPUTS_BATCH);
-      const cappedOutputs = allUniqueOutputs.slice(DOSSIER_MAX_OUTPUTS_BATCH);
+      const selectedOutputs: typeof allUniqueOutputs = [];
+      const selectedKeys = new Set<string>();
+      const trySelect = (entry: (typeof allUniqueOutputs)[number]) => {
+        if (selectedOutputs.length >= DOSSIER_MAX_OUTPUTS_BATCH) return;
+        const key = `${entry.src}:${entry.id}`;
+        if (selectedKeys.has(key)) return;
+        selectedKeys.add(key);
+        selectedOutputs.push(entry);
+      };
+
+      // 1. Prioritize MultiQC candidates (priority 1, then 2) across the full output list.
+      const multiqcRefs = allUniqueOutputs
+        .filter((e) => e.prePriority === 1 || e.prePriority === 2)
+        .sort((a, b) => a.prePriority - b.prePriority || a.order - b.order);
+      for (const entry of multiqcRefs) trySelect(entry);
+
+      // 2. Reserve up to remaining QC fetch slots for FastQC candidates if any sit past index 20.
+      const fastqcReserve = Math.max(0, DOSSIER_MAX_QC_FETCHES_BATCH - multiqcRefs.length);
+      if (fastqcReserve > 0) {
+        const fastqcRefs = allUniqueOutputs
+          .filter((e) => e.prePriority === 3)
+          .slice(0, fastqcReserve);
+        for (const entry of fastqcRefs) trySelect(entry);
+      }
+
+      // 3. Fill remaining output inventory slots in original discovery order.
+      for (const entry of allUniqueOutputs) trySelect(entry);
+
+      const cappedOutputs = allUniqueOutputs.filter((e) => !selectedKeys.has(`${e.src}:${e.id}`));
       for (const skipped of cappedOutputs) {
         runOmissions[skipped.runIndices[0]].push({
           scope: "output",
@@ -527,21 +717,31 @@ export async function assembleWakeUpDossierBatch(
             const elements = Array.isArray(hdca.elements) ? hdca.elements : [];
             const elementCount =
               typeof hdca.element_count === "number" ? hdca.element_count : elements.length;
-            let elementErrorCount = 0;
-            let elementEmptyCount = 0;
-            for (const el of elements) {
-              if (!el || typeof el !== "object") continue;
-              const obj = (el as Record<string, unknown>).object as
-                Record<string, unknown> | undefined;
-              if (!obj || typeof obj !== "object") continue;
-              const elState = str(obj.state);
-              const elSize = typeof obj.file_size === "number" ? obj.file_size : null;
-              if ((elState && elState !== "ok") || obj.deleted || obj.purged) {
-                elementErrorCount++;
-              } else if (elState === "ok" && elSize === 0) {
-                elementEmptyCount++;
+            const walked = walkCollectionElements(elements);
+            let summaryNonOkCount = 0;
+            if (isPlainObject(hdca.elements_states)) {
+              for (const [elState, rawCount] of Object.entries(hdca.elements_states)) {
+                if (
+                  elState !== "ok" &&
+                  typeof rawCount === "number" &&
+                  Number.isFinite(rawCount) &&
+                  rawCount > 0
+                ) {
+                  summaryNonOkCount += rawCount;
+                }
               }
             }
+            const elementsDeleted =
+              typeof hdca.elements_deleted === "number" &&
+              Number.isFinite(hdca.elements_deleted) &&
+              hdca.elements_deleted > 0
+                ? hdca.elements_deleted
+                : 0;
+            const elementErrorCount = Math.max(
+              walked.errorCount,
+              summaryNonOkCount + elementsDeleted,
+            );
+            const elementEmptyCount = walked.emptyCount;
             const deleted = Boolean(hdca.deleted);
             const hidden = hdca.visible === false;
             const empty = elementCount === 0 || elementEmptyCount > 0;
@@ -559,7 +759,7 @@ export async function assembleWakeUpDossierBatch(
             };
             for (const runIdx of entry.runIndices) {
               runDossiers[runIdx].outputs.push(item);
-              if (elementCount === 0 && !runDossiers[runIdx].emptyOutputIds.includes(entry.id)) {
+              if (empty && !runDossiers[runIdx].emptyOutputIds.includes(entry.id)) {
                 runDossiers[runIdx].emptyOutputIds.push(entry.id);
               }
               if (

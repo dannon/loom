@@ -1,7 +1,7 @@
 /**
  * Pure, versioned FastQC and MultiQC parsers for Wake-Up Dossier QC summaries.
  *
- * Zero external imports, zero Node builtins, and zero Buffer/process globals so
+ * Zero external imports, zero Node builtins, and zero Node-only globals so
  * the exact same module runs in Node, Electron, Web, and browser workers.
  */
 
@@ -65,9 +65,31 @@ export type QcParseResult =
 const TEXT_EXTENSIONS = new Set(["", "txt", "tabular", "tsv", "data"]);
 const HTML_EXTENSIONS = new Set(["html", "htm"]);
 const JSON_EXTENSIONS = new Set(["json"]);
+// Match only explicit tool-reported failure-count / fail-rate columns (never statistical
+// error metrics such as standard_error, std_error, mse, rmse, or error_rate).
 const EXPLICIT_FAIL_COLUMN_RE =
-  /(?:^|[\s_.-])(fails?|failed(?:_modules|_checks|_samples)?|errors?)(?:$|[\s_.-])/i;
+  /(?:^|[\s_.:-])(?:fails?|failed(?:_(?:modules|checks|samples|reads|sequences|count))?|num_fails?|num_failed|fail_count|percent_fails?)(?:$|[\s_.:#-])/i;
 const NUMERIC_CELL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?%?$/;
+
+function allocateUniqueColKey(base: string, used: Set<string>): string {
+  const clean = base || "col";
+  if (!used.has(clean)) {
+    used.add(clean);
+    return clean;
+  }
+  for (let n = 2; ; n++) {
+    const suffix = `#${n}`;
+    const trimmed =
+      clean.length + suffix.length > MAX_QC_STRING_CHARS
+        ? clean.slice(0, MAX_QC_STRING_CHARS - suffix.length)
+        : clean;
+    const candidate = `${trimmed}${suffix}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+}
 
 function sanitizeQcString(raw: string, maxChars = MAX_QC_STRING_CHARS): string {
   let out = "";
@@ -153,7 +175,8 @@ export function matchQcCandidate(candidate: QcCandidate): QcCandidateMatch {
     }
     if (
       TEXT_EXTENSIONS.has(ext) &&
-      (ext !== "" || /general_stats|\bstats\b|\.(?:tsv|tabular|txt)$/i.test(name))
+      (ext !== "" ||
+        /general_stats|(?:^|[\s_.-])stats(?:$|[\s_.-])|\.(?:tsv|tabular|txt)$/i.test(name))
     ) {
       if (isOversize(candidate.fileSize, MULTIQC_TSV_MAX_PARSE_BYTES)) {
         return { parserId: "multiqc-v1", unparseableReason: "oversize_not_fetched" };
@@ -334,6 +357,7 @@ function summarizeMultiqcMatrix(
   const summary: Record<string, string | number> = {
     sample_count: sampleOrder.length,
   };
+  const usedSummaryKeys = new Set<string>(["sample_count"]);
   const flags: QcFlag[] = [];
 
   for (let i = 0; i < numericColumns.length; i++) {
@@ -344,7 +368,10 @@ function summarizeMultiqcMatrix(
       const max = sorted[sorted.length - 1];
       const mid = Math.floor(sorted.length / 2);
       const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-      summary[entry.col] =
+      const summaryKey = usedSummaryKeys.has(entry.col)
+        ? allocateUniqueColKey(`metric_${entry.col}`, usedSummaryKeys)
+        : allocateUniqueColKey(entry.col, usedSummaryKeys);
+      summary[summaryKey] =
         `min=${formatNumber(min)} median=${formatNumber(median)} max=${formatNumber(max)}`;
     } else {
       unknownColumns.push(entry.col);
@@ -399,12 +426,10 @@ function parseMultiqcTsv(datasetId: string, text: string, truncated: boolean): Q
   const seenCols = new Set<string>();
   const colIndexToName = new Map<number, string>();
   for (let c = 1; c < headerCells.length; c++) {
-    const colName = headerCells[c] || `col_${c}`;
+    const baseName = headerCells[c] || `col_${c}`;
+    const colName = allocateUniqueColKey(baseName, seenCols);
     colIndexToName.set(c, colName);
-    if (!seenCols.has(colName)) {
-      seenCols.add(colName);
-      columnOrder.push(colName);
-    }
+    columnOrder.push(colName);
   }
 
   // If transport truncated the TSV, drop a potentially half-written final row before aggregating.
@@ -415,17 +440,18 @@ function parseMultiqcTsv(datasetId: string, text: string, truncated: boolean): Q
 
   for (const line of dataLines) {
     const cells = line.split("\t");
-    const sampleName = sanitizeQcString(cells[0] ?? "");
-    if (!sampleName) continue;
-    let row = samples.get(sampleName);
+    // Key sample identity by raw unsanitized sample name so long shared prefixes never merge.
+    const rawSample = (cells[0] ?? "").trim();
+    if (!rawSample) continue;
+    let row = samples.get(rawSample);
     if (!row) {
       if (sampleOrder.length >= MAX_MULTIQC_SAMPLES) {
         rowCapReached = true;
         continue;
       }
       row = new Map<string, unknown>();
-      samples.set(sampleName, row);
-      sampleOrder.push(sampleName);
+      samples.set(rawSample, row);
+      sampleOrder.push(rawSample);
     }
     for (let c = 1; c < headerCells.length && c < cells.length; c++) {
       const colName = colIndexToName.get(c);
@@ -477,10 +503,13 @@ function parseMultiqcJson(datasetId: string, text: string, truncated: boolean): 
   }
 
   const rawStats = (parsed as Record<string, unknown>).report_general_stats_data;
-  const moduleTables: unknown[] = Array.isArray(rawStats)
-    ? rawStats
+  const moduleTables: Array<{ moduleLabel?: string; table: unknown }> = Array.isArray(rawStats)
+    ? rawStats.map((table) => ({ table }))
     : rawStats && typeof rawStats === "object"
-      ? Object.values(rawStats as Record<string, unknown>)
+      ? Object.entries(rawStats as Record<string, unknown>).map(([moduleLabel, table]) => ({
+          moduleLabel: sanitizeQcString(moduleLabel, 32),
+          table,
+        }))
       : [];
 
   if (moduleTables.length === 0) {
@@ -494,31 +523,40 @@ function parseMultiqcJson(datasetId: string, text: string, truncated: boolean): 
 
   const sampleOrder: string[] = [];
   const columnOrder: string[] = [];
-  const seenCols = new Set<string>();
+  const usedCols = new Set<string>();
   const samples = new Map<string, Map<string, unknown>>();
   let rowCapReached = false;
 
-  for (const table of moduleTables) {
+  for (const { moduleLabel, table } of moduleTables) {
     if (!table || typeof table !== "object" || Array.isArray(table)) continue;
+    // Map each raw metric key within this module table to a distinct column key so
+    // later module tables never overwrite an earlier module's metric (e.g. fastqc_fails).
+    const tableColMap = new Map<string, string>();
     for (const [rawSample, metrics] of Object.entries(table as Record<string, unknown>)) {
       if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) continue;
-      const sampleName = sanitizeQcString(rawSample);
-      if (!sampleName) continue;
-      let row = samples.get(sampleName);
+      const sampleKey = rawSample.trim();
+      if (!sampleKey) continue;
+      let row = samples.get(sampleKey);
       if (!row) {
         if (sampleOrder.length >= MAX_MULTIQC_SAMPLES) {
           rowCapReached = true;
           continue;
         }
         row = new Map<string, unknown>();
-        samples.set(sampleName, row);
-        sampleOrder.push(sampleName);
+        samples.set(sampleKey, row);
+        sampleOrder.push(sampleKey);
       }
       for (const [rawCol, val] of Object.entries(metrics as Record<string, unknown>)) {
-        const colName = sanitizeQcString(rawCol);
-        if (!colName) continue;
-        if (!seenCols.has(colName)) {
-          seenCols.add(colName);
+        let colName = tableColMap.get(rawCol);
+        if (!colName) {
+          const sanitized = sanitizeQcString(rawCol);
+          if (!sanitized) continue;
+          const base =
+            usedCols.has(sanitized) && moduleLabel
+              ? sanitizeQcString(`${moduleLabel}:${sanitized}`)
+              : sanitized;
+          colName = allocateUniqueColKey(base, usedCols);
+          tableColMap.set(rawCol, colName);
           columnOrder.push(colName);
         }
         if (val !== null && val !== undefined && val !== "") {
