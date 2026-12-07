@@ -568,6 +568,15 @@
       "annotations": null
     },
     {
+      "name": "loom_submit",
+      "description": "Submit an approved Galaxy run proposal from the signed approval registry. Requires the exact proposal_id and spec_revision returned when the user ran /approve. Orbit builds the Galaxy request directly from the frozen Spec and template, re-checks the live template, dispatches once, and returns a deterministic run receipt.",
+      "parameters": [
+        "proposal_id",
+        "spec_revision"
+      ],
+      "annotations": null
+    },
+    {
       "name": "recommend_biocontainer",
       "description": "stub recommend_biocontainer",
       "parameters": [],

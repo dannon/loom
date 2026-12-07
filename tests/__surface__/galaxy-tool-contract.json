@@ -71,6 +71,7 @@
     "lineage_report",
     "list_visualizations",
     "loom_propose",
+    "loom_submit",
     "organize_datasets",
     "run_python",
     "save_visualization",

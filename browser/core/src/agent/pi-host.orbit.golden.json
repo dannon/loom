@@ -88,11 +88,13 @@
   ],
   "notices": [
     "info | No proposals in the notebook.",
+    "info | No submitted or reserved attempts in this session yet.",
     "info | Progress: checking Galaxy data and job status.",
     "info | Progress: executing an analysis tool.",
     "info | Progress: inspecting available Galaxy tools.",
     "info | Progress: working with Galaxy.",
     "info | Reconcile: no history is bound to this analysis yet.",
+    "info | Usage: /attribute <attempt-id> <job|invocation> <run-id> <reason>  OR  /attribute <attempt-id> none <reason>",
     "info | 🔬 Orbit Status\n\n🟢 Galaxy: http://galaxy.test\n\n📓 Notebook: <tmp>/notebook.md"
   ]
 }

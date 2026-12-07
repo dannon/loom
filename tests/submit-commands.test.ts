@@ -148,7 +148,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   closeSessionRegistry();
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
 });
 
 describe("loom_submit happy paths", () => {

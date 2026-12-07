@@ -21,6 +21,7 @@ export const ORBIT_WRITING_TOOLS: ReadonlySet<string> = new Set([
   "galaxy_invocation_check_all",
   "galaxy_invocation_check_one",
   "loom_propose",
+  "loom_submit",
   "notebook_push_to_galaxy",
   "notebook_pull_from_galaxy",
   "notebook_link_galaxy_page",
