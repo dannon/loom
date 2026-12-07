@@ -107,10 +107,12 @@ describe("registry has no harness coupling", () => {
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
   });
 
-  it("holds for zero-dependency browser-safe schema projector (no builtins or Node globals)", () => {
-    const file = path.join(EXT, "galaxy-schema-projector.ts");
-    expect(couplingViolations(file)).toEqual([]);
-    expect(browserCoreViolations(file)).toEqual([]);
+  it("holds for zero-dependency browser-safe schema projector and preflight (no builtins or Node globals)", () => {
+    for (const name of ["galaxy-schema-projector.ts", "galaxy-preflight.ts"]) {
+      const file = path.join(EXT, name);
+      expect(couplingViolations(file), name).toEqual([]);
+      expect(browserCoreViolations(file), name).toEqual([]);
+    }
   });
 
   it("walks the whole graph, not just the entry file", () => {
