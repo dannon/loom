@@ -116,8 +116,10 @@ export interface OrbitWatchOptions {
   settled(conversationId: ConversationId, settled: Settled): void;
   /** A follow-up was kept for the user's next message, the conversation being held. */
   held?(conversationId: ConversationId): void;
-  /** Told once per auth-pause episode so the shell can surface a warning without spamming. */
+  /** Told once per auth-pause episode while shown so the shell can surface a warning without spamming. */
   authPaused?(conversationId: ConversationId, error: AuthPauseError): void;
+  /** Called when a watch terminates (completed or aborted) so wake state can be cleaned up. */
+  finished?(conversationId: ConversationId): void;
   /**
    * Resolves when something asked this conversation's watch to look now. A wake asked for while
    * nobody was waiting counts: it resolves the next call at once. `signal` ends the wait without
@@ -203,6 +205,12 @@ export function wakeups() {
         );
       });
     },
+    /** Drop tracked wake state for a watch that has ended. */
+    forget(id: ConversationId) {
+      waiting.delete(id);
+      early.delete(id);
+      known.delete(id);
+    },
     /** Forget every waiter and early wake, for a worker starting over (ids repeat). */
     clear() {
       waiting.clear();
@@ -266,10 +274,8 @@ export function orbitWatch(options: OrbitWatchOptions) {
             busy = true;
           }
           if (bgAuthError) {
-            if (!authPauseNotified.has(id)) {
-              authPauseNotified.add(id);
-              options.authPaused?.(id, bgAuthError);
-            }
+            // Do not mark authPauseNotified while unshown: the worker drops notices for
+            // unshown conversations, so wait until the conversation is bound to warn the user.
             await pause(id, authReprobeMs, runtime.signal);
             continue;
           }
@@ -394,7 +400,11 @@ export function orbitWatch(options: OrbitWatchOptions) {
               checkpoint: next(now, { pending: undefined, kept: undefined, backoff: step }),
             };
           }, context);
-          if (ended) return;
+          if (ended) {
+            authPauseNotified.delete(id);
+            options.finished?.(id);
+            return;
+          }
           backoff = step;
         } catch (error) {
           // A tick that fails (a ledger write refused, Galaxy down) is retried, not given up on:
@@ -422,6 +432,8 @@ export function orbitWatch(options: OrbitWatchOptions) {
       },
     },
     abort: async (current, runtime, context) => {
+      authPauseNotified.delete(current.input.conversationId);
+      options.finished?.(current.input.conversationId);
       await runtime.commit(async (tx) => {
         Object.assign(await tx.doc(Watching, current.input.conversationId), {
           active: false,

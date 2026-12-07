@@ -17,6 +17,7 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 
+import { setGalaxyTransport } from "../../../../../extensions/orbit/galaxy-api";
 import { registeredGalaxyTools } from "../../../../../extensions/orbit/galaxy-tool-source";
 import { createPage, listHistoryPages } from "../../../../../extensions/orbit/galaxy-pages-api";
 import { clearAuthBlocked, pollGalaxyNow } from "../../../../../extensions/orbit/galaxy-poller";
@@ -97,6 +98,7 @@ const orbitBrand = (brand: Brand): Brand => ({ ...brand, id: `${brand.id}-orbit`
 let detach: (() => Promise<unknown>) | undefined;
 let held: Waiting;
 let readOnly = false;
+let activeGalaxyCreds: { root: string; key?: string; credentials?: RequestCredentials } | undefined;
 
 /**
  * Confirmations waiting on the user. `run` marks one a run's tool call opened (it has the call's
@@ -146,7 +148,39 @@ function decline(id: ConversationId, runOnly = false) {
 const pageKey = (id: ConversationId) => `${env.root}/${id}/notebook.md`;
 
 /** A conversation's watch, sleeping between ticks, woken when something asks it to look now. */
-const { wake, wakeAll, woken, clear: clearWakeups } = wakeups();
+const { wake, wakeAll, woken, forget, clear: clearWakeups } = wakeups();
+
+/**
+ * Update Orbit's Galaxy transport and wake parked watches only when Galaxy credentials or root
+ * actually change -- never on unrelated duplicate opens or model-only switches.
+ */
+function refreshGalaxyCredentials(config: Partial<OpenRequest["config"]>): boolean {
+  if (!activeGalaxyCreds) return false;
+  const nextRoot = config.galaxy_root ?? activeGalaxyCreds.root;
+  const nextKey = config.galaxy_key !== undefined ? config.galaxy_key : activeGalaxyCreds.key;
+  const nextCreds =
+    config.credentials !== undefined ? config.credentials : activeGalaxyCreds.credentials;
+  const changed =
+    nextRoot !== activeGalaxyCreds.root ||
+    nextKey !== activeGalaxyCreds.key ||
+    nextCreds !== activeGalaxyCreds.credentials;
+  if (!changed) return false;
+  const nextGalaxy = connectGalaxy({ root: nextRoot, credentials: nextCreds });
+  const nextUrl = new URL(nextGalaxy.root, env.base()).href.replace(/\/+$/, "");
+  activeGalaxyCreds = { root: nextRoot, key: nextKey, credentials: nextCreds };
+  setGalaxyTransport({
+    fetch: galaxyFetch({
+      root: nextGalaxy.root,
+      key: nextKey,
+      credentials: nextCreds,
+      maxRetryWaitMs: RETRY_BUDGET_MS,
+    }),
+    credentials: () => ({ url: nextUrl, apiKey: nextKey ?? "cookie" }),
+  });
+  clearAuthBlocked();
+  wakeAll();
+  return true;
+}
 
 let watch: ReturnType<typeof orbitWatch>;
 
@@ -190,6 +224,7 @@ const makeWatch = (pollMs?: number) =>
         });
       }
     },
+    finished: forget,
     woken,
   });
 
@@ -356,10 +391,9 @@ function current(started: { generation: number; attempt: number }) {
 
 async function open(request: OpenRequest) {
   // Once booted, a second open (the other-tab handover or credential reconnect) finds the brain
-  // here already; clear any auth pause and wake parked watches so they re-probe immediately.
+  // here already; only refresh transport and wake parked watches when Galaxy credentials changed.
   if (orbit) {
-    clearAuthBlocked();
-    wakeAll();
+    refreshGalaxyCredentials(request.config);
     return;
   }
   if (opening && !request.steal) return;
@@ -426,6 +460,11 @@ async function boot(request: OpenRequest, started: { generation: number; attempt
     const id = conversation?.id;
     const prior = id ? await shell.artifacts(id) : [];
     return { ...shell.clients(undefined), artifacts: { prior, produced: [] } };
+  };
+  activeGalaxyCreds = {
+    root: request.config.galaxy_root,
+    key: request.config.galaxy_key,
+    credentials: request.config.credentials,
   };
   orbit = bootOrbit({
     capabilities,
@@ -617,6 +656,7 @@ export async function stopOrbitWorker(): Promise<void> {
     choosing = undefined;
     held = undefined;
     readOnly = false;
+    activeGalaxyCreds = undefined;
     confirms.clear();
     queue = Promise.resolve();
   }
@@ -674,15 +714,9 @@ async function handle(data: PageMessage) {
     );
   } else if (data.type === "switch") {
     await reply(data.id, async () => {
-      await runtime!.switchModel(conversation!, data.config);
-      if (
-        data.config.galaxy_key !== undefined ||
-        data.config.galaxy_root !== undefined ||
-        data.config.credentials !== undefined
-      ) {
-        clearAuthBlocked();
-        wakeAll();
-      }
+      const result = await runtime!.switchModel(conversation!, data.config);
+      refreshGalaxyCredentials(data.config);
+      return result;
     });
   } else if (data.type === "export") {
     await reply(data.id, () => runtime!.export(conversation!, data.title));

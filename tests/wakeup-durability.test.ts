@@ -8,6 +8,7 @@ import { renderJobYaml } from "../extensions/orbit/galaxy-job-block";
 import { renderInvocationYaml } from "../extensions/orbit/notebook-writer";
 import { resetState, setNotebookPath } from "../extensions/orbit/state";
 import {
+  createMemoryLedger,
   setSubmissionLedger,
   submissionLedger,
   terminalEventKey,
@@ -20,14 +21,21 @@ import {
   startGalaxyPoller,
   stopGalaxyPoller,
 } from "../extensions/orbit/galaxy-poller";
-import { openDesktopFileSubmissionLedger } from "../extensions/orbit/session-lifecycle";
 import {
+  openDesktopFileSubmissionLedger,
+  registerSessionLifecycle,
+} from "../extensions/orbit/session-lifecycle";
+import {
+  AUTO_FOLLOW_UP_PREFIX,
+  buildResumePrompt,
   clearAutoFollowUpTurn,
   createFollowUpDelivery,
   isAutoFollowUpTurnActive,
   markAutoFollowUpTurnStart,
 } from "../extensions/orbit/auto-resume";
 import { GALAXY_OP_POLICY } from "../extensions/orbit/galaxy-op-policy";
+import { profileFromEnv, setCapabilityProfile } from "../shared/capability-profile.js";
+import { runOp } from "./galaxy-test-helpers";
 
 function jsonResp(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -83,6 +91,7 @@ describe("Track 2C: durable unattended wake-up hardening", () => {
     vi.restoreAllMocks();
     setGalaxyTransport(null);
     setSubmissionLedger(null);
+    setCapabilityProfile(null);
     clearAuthBlocked();
     clearAutoFollowUpTurn();
     resetState();
@@ -139,6 +148,121 @@ describe("Track 2C: durable unattended wake-up hardening", () => {
       startGalaxyPoller(vi.fn(), resume2);
       await pollGalaxyNow();
       expect(resume2).not.toHaveBeenCalled();
+    });
+
+    it("delivers 0 duplicates after restart following a delivered failed job event", async () => {
+      const opened1 = openDesktopFileSubmissionLedger(dir);
+      setSubmissionLedger(opened1.ledger);
+      const jobId = "a000000000000002";
+      fs.writeFileSync(nb, jobBlock(jobId));
+
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey: "test-key" }),
+        fetch: async () =>
+          jsonResp({
+            id: jobId,
+            state: "error",
+            tool_id: "fastqc",
+            exit_code: 1,
+            tool_stderr: "boom",
+            outputs: {},
+          }),
+      });
+
+      const resume1 = vi.fn();
+      startGalaxyPoller(vi.fn(), resume1);
+      await pollGalaxyNow();
+      expect(resume1).toHaveBeenCalledOnce();
+      expect(resume1.mock.calls[0][0]).toContain('"outcome": "failed"');
+
+      stopGalaxyPoller();
+      const opened2 = openDesktopFileSubmissionLedger(dir);
+      setSubmissionLedger(opened2.ledger);
+      const resume2 = vi.fn();
+      startGalaxyPoller(vi.fn(), resume2);
+      await pollGalaxyNow();
+      expect(resume2).not.toHaveBeenCalled();
+    });
+
+    it("never re-confirms or re-delivers kept delivered failing/early_fail events via settleLeftovers", async () => {
+      const opened1 = openDesktopFileSubmissionLedger(dir);
+      setSubmissionLedger(opened1.ledger);
+      const invId = "b000000000000077";
+      const attemptId = "01JATTEMPT0000000000000077";
+      const failingKey = terminalEventKey("invocation", invId, "failing");
+      const earlyKey = terminalEventKey("job", attemptId, "early_fail");
+
+      await opened1.ledger.reserve({
+        recordKey: nb,
+        kind: "invocation",
+        id: invId,
+        from: "in_progress",
+        to: "in_progress",
+        outcome: "failing",
+        label: "wf",
+        key: failingKey,
+      });
+      await opened1.ledger.confirm(nb, failingKey);
+      await opened1.ledger.reserve({
+        recordKey: nb,
+        kind: "job",
+        id: attemptId,
+        from: "in_progress",
+        to: "in_progress",
+        outcome: "early_fail",
+        label: "mapped",
+        key: earlyKey,
+      });
+      await opened1.ledger.confirm(nb, earlyKey);
+      await opened1.ledger.delivered(nb, [failingKey, earlyKey]);
+
+      // Reload from disk: reserved() must return ONLY state==="reserved" (never delivered).
+      const opened2 = openDesktopFileSubmissionLedger(dir);
+      setSubmissionLedger(opened2.ledger);
+      expect(await opened2.ledger.reserved(nb)).toEqual([]);
+      expect(await opened2.ledger.undelivered(nb)).toEqual([]);
+
+      fs.writeFileSync(
+        nb,
+        [
+          invocationBlock(invId, { status: "in_progress" }),
+          jobBlock("c100000000000001", { attemptId, historyId: "h1", status: "failed" }),
+          jobBlock("c100000000000002", { attemptId, historyId: "h1", status: "failed" }),
+          jobBlock("c100000000000003", { attemptId, historyId: "h1", status: "in_progress" }),
+        ].join("\n"),
+      );
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey: "test-key" }),
+        fetch: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === `/api/invocations/${invId}`) {
+            return jsonResp({
+              id: invId,
+              state: "scheduled",
+              workflow_id: "wf-1",
+              history_id: "h1",
+              steps: [
+                {
+                  id: "s1",
+                  order_index: 0,
+                  state: "scheduled",
+                  jobs: [
+                    { id: "wj1", state: "error", tool_id: "fastqc" },
+                    { id: "wj2", state: "running", tool_id: "fastqc" },
+                  ],
+                },
+              ],
+            });
+          }
+          return jsonResp({ id: "c100000000000003", state: "running", tool_id: "fastqc" });
+        },
+      });
+
+      const resume = vi.fn();
+      startGalaxyPoller(vi.fn(), resume);
+      const tick = await pollGalaxyNow();
+      expect(tick.transitions).toEqual([]);
+      expect(resume).not.toHaveBeenCalled();
     });
 
     it("dedupes delivered failing and early_fail alerts across restarts and settles crashed mid-flight reservations", async () => {
@@ -267,6 +391,72 @@ describe("Track 2C: durable unattended wake-up hardening", () => {
       });
       const raw = JSON.parse(fs.readFileSync(path.join(loomDir, "submission-ledger.json"), "utf8"));
       expect(raw.events[nb]).toHaveLength(1);
+    });
+
+    it("warns and resets cleanly when the ledger JSON is zero-length", () => {
+      const loomDir = path.join(dir, ".loom");
+      fs.mkdirSync(loomDir, { recursive: true });
+      fs.writeFileSync(path.join(loomDir, "submission-ledger.json"), "", "utf8");
+
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const opened = openDesktopFileSubmissionLedger(dir);
+      expect(opened.warning).toMatch(/empty|corrupt/i);
+      expect(opened.fileBacked).toBe(true);
+      expect(warnSpy).toHaveBeenCalled();
+    });
+
+    it("gates Desktop file ledger installation on files && ui !== worker and preserves host ledgers", async () => {
+      const handlers: Record<string, Array<(event: unknown, ctx: unknown) => Promise<void>>> = {};
+      const fakePi = {
+        on: (event: string, fn: (event: unknown, ctx: unknown) => Promise<void>) => {
+          (handlers[event] ??= []).push(fn);
+        },
+        sendUserMessage: vi.fn(),
+        appendEntry: vi.fn(),
+      };
+      registerSessionLifecycle(fakePi as never);
+      const fakeCtx = {
+        hasUI: false,
+        isIdle: () => true,
+        ui: { setToolsExpanded: vi.fn(), notify: vi.fn() },
+        sessionManager: { getSessionId: () => "sess-gate", getSessionFile: () => undefined },
+        mode: "print",
+      };
+
+      const prevCwd = process.cwd();
+      process.chdir(dir);
+      try {
+        // Under files: false, session_start must NOT install a file ledger or create .loom.
+        setCapabilityProfile({ ...profileFromEnv({}), files: false, ui: "terminal" });
+        for (const h of handlers.session_start ?? []) await h({}, fakeCtx);
+        expect(fs.existsSync(path.join(dir, ".loom", "submission-ledger.json"))).toBe(false);
+        stopGalaxyPoller();
+
+        // Under ui: "worker", session_start must NOT install a file ledger either.
+        setSubmissionLedger(null);
+        setCapabilityProfile({ ...profileFromEnv({}), files: true, ui: "worker" });
+        for (const h of handlers.session_start ?? []) await h({}, fakeCtx);
+        expect(fs.existsSync(path.join(dir, ".loom", "submission-ledger.json"))).toBe(false);
+        stopGalaxyPoller();
+
+        // Custom host-installed ledger (e.g. Postgres) is preserved across session_start.
+        const customHostLedger = createMemoryLedger();
+        setSubmissionLedger(customHostLedger);
+        setCapabilityProfile({ ...profileFromEnv({}), files: true, ui: "desktop" });
+        for (const h of handlers.session_start ?? []) await h({}, fakeCtx);
+        expect(submissionLedger()).toBe(customHostLedger);
+        stopGalaxyPoller();
+
+        // Without a host ledger on Desktop, session_start installs a file ledger and reuses it on re-fire.
+        setSubmissionLedger(null);
+        for (const h of handlers.session_start ?? []) await h({}, fakeCtx);
+        const installedFirst = submissionLedger();
+        for (const h of handlers.session_start ?? []) await h({}, fakeCtx);
+        expect(submissionLedger()).toBe(installedFirst);
+      } finally {
+        stopGalaxyPoller();
+        process.chdir(prevCwd);
+      }
     });
 
     it("falls back to an in-memory ledger with a visible warning when .loom is unwritable", () => {
@@ -403,9 +593,138 @@ describe("Track 2C: durable unattended wake-up hardening", () => {
       expect(tick2.authError).toMatchObject({ status: 403 });
       expect(requests).toHaveLength(countAfterFirst);
     });
+
+    it("treats HTTP 200 null from /api/users/current on a 403 probe as credential-level auth failure", async () => {
+      const jobId = "e000000000000010";
+      fs.writeFileSync(nb, jobBlock(jobId));
+
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey: "cookie" }),
+        fetch: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === "/api/users/current") return jsonResp(null, 200);
+          return jsonResp({ err_msg: "Forbidden" }, 403);
+        },
+      });
+
+      startGalaxyPoller(vi.fn(), vi.fn());
+      const tick = await pollGalaxyNow();
+      expect(tick.authError).toMatchObject({ status: 401 });
+    });
+
+    it("ignores a stale 401 from old credentials that resolves after credentials were switched", async () => {
+      const jobId = "e000000000000011";
+      fs.writeFileSync(nb, jobBlock(jobId));
+
+      let apiKey = "old-expired-key";
+      let releaseOld!: () => void;
+      const oldGate = new Promise<void>((r) => (releaseOld = r));
+
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey }),
+        fetch: async (_url, init) => {
+          const sentKey = new Headers(init.headers).get("x-api-key");
+          if (sentKey === "old-expired-key") {
+            await oldGate;
+            return jsonResp({ err_msg: "Invalid API key" }, 401);
+          }
+          return jsonResp({ id: jobId, state: "ok", tool_id: "fastqc", outputs: {} });
+        },
+      });
+
+      const resume = vi.fn();
+      startGalaxyPoller(vi.fn(), resume);
+      const firstTick = pollGalaxyNow();
+      // Wait for old request to be in flight, then swap to fresh credentials before old 401 lands.
+      await new Promise((r) => setTimeout(r, 15));
+      apiKey = "fresh-valid-key";
+      releaseOld();
+
+      const tick1 = await firstTick;
+      expect(tick1.authError).toBeUndefined();
+
+      // Next tick must NOT be auth-paused; it polls with fresh-valid-key and completes!
+      const tick2 = await pollGalaxyNow();
+      expect(tick2.authError).toBeUndefined();
+      expect(tick2.transitions.map((t) => t.id)).toEqual([jobId]);
+      expect(resume).toHaveBeenCalledOnce();
+    });
+
+    it("holds confirmed transitions on a first-401 tick and delivers with dossier once auth recovers", async () => {
+      const jobOk = "e000000000000021";
+      const jobUnauthorized = "e000000000000022";
+      fs.writeFileSync(nb, [jobBlock(jobOk), jobBlock(jobUnauthorized)].join("\n"));
+
+      let apiKey = "key-1";
+      let failSecond = true;
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey }),
+        fetch: async (url) => {
+          const p = new URL(url).pathname;
+          if (p === `/api/jobs/${jobUnauthorized}` && failSecond) {
+            return jsonResp({ err_msg: "Token expired" }, 401);
+          }
+          return jsonResp({
+            id: p.split("/").pop(),
+            state: "ok",
+            tool_id: "fastqc",
+            outputs: {},
+          });
+        },
+      });
+
+      const resume = vi.fn();
+      startGalaxyPoller(vi.fn(), resume);
+      const tick1 = await pollGalaxyNow();
+      expect(tick1.authError).toMatchObject({ status: 401 });
+      // Transition for jobOk was persisted and confirmed, but held instead of firing dossier-less.
+      expect(resume).not.toHaveBeenCalled();
+      expect((await submissionLedger().undelivered(nb)).map((e) => e.id)).toEqual([jobOk]);
+
+      // Credentials refreshed -> next tick recovers and delivers both cleanly!
+      apiKey = "key-2";
+      failSecond = false;
+      const tick2 = await pollGalaxyNow();
+      expect(tick2.authError).toBeUndefined();
+      expect(resume).toHaveBeenCalledOnce();
+      expect(tick2.transitions.map((t) => t.id).sort()).toEqual([jobOk, jobUnauthorized]);
+    });
   });
 
   describe("code-enforced no-auto-cancel", () => {
+    it("starts buildResumePrompt with AUTO_FOLLOW_UP_PREFIX so prompt and guard never drift", () => {
+      const prompt = buildResumePrompt([
+        { kind: "job", id: "j1", label: "fastqc", outcome: "failed" },
+      ]);
+      expect(prompt.startsWith(AUTO_FOLLOW_UP_PREFIX)).toBe(true);
+    });
+
+    it("refuses cancel_workflow_invocation through real tool/policy dispatch during auto follow-up and allows on user turn", async () => {
+      const seenRequests: string[] = [];
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey: "test-key" }),
+        fetch: async (url) => {
+          seenRequests.push(new URL(url).pathname);
+          return jsonResp({ id: "inv-dispatch", state: "cancelled" });
+        },
+      });
+
+      markAutoFollowUpTurnStart();
+      const refusedRes = await runOp("cancel_workflow_invocation", {
+        invocation_id: "inv-dispatch",
+      });
+      expect(refusedRes.isError).toBe(true);
+      expect(JSON.stringify(refusedRes.content)).toMatch(/cannot cancel|confirm/i);
+      expect(seenRequests).toEqual([]);
+
+      clearAutoFollowUpTurn();
+      const allowedRes = await runOp("cancel_workflow_invocation", {
+        invocation_id: "inv-dispatch",
+      });
+      expect(allowedRes.isError).toBe(false);
+      expect(seenRequests).toContain("/api/invocations/inv-dispatch");
+    });
+
     it("refuses cancel_workflow_invocation during an automatic follow-up turn and allows it on real user turns", async () => {
       const policy = GALAXY_OP_POLICY.cancel_workflow_invocation;
       expect(policy?.check).toBeTypeOf("function");
@@ -525,6 +844,112 @@ describe("Track 2C: durable unattended wake-up hardening", () => {
       const tick2 = await pollGalaxyNow();
       expect(tick2.transitions).toEqual([]);
       expect(resume).toHaveBeenCalledOnce();
+    });
+
+    it("ignores mapped cohorts belonging to a different Galaxy server", async () => {
+      const attemptId = "01JATTEMPT0000000000000088";
+      fs.writeFileSync(
+        nb,
+        [
+          jobBlock("f100000000000001", {
+            attemptId,
+            galaxyServerUrl: "https://other-galaxy.test",
+            historyId: "h-other",
+            status: "failed",
+          }),
+          jobBlock("f100000000000002", {
+            attemptId,
+            galaxyServerUrl: "https://other-galaxy.test",
+            historyId: "h-other",
+            status: "failed",
+          }),
+          jobBlock("f100000000000003", {
+            attemptId,
+            galaxyServerUrl: "https://other-galaxy.test",
+            historyId: "h-other",
+            status: "in_progress",
+          }),
+        ].join("\n"),
+      );
+
+      setGalaxyTransport({
+        credentials: () => ({ url: SERVER, apiKey: "test-key" }),
+        fetch: async () =>
+          jsonResp({ id: "f100000000000003", state: "running", tool_id: "fastqc" }),
+      });
+
+      const resume = vi.fn();
+      startGalaxyPoller(vi.fn(), resume);
+      const tick = await pollGalaxyNow();
+      expect(tick.earlyFailAlerts).toBeUndefined();
+      expect(tick.transitions).toEqual([]);
+      expect(resume).not.toHaveBeenCalled();
+    });
+
+    it("re-derives earlyFail alert context when delivering a recovered failing/early_fail event after restart", async () => {
+      const attemptId = "01JATTEMPT0000000000000066";
+      const invId = "b000000000000066";
+      const opened1 = openDesktopFileSubmissionLedger(dir);
+      setSubmissionLedger(opened1.ledger);
+
+      const earlyKey = terminalEventKey("job", attemptId, "early_fail");
+      const failingKey = terminalEventKey("invocation", invId, "failing");
+      await opened1.ledger.reserve({
+        recordKey: nb,
+        kind: "job",
+        id: attemptId,
+        from: "in_progress",
+        to: "in_progress",
+        outcome: "early_fail",
+        label: "fastqc",
+        key: earlyKey,
+      });
+      await opened1.ledger.confirm(nb, earlyKey);
+      await opened1.ledger.reserve({
+        recordKey: nb,
+        kind: "invocation",
+        id: invId,
+        from: "in_progress",
+        to: "in_progress",
+        outcome: "failing",
+        label: "RNA-seq",
+        detail: "2 job(s) failed, 3 still running",
+        key: failingKey,
+      });
+      await opened1.ledger.confirm(nb, failingKey);
+
+      fs.writeFileSync(
+        nb,
+        [
+          invocationBlock(invId, {
+            status: "in_progress",
+            totalJobs: 6,
+            completedJobs: 1,
+            failedJobs: 2,
+          }),
+          jobBlock("f200000000000001", { attemptId, historyId: "h-rec", status: "failed" }),
+          jobBlock("f200000000000002", { attemptId, historyId: "h-rec", status: "failed" }),
+          jobBlock("f200000000000003", { attemptId, historyId: "h-rec", status: "in_progress" }),
+        ].join("\n"),
+      );
+
+      // Reload from disk without active Galaxy credentials so tickJobs/checkInvocations skip,
+      // forcing deliverEvents to backfill earlyFail metadata directly from the notebook blocks.
+      const opened2 = openDesktopFileSubmissionLedger(dir);
+      setSubmissionLedger(opened2.ledger);
+      setGalaxyTransport({
+        credentials: () => ({ url: undefined, apiKey: undefined }),
+        fetch: async () => jsonResp({}),
+      });
+
+      const resume = vi.fn();
+      startGalaxyPoller(vi.fn(), resume);
+      const tick = await pollGalaxyNow();
+      expect(resume).toHaveBeenCalledOnce();
+      expect(tick.earlyFailAlerts).toHaveLength(2);
+      expect(tick.resumePrompt).toContain("[Early-fail alerts -- never auto-cancel]");
+      expect(tick.resumePrompt).toContain("cancel_workflow_invocation");
+      expect(tick.resumePrompt).toContain("h-rec");
     });
   });
 });

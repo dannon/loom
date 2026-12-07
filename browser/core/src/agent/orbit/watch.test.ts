@@ -94,7 +94,7 @@ async function setup(
   const held: ConversationId[] = [];
   const authPaused: Array<{ id: ConversationId; error: AuthPauseError }> = [];
   let bound: ConversationId | undefined;
-  const { wake, wakeAll, woken } = wakeups();
+  const { wake, wakeAll, woken, forget } = wakeups();
   const watch = orbitWatch({
     pollMs,
     authReprobeMs,
@@ -112,6 +112,7 @@ async function setup(
     settled: (_id, s) => void settled.push(s),
     held: (id) => void held.push(id),
     authPaused: (id, error) => void authPaused.push({ id, error }),
+    finished: forget,
     woken,
   });
   const registry = createRegistry();
@@ -578,6 +579,17 @@ describe("the Orbit watch under auth expiry and closed-tab recovery", () => {
     await vi.waitFor(async () => expect(await w.active()).toBe(false));
     expect(w.delivered).toEqual([["job:j1:failed"]]);
     await vi.waitFor(async () => expect(await inputs(w.conversation)).toEqual([DOSSIER_PROMPT]));
+    // Re-submitting with the exact deterministic requestId is deduplicated by pi-durable.
+    await w.conversation.submit(
+      {
+        type: "input",
+        content: DOSSIER_PROMPT,
+        requestId: `watch:${w.conversation.id}:job:j1:failed`,
+      },
+      ctx,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await inputs(w.conversation)).toEqual([DOSSIER_PROMPT]);
   });
 
   it("parks a bound watch on result.authError instead of spinning and wakes immediately on credential update", async () => {
@@ -613,38 +625,63 @@ describe("the Orbit watch under auth expiry and closed-tab recovery", () => {
     expect(w.delivered).toEqual([["job:j1:completed"]]);
   });
 
-  it("parks an unbound background watch on authError and wakes immediately on wakeAll", async () => {
+  it("parks an unbound background watch on authError without swallowing the warning until attached", async () => {
     let bgCalls = 0;
     let authBroken = true;
-    const w = await setup((_n, id) => tick(key(id)), {
-      pollMs: 5,
-      authReprobeMs: 60_000,
-      background: async () => {
-        bgCalls++;
-        if (authBroken) {
-          return { busy: true, authError: { status: 401, message: "Invalid API key" } };
-        }
-        return { busy: false };
+    const w = await setup(
+      (_n, id) =>
+        authBroken
+          ? tick(key(id), {
+              inProgress: 1,
+              authError: { status: 401, message: "Invalid API key" },
+            })
+          : tick(key(id)),
+      {
+        pollMs: 5,
+        authReprobeMs: 60_000,
+        background: async () => {
+          bgCalls++;
+          if (authBroken) {
+            return { busy: true, authError: { status: 401, message: "Invalid API key" } };
+          }
+          return { busy: false };
+        },
       },
-    });
+    );
 
     w.bind(undefined);
     await w.ensure();
     await vi.waitFor(() => expect(bgCalls).toBe(1));
     await new Promise((r) => setTimeout(r, 60));
-    // Parked on authReprobeMs, not hammering background every 5ms.
+    // Parked on authReprobeMs, not hammering background every 5ms, and NOT consuming authPaused while unshown.
     expect(bgCalls).toBe(1);
-    expect(w.authPaused).toHaveLength(1);
-    expect(w.authPaused[0].error.status).toBe(401);
+    expect(w.authPaused).toEqual([]);
 
-    // Reconnect wakes the parked background watch immediately.
-    authBroken = false;
-    w.wakeAll();
-    await vi.waitFor(() => expect(bgCalls).toBe(2));
-
+    // User attaches while auth is still broken -> warning surfaces immediately once!
     w.bind(w.conversation.id);
     w.wake(w.conversation.id);
+    await vi.waitFor(() => expect(w.authPaused).toHaveLength(1));
+    expect(w.authPaused[0].error.status).toBe(401);
+
+    // Reconnect wakes the parked bound watch immediately and completes cleanly.
+    authBroken = false;
+    w.wakeAll();
     await vi.waitFor(async () => expect(await w.active()).toBe(false));
+  });
+
+  it("cleans up wake state when a watch finishes via forget", async () => {
+    const { wakeAll, woken, forget } = wakeups();
+    const id = 21 as unknown as ConversationId;
+    const ended = new AbortController();
+    void woken(id, ended.signal);
+    ended.abort();
+    forget(id);
+    wakeAll();
+    // Since id was forgotten, wakeAll must not have queued an early wake for it.
+    let resolved = false;
+    void woken(id).then(() => (resolved = true));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(resolved).toBe(false);
   });
 
   it("wakes every parked waiter via wakeAll without spuriously double-waking", async () => {

@@ -7,7 +7,7 @@
  * alerts (`autoCancel: false`) so Orbit never cancels Galaxy runs without
  * explicit user confirmation.
  *
- * Zero external imports, zero Node builtins, zero Buffer/process globals.
+ * Zero external imports, zero Node builtins, zero Node-only globals.
  */
 
 export interface CohortJobInput {

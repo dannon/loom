@@ -30,13 +30,32 @@ import {
 import { getGalaxyConfig } from "./galaxy-api";
 import {
   createMemoryLedger,
+  hasInstalledSubmissionLedger,
   setSubmissionLedger,
+  submissionLedger,
   type LedgerState,
   type SubmissionLedger,
 } from "./submission-ledger";
 
 const LEDGER_FILENAME = "submission-ledger.json";
+const RENAME_RETRIES = 5;
 let ledgerWriteSeq = 0;
+let desktopFileLedger: { dir: string; ledger: SubmissionLedger } | null = null;
+
+function atomicRenameSync(src: string, dst: string): void {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < RENAME_RETRIES; attempt++) {
+    try {
+      fs.renameSync(src, dst);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") break;
+    }
+  }
+  throw lastErr;
+}
 
 function parsePersistedLedgerState(raw: string): LedgerState {
   const parsed: unknown = JSON.parse(raw);
@@ -90,7 +109,10 @@ export function openDesktopFileSubmissionLedger(analysisDir: string): {
   if (fs.existsSync(ledgerPath)) {
     try {
       const raw = fs.readFileSync(ledgerPath, "utf8");
-      if (raw.trim().length > 0) {
+      if (raw.trim().length === 0) {
+        console.warn("[submission-ledger] empty/corrupt ledger file, starting empty:", ledgerPath);
+        warning = `Orbit submission ledger at ${ledgerPath} was empty/corrupt and has been reset -- continuing with an empty ledger.`;
+      } else {
         state = parsePersistedLedgerState(raw);
       }
     } catch (err) {
@@ -102,16 +124,19 @@ export function openDesktopFileSubmissionLedger(analysisDir: string): {
   const persist = async (nextState: LedgerState): Promise<void> => {
     fs.mkdirSync(loomDir, { recursive: true });
     const tmpPath = `${ledgerPath}.${process.pid}.${Date.now()}.${++ledgerWriteSeq}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(nextState), "utf8");
+    let renamed = false;
     try {
-      fs.renameSync(tmpPath, ledgerPath);
-    } catch (err) {
-      try {
-        fs.unlinkSync(tmpPath);
-      } catch {
-        /* best-effort cleanup */
+      fs.writeFileSync(tmpPath, JSON.stringify(nextState), "utf8");
+      atomicRenameSync(tmpPath, ledgerPath);
+      renamed = true;
+    } finally {
+      if (!renamed) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          /* best-effort cleanup */
+        }
       }
-      throw err;
     }
   };
 
@@ -213,10 +238,24 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
 
     // Persist the submission ledger on Desktop/CLI BEFORE starting the poller so the first tick
     // settles any pre-crash reservations and dedupes delivered mid-flight alerts across restarts.
+    // Preserve any host-installed ledger (e.g., server-side Postgres) and reuse our existing file
+    // ledger instance when session_start re-fires on the same analysisDir.
     if (profile.files && profile.ui !== "worker") {
-      const opened = openDesktopFileSubmissionLedger(analysisDir);
-      setSubmissionLedger(opened.ledger);
-      if (opened.warning) toast(opened.warning, "warning");
+      const customHostLedger =
+        hasInstalledSubmissionLedger() &&
+        (!desktopFileLedger || submissionLedger() !== desktopFileLedger.ledger);
+      if (!customHostLedger) {
+        if (
+          !desktopFileLedger ||
+          desktopFileLedger.dir !== analysisDir ||
+          !hasInstalledSubmissionLedger()
+        ) {
+          const opened = openDesktopFileSubmissionLedger(analysisDir);
+          desktopFileLedger = { dir: analysisDir, ledger: opened.ledger };
+          setSubmissionLedger(opened.ledger);
+          if (opened.warning) toast(opened.warning, "warning");
+        }
+      }
     }
 
     startGalaxyPoller(toast, resumeFn);

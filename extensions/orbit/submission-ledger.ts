@@ -319,6 +319,11 @@ export function setSubmissionLedger(ledger: SubmissionLedger | null): void {
   if (ledger === null) fallback = null;
 }
 
+/** True when a shell or host explicitly installed a ledger via setSubmissionLedger. */
+export function hasInstalledSubmissionLedger(): boolean {
+  return installed !== null;
+}
+
 export function submissionLedger(): SubmissionLedger {
   if (installed) return installed;
   fallback ??= createMemoryLedger();

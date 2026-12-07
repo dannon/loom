@@ -31,6 +31,7 @@ function galaxy(
   let waiting = 0;
   let jobHold: Promise<void> | undefined;
   let jobAsked = 0;
+  let requireKey: string | undefined;
   const job = { state: "running" };
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -67,6 +68,9 @@ function galaxy(
     if (path.startsWith("/api/jobs/")) {
       jobAsked += 1;
       if (jobHold) await jobHold;
+      if (requireKey && request.headers.get("x-api-key") !== requireKey) {
+        return json({ err_msg: "Invalid API key" }, 401);
+      }
       return json({ id: JOB, state: job.state, tool_id: "cat1", history_id: "h1", outputs: {} });
     }
     return json({});
@@ -76,6 +80,9 @@ function galaxy(
     puts,
     job,
     handle,
+    setRequireKey(key: string | undefined) {
+      requireKey = key;
+    },
     get jobAsked() {
       return jobAsked;
     },
@@ -755,5 +762,45 @@ describe("the Orbit worker", { timeout: 30_000 }, () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(prompts).toHaveLength(2);
     expect(seen("settled")).toEqual([]);
+  });
+
+  it("wakes an auth-paused watch only when Galaxy credentials actually change, not on model-only switch", async () => {
+    const { fake, send, seen, prompts } = await worker(
+      [
+        () => toolCall("run_tool", { history_id: "h1", tool_id: "cat1", inputs: {} }),
+        () => text("submitted"),
+      ],
+      ["llm", "read", "write"],
+      { poll_ms: 5, galaxy_key: "old-key" },
+    );
+    send({ type: "submit", text: "run cat on it" });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 });
+
+    // Expire old-key so the watch hits 401 and parks.
+    fake.setRequireKey("new-key");
+    await vi.waitFor(
+      () =>
+        expect(
+          seen("notice").some((n) => n.level === "warning" && String(n.text).includes("HTTP 401")),
+        ).toBe(true),
+      { timeout: 10_000 },
+    );
+    const askedWhileParked = fake.jobAsked;
+
+    // A model-only switch must NOT wake the auth-paused watch.
+    send({ type: "switch", id: 91, config: { ai_model: "m2" } });
+    await vi.waitFor(() => expect(seen("reply").some((r) => r.id === 91)).toBe(true), {
+      timeout: 10_000,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(fake.jobAsked).toBe(askedWhileParked);
+
+    // Updating galaxy_key refreshes the transport, clears auth pause, and wakes the watch immediately.
+    fake.job.state = "ok";
+    send({ type: "switch", id: 92, config: { galaxy_key: "new-key" } });
+    await vi.waitFor(() => expect(seen("reply").some((r) => r.id === 92)).toBe(true), {
+      timeout: 10_000,
+    });
+    await vi.waitFor(() => expect(seen("settled")).toHaveLength(1), { timeout: 10_000 });
   });
 });
