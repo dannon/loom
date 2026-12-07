@@ -1362,7 +1362,8 @@ export function dispatchProposalAction(opts: {
     return false;
   }
   opts.showHint?.("");
-  const cmd = opts.action === "approve" ? `/approve ${opts.proposalId}` : `/revoke ${opts.proposalId}`;
+  const cmd =
+    opts.action === "approve" ? `/approve ${opts.proposalId}` : `/revoke ${opts.proposalId}`;
   opts.sendCommand(cmd);
   return true;
 }

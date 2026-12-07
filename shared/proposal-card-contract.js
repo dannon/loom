@@ -32,7 +32,10 @@ export function isProposalCardDetails(value) {
   if (!TARGET_KINDS.has(value.target.kind)) return false;
   if (!isNonEmptyString(value.target.id)) return false;
   if (!isNonEmptyString(value.target.version)) return false;
-  if (value.target.resolvedVersion !== undefined && typeof value.target.resolvedVersion !== "string") {
+  if (
+    value.target.resolvedVersion !== undefined &&
+    typeof value.target.resolvedVersion !== "string"
+  ) {
     return false;
   }
 

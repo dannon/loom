@@ -11,15 +11,8 @@ import {
   type ProposalStatusUpdate,
 } from "../shared/proposal-card-contract.js";
 import { OrbitWidgetKey, decodeJsonWidget } from "../shared/orbit-shell-contract.js";
-import {
-  registerProposalCommands,
-  type ProposalDeps,
-} from "../extensions/orbit/proposal-commands";
-import {
-  reemitNotebookIfChanged,
-  resetState,
-  setNotebookPath,
-} from "../extensions/orbit/state";
+import { registerProposalCommands, type ProposalDeps } from "../extensions/orbit/proposal-commands";
+import { reemitNotebookIfChanged, resetState, setNotebookPath } from "../extensions/orbit/state";
 import { loadSessionHistory } from "../app/src/main/session-replay";
 import {
   closeSessionRegistry,

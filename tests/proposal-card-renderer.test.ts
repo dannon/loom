@@ -6,10 +6,7 @@ import {
   renderProposalCard,
   updateProposalCardStatus,
 } from "../app/src/renderer/chat/chat-panel.js";
-import {
-  PROPOSAL_CARD_KIND,
-  type ProposalCardDetails,
-} from "../shared/proposal-card-contract.js";
+import { PROPOSAL_CARD_KIND, type ProposalCardDetails } from "../shared/proposal-card-contract.js";
 
 function makeDetails(over: Partial<ProposalCardDetails> = {}): ProposalCardDetails {
   return {
@@ -25,12 +22,8 @@ function makeDetails(over: Partial<ProposalCardDetails> = {}): ProposalCardDetai
       resolvedVersion: "0.23.4+galaxy0",
     },
     historyId: "df8fe5ddadbf3ab1",
-    inputs: [
-      { slot: "reads", src: "hdca", id: "cc11223344556677", mappedOver: true },
-    ],
-    overrides: [
-      { param: "threads", value: "4", rationale: "four cores <script>evil()</script>" },
-    ],
+    inputs: [{ slot: "reads", src: "hdca", id: "cc11223344556677", mappedOver: true }],
+    overrides: [{ param: "threads", value: "4", rationale: "four cores <script>evil()</script>" }],
     predicate: "at least 1 fastqsanger output(s)",
     formatsUnchecked: ["reads: unknown extension"],
     status: "pending",
