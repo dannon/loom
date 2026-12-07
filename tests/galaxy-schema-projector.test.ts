@@ -373,6 +373,146 @@ describe("matchesSchemaKey", () => {
     expect(aSlow.matched).toBe(true);
     expect(aSlow.inactiveBranchHint).toMatch(/cond\|nested\|mode/);
   });
+
+  it("handles conditional nested inside a repeat and custom boolean truevalue/falsevalue discriminators", () => {
+    const repeatCondTool = {
+      id: "repeat_cond_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "samples",
+          type: "repeat",
+          inputs: [
+            {
+              name: "trim",
+              type: "conditional",
+              test_param: {
+                name: "enable",
+                type: "boolean",
+                value: false,
+                truevalue: "yes_trim",
+                falsevalue: "no_trim",
+              },
+              cases: [
+                { value: "yes_trim", inputs: [{ name: "min_len", type: "integer", value: 20 }] },
+                { value: "no_trim", inputs: [] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const schema = projectToolSchema(repeatCondTool);
+
+    // Repeat index 1 enables trimming via boolean true matching truevalue "yes_trim".
+    const active = matchesSchemaKey(schema, "samples_1|trim|min_len", {
+      "samples_1|trim|enable": true,
+    });
+    expect(active.matched).toBe(true);
+    expect(active.inactiveBranchHint).toBeUndefined();
+
+    // Repeat index 2 passes custom falsevalue "no_trim" -> inactive.
+    const inactive = matchesSchemaKey(schema, "samples_2|trim|min_len", {
+      "samples_2|trim|enable": "no_trim",
+    });
+    expect(inactive.matched).toBe(true);
+    expect(inactive.inactiveBranchHint).toMatch(/samples_2\|trim\|enable/);
+
+    // Custom truevalue string also matches.
+    const activeCustom = matchesSchemaKey(schema, "samples_3|trim|min_len", {
+      "samples_3|trim|enable": "yes_trim",
+    });
+    expect(activeCustom.matched).toBe(true);
+    expect(activeCustom.inactiveBranchHint).toBeUndefined();
+  });
+
+  it("treats raw value: null on conditional test_param as unset, falling back to checked/selectedDefault and never matching literal 'null'", () => {
+    const nullDefaultsTool = {
+      id: "null_defaults_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "sel_with_selected",
+          type: "conditional",
+          test_param: {
+            name: "pick",
+            type: "select",
+            value: null,
+            options: [
+              ["First", "first", false],
+              ["Second", "second", true],
+            ],
+          },
+          cases: [
+            { value: "first", inputs: [{ name: "f_opt", type: "text" }] },
+            { value: "second", inputs: [{ name: "s_opt", type: "text" }] },
+          ],
+        },
+        {
+          name: "sel_no_selected",
+          type: "conditional",
+          test_param: {
+            name: "pick",
+            type: "select",
+            value: null,
+            options: [
+              ["Alpha", "alpha", false],
+              ["Beta", "beta", false],
+            ],
+          },
+          cases: [
+            { value: "alpha", inputs: [{ name: "a_opt", type: "text" }] },
+            { value: "beta", inputs: [{ name: "b_opt", type: "text" }] },
+          ],
+        },
+        {
+          name: "bool_checked",
+          type: "conditional",
+          test_param: { name: "flag", type: "boolean", value: null, checked: true },
+          cases: [
+            { value: "true", inputs: [{ name: "on_opt", type: "text" }] },
+            { value: "false", inputs: [{ name: "off_opt", type: "text" }] },
+          ],
+        },
+        {
+          name: "bool_unchecked",
+          type: "conditional",
+          test_param: { name: "flag", type: "boolean", value: null },
+          cases: [
+            { value: "true", inputs: [{ name: "u_on", type: "text" }] },
+            { value: "false", inputs: [{ name: "u_off", type: "text" }] },
+          ],
+        },
+      ],
+    };
+    const schema = projectToolSchema(nullDefaultsTool);
+
+    // Select with value: null falls back to selected: true option ("second").
+    expect(schema.conditionals.find((c) => c.key === "sel_with_selected")?.defaultValue).toBe(
+      "second",
+    );
+    expect(
+      matchesSchemaKey(schema, "sel_with_selected|s_opt", {}).inactiveBranchHint,
+    ).toBeUndefined();
+
+    // Select with value: null and no selected option has undefined default -> fail-open (no false inactive refusal).
+    expect(
+      schema.conditionals.find((c) => c.key === "sel_no_selected")?.defaultValue,
+    ).toBeUndefined();
+    expect(
+      matchesSchemaKey(schema, "sel_no_selected|a_opt", {}).inactiveBranchHint,
+    ).toBeUndefined();
+
+    // Boolean with value: null and checked: true falls back to true.
+    expect(schema.conditionals.find((c) => c.key === "bool_checked")?.defaultValue).toBe(true);
+    expect(matchesSchemaKey(schema, "bool_checked|on_opt", {}).inactiveBranchHint).toBeUndefined();
+
+    // Boolean with value: null and no checked has undefined default -> fail-open.
+    expect(
+      schema.conditionals.find((c) => c.key === "bool_unchecked")?.defaultValue,
+    ).toBeUndefined();
+    expect(matchesSchemaKey(schema, "bool_unchecked|u_on", {}).inactiveBranchHint).toBeUndefined();
+  });
 });
 
 describe("normalizeToolInputs", () => {
@@ -456,6 +596,68 @@ describe("normalizeToolInputs", () => {
     expect(flat).toEqual({
       "cfg|values_0|score": 10,
       "cfg|values_1|score": 20,
+    });
+  });
+
+  it("skips __current_case__ and __index__ inside nested conditionals/repeats and preserves linked/product batch wrappers", () => {
+    const nestedWithBatch = {
+      id: "nested_batch_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "cond",
+          type: "conditional",
+          test_param: { name: "mode", type: "select", value: "paired" },
+          cases: [
+            {
+              value: "paired",
+              inputs: [
+                { name: "reads", type: "data", extensions: ["fastqsanger"] },
+                { name: "mates", type: "data", extensions: ["fastqsanger"] },
+              ],
+            },
+          ],
+        },
+        {
+          name: "rep",
+          type: "repeat",
+          inputs: [{ name: "label", type: "text" }],
+        },
+      ],
+    };
+    const schema = projectToolSchema(nestedWithBatch);
+    const linkedBatch = {
+      batch: true,
+      linked: false,
+      values: [
+        { src: "hda", id: "d1" },
+        { src: "hda", id: "d2" },
+      ],
+    };
+    const productBatch = {
+      batch: true,
+      product: true,
+      values: [{ src: "hda", id: "d3" }],
+    };
+
+    const { flat, conflicts } = normalizeToolInputs(
+      {
+        cond: {
+          __current_case__: 0,
+          mode: "paired",
+          reads: linkedBatch,
+          mates: productBatch,
+        },
+        rep: [{ __index__: 0, label: "s1" }],
+      },
+      schema,
+    );
+    expect(conflicts).toEqual([]);
+    expect(flat).toEqual({
+      "cond|mode": "paired",
+      "cond|reads": linkedBatch,
+      "cond|mates": productBatch,
+      "rep_0|label": "s1",
     });
   });
 });

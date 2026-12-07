@@ -517,6 +517,13 @@ describe("preflightToolRun (Review Focus #1 & #2)", () => {
         __job_resource: {},
         "__job_resource|__job_resource__select": "no",
         __rerun_remap_job_id__: null,
+        __page__: 0,
+        __use_cached_job__: true,
+        __workflow_invocation_uuid__: "wf-uuid-1",
+        __tags: ["group:a"],
+        __input_ext: "fastqsanger",
+        "reads|__current_case__": 0,
+        "rep_0|__index__": 0,
         chromInfo: "/path/len",
         dbkey: "hg38",
         "reads|r1|__identifier__": "sample1",
@@ -526,6 +533,122 @@ describe("preflightToolRun (Review Focus #1 & #2)", () => {
     });
     expect(withTypo.ok).toBe(false);
     expect(withTypo.errors.map((e) => [e.code, e.key])).toEqual([["unknown_key", "__typo"]]);
+  });
+
+  it("refuses hda passed to data_collection, hdca datatype mismatch, and deleted hdca; warns on empty hdca", () => {
+    // hda passed to data_collection param -> collection_shape_mismatch
+    const hdaIntoCollection = preflightToolRun({
+      schema: BWA_SCHEMA,
+      inputs: { "reads|mode": "paired_col", "reads|paired_input": { src: "hda", id: "d1" } },
+      datasets: new Map([
+        [
+          datasetRefKey("hda", "d1"),
+          { id: "d1", src: "hda", state: "ok", ext: "fastqsanger", fileSize: 10 },
+        ],
+      ]),
+      datatypes: DATATYPES,
+    });
+    expect(hdaIntoCollection.ok).toBe(false);
+    expect(hdaIntoCollection.errors.some((e) => e.code === "collection_shape_mismatch")).toBe(true);
+
+    // hdca datatype mismatch -> datatype_mismatch
+    const hdcaWrongExt = preflightToolRun({
+      schema: BWA_SCHEMA,
+      inputs: { "reads|mode": "paired_col", "reads|paired_input": { src: "hdca", id: "c_bad" } },
+      datasets: new Map([
+        [
+          datasetRefKey("hdca", "c_bad"),
+          {
+            id: "c_bad",
+            src: "hdca",
+            collectionType: "paired",
+            elementCount: 2,
+            elementDatatypes: ["bam"],
+          },
+        ],
+      ]),
+      datatypes: DATATYPES,
+    });
+    expect(hdcaWrongExt.ok).toBe(false);
+    expect(hdcaWrongExt.errors.some((e) => e.code === "datatype_mismatch")).toBe(true);
+
+    // deleted hdca -> dataset_state error
+    const deletedHdca = preflightToolRun({
+      schema: BWA_SCHEMA,
+      inputs: { "reads|mode": "paired_col", "reads|paired_input": { src: "hdca", id: "c_del" } },
+      datasets: new Map([
+        [
+          datasetRefKey("hdca", "c_del"),
+          {
+            id: "c_del",
+            src: "hdca",
+            deleted: true,
+            collectionType: "paired",
+            elementCount: 2,
+            elementDatatypes: ["fastqsanger"],
+          },
+        ],
+      ]),
+      datatypes: DATATYPES,
+    });
+    expect(deletedHdca.ok).toBe(false);
+    expect(deletedHdca.errors.some((e) => e.code === "dataset_state")).toBe(true);
+
+    // empty hdca (elementCount === 0) -> non-blocking dataset_empty warning
+    const emptyHdca = preflightToolRun({
+      schema: BWA_SCHEMA,
+      inputs: { "reads|mode": "paired_col", "reads|paired_input": { src: "hdca", id: "c_empty" } },
+      datasets: new Map([
+        [
+          datasetRefKey("hdca", "c_empty"),
+          {
+            id: "c_empty",
+            src: "hdca",
+            deleted: false,
+            collectionType: "paired",
+            elementCount: 0,
+            elementDatatypes: [],
+          },
+        ],
+      ]),
+      datatypes: DATATYPES,
+    });
+    expect(emptyHdca.ok).toBe(true);
+    expect(emptyHdca.warnings.some((w) => w.code === "dataset_empty")).toBe(true);
+  });
+
+  it("does not falsely refuse inactive_branch_key when conditional test_param has value: null", () => {
+    const nullCondSchema = projectToolSchema({
+      id: "null_cond_tool",
+      version: "1.0",
+      inputs: [
+        {
+          name: "opt",
+          type: "conditional",
+          test_param: {
+            name: "kind",
+            type: "select",
+            value: null,
+            options: [
+              ["A", "a", false],
+              ["B", "b", false],
+            ],
+          },
+          cases: [
+            { value: "a", inputs: [{ name: "a_val", type: "integer" }] },
+            { value: "b", inputs: [{ name: "b_val", type: "integer" }] },
+          ],
+        },
+      ],
+    });
+    const res = preflightToolRun({
+      schema: nullCondSchema,
+      inputs: { "opt|a_val": 42 },
+      datasets: new Map(),
+      datatypes: DATATYPES,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.errors).toEqual([]);
   });
 
   it("handles real Galaxy is_dynamic select without from_data_table without false tool_data checks", () => {

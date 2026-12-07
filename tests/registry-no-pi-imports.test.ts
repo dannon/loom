@@ -56,14 +56,129 @@ export function couplingViolations(entry: string): string[] {
   return problems;
 }
 
-const BROWSER_GLOBAL_RE = /\b(Buffer|process)\b/;
+const FORBIDDEN_NODE_TOKEN_RE =
+  /node:|\bBuffer\b|\btmpdir\b|process\.env|\bcrypto\b|\brequire\s*\(/;
 
 /**
- * Stricter check for browser-safe, zero-dependency core modules: no third-party packages,
- * no Node builtins, no forbidden local modules, and no `Buffer` / `process` globals anywhere
- * in the module's local import graph.
+ * Strip `/*...*\/` block comments, `//...` line comments, and single/double-quoted string literals
+ * so prose comments mentioning forbidden Node tokens do not trigger false positives, while keeping
+ * real code (including `${...}` template expressions) intact.
  */
-export function browserCoreViolations(entry: string): string[] {
+function stripCommentsAndStrings(src: string): string {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = i + 1 < n ? src[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < n && src[i] !== quote) {
+        if (src[i] === "\\") i += 2;
+        else i++;
+      }
+      i = Math.min(n, i + 1);
+      out += '""';
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      out += " ";
+      while (i < n && src[i] !== "`") {
+        if (src[i] === "\\") {
+          i += 2;
+        } else if (src[i] === "$" && src[i + 1] === "{") {
+          i += 2;
+          let depth = 1;
+          let expr = "";
+          while (i < n && depth > 0) {
+            if (src[i] === "{") depth++;
+            else if (src[i] === "}") {
+              depth--;
+              if (depth === 0) {
+                i++;
+                break;
+              }
+            }
+            expr += src[i++];
+          }
+          out += ` ${stripCommentsAndStrings(expr)} `;
+        } else {
+          i++;
+        }
+      }
+      i = Math.min(n, i + 1);
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function stripComments(src: string): string {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = i + 1 < n ? src[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += src[i++];
+      while (i < n && src[i] !== quote) {
+        if (src[i] === "\\") {
+          out += src[i++];
+          if (i < n) out += src[i++];
+        } else {
+          out += src[i++];
+        }
+      }
+      if (i < n) out += src[i++];
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Stricter check for browser-safe, zero-dependency pure modules: no third-party packages,
+ * no Node builtins, no forbidden local modules, and no forbidden Node tokens anywhere in the
+ * local import graph (after stripping comments and string literals).
+ */
+export function browserPureViolations(
+  entry: string,
+  opts?: { followRelative?: boolean; allowExternal?: boolean },
+): string[] {
+  const followRelative = opts?.followRelative ?? true;
+  const allowExternal = opts?.allowExternal ?? false;
   const seen = new Set<string>();
   const problems: string[] = [];
   const queue = [entry];
@@ -72,11 +187,12 @@ export function browserCoreViolations(entry: string): string[] {
     if (seen.has(file)) continue;
     seen.add(file);
     const src = fs.readFileSync(file, "utf-8");
-    const globalMatch = src.match(BROWSER_GLOBAL_RE);
-    if (globalMatch) {
-      problems.push(`${path.basename(file)}: global ${globalMatch[1]}`);
+    const stripped = stripCommentsAndStrings(src);
+    const tokenMatch = stripped.match(FORBIDDEN_NODE_TOKEN_RE);
+    if (tokenMatch) {
+      problems.push(`${path.basename(file)}: token ${tokenMatch[0]}`);
     }
-    for (const m of src.matchAll(IMPORT_RE)) {
+    for (const m of stripComments(src).matchAll(IMPORT_RE)) {
       const spec = m[1] ?? m[2] ?? m[3];
       const where = `${path.basename(file)}: ${spec}`;
       if (spec.startsWith(".")) {
@@ -84,8 +200,8 @@ export function browserCoreViolations(entry: string): string[] {
         if (FORBIDDEN_LOCAL.has(path.basename(target)) && path.dirname(target) === EXT) {
           problems.push(where);
         }
-        queue.push(target);
-      } else {
+        if (followRelative) queue.push(target);
+      } else if (BUILTINS.has(spec) || !allowExternal) {
         problems.push(where);
       }
     }
@@ -107,21 +223,17 @@ describe("registry has no harness coupling", () => {
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
   });
 
-  it("holds for zero-dependency browser-safe schema projector and preflight (no builtins or Node globals)", () => {
+  it("holds for zero-dependency browser-safe schema projector and preflight (no builtins or Node tokens)", () => {
     for (const name of ["galaxy-schema-projector.ts", "galaxy-preflight.ts"]) {
       const file = path.join(EXT, name);
       expect(couplingViolations(file), name).toEqual([]);
-      expect(browserCoreViolations(file), name).toEqual([]);
+      expect(browserPureViolations(file), name).toEqual([]);
     }
   });
 
-  it("keeps galaxy-schema-cache.ts free of Node builtins and Buffer/process globals", () => {
-    const src = fs.readFileSync(path.join(EXT, "galaxy-schema-cache.ts"), "utf-8");
-    expect(src).not.toMatch(BROWSER_GLOBAL_RE);
-    const builtinImports = [...src.matchAll(IMPORT_RE)]
-      .map((m) => m[1] ?? m[2] ?? m[3])
-      .filter((spec) => BUILTINS.has(spec));
-    expect(builtinImports).toEqual([]);
+  it("keeps galaxy-schema-cache.ts free of Node builtins and forbidden Node tokens", () => {
+    const file = path.join(EXT, "galaxy-schema-cache.ts");
+    expect(browserPureViolations(file, { followRelative: false, allowExternal: true })).toEqual([]);
   });
 
   it("walks the whole graph, not just the entry file", () => {
@@ -178,6 +290,26 @@ describe("registry has no harness coupling", () => {
         "entry.ts": 'import {\n  a,\n  b,\n} from "@earendil-works/pi-coding-agent";\n',
       });
       expect(couplingViolations(entry)).toHaveLength(1);
+    });
+
+    it("browserPureViolations catches real Node tokens while ignoring comments and strings", () => {
+      const clean = graph({
+        "entry.ts":
+          '// No Buffer, process.env, crypto, tmpdir, or require("fs") here\n' +
+          "/* Also mentions node:fs in a block comment */\n" +
+          'export const note = "Buffer and process.env are forbidden";\n',
+      });
+      expect(browserPureViolations(clean)).toEqual([]);
+
+      const dirty = graph({
+        "entry.ts": 'export const raw = Buffer.from("abc");\nexport const env = process.env.X;\n',
+      });
+      expect(browserPureViolations(dirty)).toEqual(["entry.ts: token Buffer"]);
+
+      const dirtyTemplate = graph({
+        "entry.ts": "export const s = `x=${process.env.HOME}`;\n",
+      });
+      expect(browserPureViolations(dirtyTemplate)).toEqual(["entry.ts: token process.env"]);
     });
   });
 });

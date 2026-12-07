@@ -11,6 +11,7 @@ import {
   matchesSchemaKey,
   normalizeToolInputs,
   sliceSchemaForKeys,
+  type NormalizedInputsResult,
   type ProjectedParam,
   type ProjectedToolSchema,
   type SchemaSlice,
@@ -106,6 +107,13 @@ const NON_OK_WARN_STATES: ReadonlySet<string> = new Set([
 const STANDARD_STRUCTURAL_KEYS: ReadonlySet<string> = new Set([
   "__rerun_remap_job_id__",
   "__job_resource",
+  "__page__",
+  "__use_cached_job__",
+  "__workflow_invocation_uuid__",
+  "__tags",
+  "__input_ext",
+  "__current_case__",
+  "__index__",
   "chromInfo",
   "dbkey",
 ]);
@@ -126,7 +134,9 @@ export function isStandardStructuralKey(key: string): boolean {
   return (
     STANDARD_STRUCTURAL_KEYS.has(key) ||
     key.startsWith("__job_resource|") ||
-    key.endsWith("|__identifier__")
+    key.endsWith("|__identifier__") ||
+    key.endsWith("|__current_case__") ||
+    key.endsWith("|__index__")
   );
 }
 
@@ -223,7 +233,7 @@ function isConcreteDbkey(dbkey: string | null | undefined): boolean {
   return trimmed !== "" && trimmed !== "?" && trimmed.toLowerCase() !== "unspecified";
 }
 
-function coveredByUnknownParamType(schema: ProjectedToolSchema, key: string): boolean {
+export function coveredByUnknownParamType(schema: ProjectedToolSchema, key: string): boolean {
   if (schema.unknownParamTypes.length === 0) return false;
   const unknownSet = new Set(schema.unknownParamTypes);
   for (const p of schema.params) {
@@ -233,6 +243,23 @@ function coveredByUnknownParamType(schema: ProjectedToolSchema, key: string): bo
     }
   }
   return false;
+}
+
+/**
+ * Whether normalized inputs have a static shape, unknown-key, or inactive-branch error that
+ * can be diagnosed without fetching dataset/datatype/tool_data metadata.
+ */
+export function hasStaticKeyOrShapeError(
+  schema: ProjectedToolSchema,
+  normalized: NormalizedInputsResult,
+): boolean {
+  if (normalized.conflicts.length > 0) return true;
+  return Object.keys(normalized.flat).some((key) => {
+    if (isStandardStructuralKey(key)) return false;
+    const m = matchesSchemaKey(schema, key, normalized.flat);
+    if (!m.matched) return !coveredByUnknownParamType(schema, key);
+    return m.inactiveBranchHint !== undefined;
+  });
 }
 
 /**

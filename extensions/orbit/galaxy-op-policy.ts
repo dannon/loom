@@ -24,7 +24,7 @@ import {
   extractDatasetRefs,
   formatPreflightAdvisories,
   formatPreflightRefusal,
-  isStandardStructuralKey,
+  hasStaticKeyOrShapeError,
   preflightToolRun,
   type DataTableLookupResult,
   type PreflightResult,
@@ -359,21 +359,17 @@ async function preflightRunTool(
 
     // Check flat/nested conflicts and key/branch validity before fetching dataset/table metadata.
     const normalized = normalizeToolInputs(inputs, schema);
-    const hasKeyOrShapeError =
-      normalized.conflicts.length > 0 ||
-      Object.keys(normalized.flat).some((key) => {
-        if (isStandardStructuralKey(key)) return false;
-        const m = matchesSchemaKey(schema, key, normalized.flat);
-        return !m.matched || m.inactiveBranchHint !== undefined;
-      });
-
-    if (hasKeyOrShapeError) {
-      const result = preflightToolRun({ schema, inputs, datasets: new Map() });
-      const usedCacheForError = !result.ok && schemaRes.fromCache;
-      return {
-        result: usedCacheForError ? { ...result, usedCachedRefusalSource: true } : result,
-        usedCacheForError,
-      };
+    if (hasStaticKeyOrShapeError(schema, normalized)) {
+      const earlyResult = preflightToolRun({ schema, inputs, datasets: new Map() });
+      if (!earlyResult.ok) {
+        const usedCacheForError = schemaRes.fromCache;
+        return {
+          result: usedCacheForError
+            ? { ...earlyResult, usedCachedRefusalSource: true }
+            : earlyResult,
+          usedCacheForError,
+        };
+      }
     }
 
     const refs = extractDatasetRefs(normalized.flat);
@@ -814,11 +810,18 @@ export const GALAXY_OP_POLICY: Record<string, GalaxyOpPolicy> = {
         JSON.stringify(entry.raw),
         "get_tool_input_template",
       );
+      const condSlice = sliceArrayToBudget(entry.projected.conditionals, 2_500);
       return {
         ...env,
         data: {
           ...env.data,
-          conditional_branches: entry.projected.conditionals,
+          conditional_branches: condSlice.kept,
+          ...(condSlice.omitted > 0
+            ? {
+                conditional_branches_omitted: condSlice.omitted,
+                conditional_branches_pointer_hint: `Use galaxy_read_output({ outputId: ${JSON.stringify(outputId)}, pointer: "/inputs" }) to inspect all ${entry.projected.conditionals.length} conditional branches.`,
+              }
+            : {}),
           full_schema_output_id: outputId,
         },
       } as typeof env;

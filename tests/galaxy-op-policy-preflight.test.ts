@@ -4,6 +4,7 @@ import { galaxyOutputStore, setGalaxyOutputStore } from "../extensions/orbit/gal
 import { inspectOutput } from "../extensions/orbit/galaxy-output";
 import {
   fetchCachedToolSchema,
+  fetchInputDatasetFacts,
   resetGalaxySchemaCaches,
   sharedToolSchemaCache,
 } from "../extensions/orbit/galaxy-schema-cache";
@@ -633,5 +634,254 @@ describe("GALAXY_OP_POLICY preflight & schema cache (Review Focus #2)", () => {
         }),
       ]),
     );
+  });
+
+  it("does not skip dataset/datatype checks when an unknown param type subkey is present (SF2)", async () => {
+    const unknownTypeTool = {
+      id: "future_tool",
+      version: "1.0",
+      inputs: [
+        { name: "custom_future", type: "custom_future_container", optional: true },
+        { name: "reads", type: "data", extensions: ["fastqsanger"] },
+      ],
+    };
+
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/future_tool" && method === "GET") return json(unknownTypeTool);
+      if (path === "/api/datatypes/types_and_mapping") return json(DATATYPES_RESPONSE);
+      if (path === "/api/datatypes/converters") return json([]);
+      if (path === "/api/datasets/d_err") {
+        return json({ id: "d_err", state: "error", file_size: 100, extension: "fastqsanger" });
+      }
+      if (path === "/api/tools" && method === "POST")
+        return json({ jobs: [{ id: "j1" }], outputs: [] });
+      return json({}, 404);
+    });
+
+    const result = await runOp("run_tool", {
+      tool_id: "future_tool",
+      history_id: "h1",
+      inputs: {
+        "custom_future|sub": "val",
+        reads: { src: "hda", id: "d_err" },
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.message).toContain("dataset_state");
+    expect(result.structuredContent.message).toContain("d_err");
+  });
+
+  it("caps conditional_branches on get_tool_input_template so massive tools stay bounded (SF3)", async () => {
+    const hugeCondsTool = {
+      id: "huge_conds_tpl",
+      name: "Huge Conditionals",
+      version: "1.0",
+      inputs: Array.from({ length: 40 }, (_, i) => ({
+        name: `cond_${i}`,
+        type: "conditional",
+        test_param: {
+          name: `sel_${i}`,
+          type: "select",
+          value: "a",
+          options: [
+            ["A", "a", true],
+            ["B", "b", false],
+          ],
+        },
+        cases: [
+          { value: "a", inputs: [{ name: `p_a_${i}`, type: "text", value: "x" }] },
+          { value: "b", inputs: [{ name: `p_b_${i}`, type: "text", value: "y" }] },
+        ],
+      })),
+    };
+
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/huge_conds_tpl" && method === "GET") return json(hugeCondsTool);
+      return json({}, 404);
+    });
+
+    const result = await runOp("get_tool_input_template", { tool_id: "huge_conds_tpl" });
+    expect(result.isError).toBe(false);
+    const data = result.structuredContent.data as Record<string, unknown>;
+    expect(Array.isArray(data.conditional_branches)).toBe(true);
+    expect(
+      new TextEncoder().encode(JSON.stringify(data.conditional_branches)).byteLength,
+    ).toBeLessThanOrEqual(2_500);
+    expect(typeof data.conditional_branches_omitted).toBe("number");
+    expect(data.conditional_branches_omitted as number).toBeGreaterThan(0);
+    expect(typeof data.full_schema_output_id).toBe("string");
+    expect(String(data.conditional_branches_pointer_hint ?? "")).toContain(
+      data.full_schema_output_id as string,
+    );
+  });
+
+  it("refetches once on stale cached tool schema and datatype graph (both allow-on-recover and refuse-on-persist without looping)", async () => {
+    // 1) Stale cached schema: first lacks `new_param`, refetch adds it -> allows in 2 GETs.
+    let schemaGets = 0;
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/evolve_tool" && method === "GET") {
+        schemaGets++;
+        return json({
+          id: "evolve_tool",
+          version: "1.0",
+          inputs:
+            schemaGets === 1
+              ? [{ name: "old_param", type: "text" }]
+              : [
+                  { name: "old_param", type: "text" },
+                  { name: "new_param", type: "text" },
+                ],
+        });
+      }
+      return json({}, 404);
+    });
+
+    const ac = new AbortController();
+    // Warm schema cache.
+    expect(
+      await GALAXY_OP_POLICY.run_tool.check!(
+        { tool_id: "evolve_tool", inputs: { old_param: "ok" } },
+        { signal: ac.signal },
+      ),
+    ).toBeUndefined();
+    expect(schemaGets).toBe(1);
+
+    // `new_param` misses cached schema -> triggers 1 bypass-cache refetch -> now passes!
+    expect(
+      await GALAXY_OP_POLICY.run_tool.check!(
+        { tool_id: "evolve_tool", inputs: { new_param: "ok" } },
+        { signal: ac.signal },
+      ),
+    ).toBeUndefined();
+    expect(schemaGets).toBe(2);
+
+    // Still-invalid key misses cached schema -> triggers 1 bypass-cache refetch -> refuses cleanly (no infinite loop).
+    const refused = await GALAXY_OP_POLICY.run_tool.check!(
+      { tool_id: "evolve_tool", inputs: { still_bogus: "x" } },
+      { signal: ac.signal },
+    );
+    expect(refused).toMatch(/no input at "still_bogus"/);
+    expect(schemaGets).toBe(3);
+
+    // 2) Stale cached datatype graph: first lacks converter `fastqsanger.gz -> fastqsanger`, refetch adds it.
+    resetGalaxySchemaCaches();
+    let converterGets = 0;
+    let dtGets = 0;
+    recordGalaxy(({ method, path }) => {
+      if (path === "/api/tools/bwa_mem" && method === "GET") return json(BWA_TOOL);
+      if (path === "/api/datatypes/types_and_mapping") {
+        dtGets++;
+        return json(DATATYPES_RESPONSE);
+      }
+      if (path === "/api/datatypes/converters") {
+        converterGets++;
+        return json(
+          converterGets === 1 ? [] : [{ source: "fastqsanger.gz", target: "fastqsanger" }],
+        );
+      }
+      if (path === "/api/datasets/d_ok") {
+        return json({ id: "d_ok", state: "ok", file_size: 100, extension: "fastqsanger" });
+      }
+      if (path === "/api/datasets/d_gz") {
+        return json({ id: "d_gz", state: "ok", file_size: 100, extension: "fastqsanger.gz" });
+      }
+      if (path === "/api/datasets/d_bam") {
+        return json({ id: "d_bam", state: "ok", file_size: 100, extension: "bam" });
+      }
+      return json({}, 404);
+    });
+
+    // Warm datatype cache (converters=[]).
+    expect(
+      await GALAXY_OP_POLICY.run_tool.check!(
+        {
+          tool_id: "bwa_mem",
+          inputs: { "reference_source|selector": "history", reads: { src: "hda", id: "d_ok" } },
+        },
+        { signal: ac.signal },
+      ),
+    ).toBeUndefined();
+    expect(dtGets).toBe(1);
+    expect(converterGets).toBe(1);
+
+    // fastqsanger.gz fails cached graph -> triggers 1 bypass-cache refetch -> succeeds!
+    expect(
+      await GALAXY_OP_POLICY.run_tool.check!(
+        {
+          tool_id: "bwa_mem",
+          inputs: { "reference_source|selector": "history", reads: { src: "hda", id: "d_gz" } },
+        },
+        { signal: ac.signal },
+      ),
+    ).toBeUndefined();
+    expect(dtGets).toBe(2);
+    expect(converterGets).toBe(2);
+
+    // bam still fails after 1 bypass-cache refetch -> refuses cleanly (<= 1 extra fetch).
+    const dtRefused = await GALAXY_OP_POLICY.run_tool.check!(
+      {
+        tool_id: "bwa_mem",
+        inputs: { "reference_source|selector": "history", reads: { src: "hda", id: "d_bam" } },
+      },
+      { signal: ac.signal },
+    );
+    expect(dtRefused).toContain("datatype_mismatch");
+    expect(dtGets).toBe(3);
+  });
+
+  it("resolves ldda and hdca metadata through fetchInputDatasetFacts", async () => {
+    const seen = recordGalaxy(({ path, search }) => {
+      if (path === "/api/datasets/lib1" && search === "?hda_ldda=ldda") {
+        return json({
+          id: "lib1",
+          state: "ok",
+          deleted: false,
+          purged: false,
+          file_size: 4096,
+          extension: "fasta",
+          genome_build: "hg38",
+        });
+      }
+      if (path === "/api/dataset_collections/col1" && search === "?instance_type=history") {
+        return json({
+          id: "col1",
+          deleted: false,
+          collection_type: "list:paired",
+          element_count: 6,
+          elements_datatypes: ["fastqsanger"],
+          elements_states: { ok: 5, error: 1 },
+        });
+      }
+      return json({}, 404);
+    });
+
+    const { datasets, skipped } = await fetchInputDatasetFacts([
+      { key: "ref", src: "ldda", id: "lib1" },
+      { key: "reads", src: "hdca", id: "col1" },
+    ]);
+    expect(skipped).toEqual([]);
+    expect(seen.map((s) => `${s.path}${s.search}`).sort()).toEqual([
+      "/api/dataset_collections/col1?instance_type=history",
+      "/api/datasets/lib1?hda_ldda=ldda",
+    ]);
+    expect(datasets.get("ldda:lib1")).toEqual({
+      id: "lib1",
+      src: "ldda",
+      state: "ok",
+      deleted: false,
+      purged: false,
+      fileSize: 4096,
+      ext: "fasta",
+      dbkey: "hg38",
+    });
+    expect(datasets.get("hdca:col1")).toEqual({
+      id: "col1",
+      src: "hdca",
+      collectionType: "list:paired",
+      deleted: false,
+      elementCount: 6,
+      elementDatatypes: ["fastqsanger"],
+      elementErrorCount: 1,
+    });
   });
 });

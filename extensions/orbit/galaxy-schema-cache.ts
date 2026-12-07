@@ -278,7 +278,7 @@ export async function fetchCachedDatatypeGraph(opts?: {
 
 export async function fetchCachedDataTable(
   tableName: string,
-  opts?: { signal?: AbortSignal; bypassCache?: boolean; valueColumn?: string },
+  opts?: { signal?: AbortSignal; bypassCache?: boolean },
 ): Promise<{ result: DataTableLookupResult; fromCache: boolean }> {
   rethrowIfAborted(opts?.signal);
   const config = getGalaxyConfig();
@@ -289,8 +289,7 @@ export async function fetchCachedDataTable(
     };
   }
   const epoch = syncCredentials(config);
-  const colKey = opts?.valueColumn ?? "value";
-  const cacheKey = `${config.url}\0${tableName}\0${colKey}`;
+  const cacheKey = `${config.url}\0${tableName}`;
 
   if (!opts?.bypassCache) {
     const cached = dataTableCache.get(cacheKey);
@@ -327,9 +326,7 @@ export async function fetchCachedDataTable(
     valueIdx = 0;
   } else if (Array.isArray(raw.columns)) {
     const columns = raw.columns.filter((c): c is string => typeof c === "string");
-    if (opts?.valueColumn && columns.includes(opts.valueColumn)) {
-      valueIdx = columns.indexOf(opts.valueColumn);
-    } else if (columns.includes("value")) {
+    if (columns.includes("value")) {
       valueIdx = columns.indexOf("value");
     } else if (columns.length === 1) {
       valueIdx = 0;

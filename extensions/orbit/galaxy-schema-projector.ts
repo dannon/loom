@@ -298,7 +298,7 @@ function projectLeafParam(
     }
   }
 
-  let defaultValue: unknown = raw.value;
+  let defaultValue: unknown = raw.value === null ? undefined : raw.value;
   if (defaultValue === undefined && type === "boolean" && typeof raw.checked === "boolean") {
     defaultValue = raw.checked;
   }
@@ -673,7 +673,7 @@ function findActiveBranchMismatch(
       }
     }
 
-    if (!hasActual && cond && cond.defaultValue !== undefined) {
+    if (!hasActual && cond && cond.defaultValue !== undefined && cond.defaultValue !== null) {
       actual = cond.defaultValue;
       hasActual = true;
     }
@@ -781,6 +781,7 @@ export function matchesSchemaKey(
 // ── Non-destructive input normalization ──────────────────────────────────────────────────────────
 
 const DATASET_REF_SRCS: ReadonlySet<string> = new Set(["hda", "ldda", "hdca", "dce"]);
+const BATCH_WRAPPER_KEYS: ReadonlySet<string> = new Set(["values", "batch", "linked", "product"]);
 
 function isSingleDatasetRef(value: unknown): boolean {
   return (
@@ -796,7 +797,7 @@ function isDatasetRefValue(value: Row): boolean {
   if (isSingleDatasetRef(value)) return true;
   if (Array.isArray(value.values)) {
     const keys = Object.keys(value);
-    const onlyWrapperKeys = keys.every((k) => k === "values" || k === "batch");
+    const onlyWrapperKeys = keys.every((k) => BATCH_WRAPPER_KEYS.has(k));
     if (!onlyWrapperKeys) return false;
     if (value.values.length > 0) {
       return value.values.every(isSingleDatasetRef);
@@ -898,7 +899,7 @@ export function normalizeToolInputs(
 
   function walk(obj: Row, prefix: string, depth: number): void {
     for (const [k, v] of Object.entries(obj)) {
-      if (depth > 0 && k === "__index__") continue;
+      if (depth > 0 && (k === "__index__" || k === "__current_case__")) continue;
       const fullKey = prefix ? `${prefix}|${k}` : k;
       const canonicalKey = canonicalize(fullKey);
       const source: "flat" | "nested" = depth === 0 ? "flat" : "nested";
