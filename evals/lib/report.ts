@@ -15,7 +15,9 @@ const DIMENSION_ORDER: Dimension[] = ["validity", "routing", "tools", "behavior"
 export function renderLeaderboard(cells: Cell[]): string {
   const models = [
     ...new Set(
-      cells.map((c) => (c.harness && c.harness !== "orbit" ? `${c.harness}:${c.modelId}` : c.modelId)),
+      cells.map((c) =>
+        c.harness && c.harness !== "orbit" ? `${c.harness}:${c.modelId}` : c.modelId,
+      ),
     ),
   ].sort();
   const totals = new Map<string, Map<Dimension, { pass: number; total: number }>>();
@@ -67,8 +69,7 @@ export function report(runs: ScenarioRun[]): { passed: number; failed: number } 
     else failed++;
     const tag = ok ? `${GREEN}PASS${RESET}` : `${RED}FAIL${RESET}`;
     const ms = `${DIM}(${run.durationMs}ms)${RESET}`;
-    const harnessPrefix =
-      run.harness && run.harness !== "orbit" ? `${run.harness} | ` : "";
+    const harnessPrefix = run.harness && run.harness !== "orbit" ? `${run.harness} | ` : "";
     const modelTag = run.model
       ? ` ${DIM}[${harnessPrefix}${run.model.id}]${RESET}`
       : harnessPrefix

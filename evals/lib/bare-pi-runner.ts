@@ -296,7 +296,8 @@ export async function runBarePiScenario(
           resolve({
             exitCode: timedOut ? -2 : (code ?? -1),
             stdout,
-            stderr: stderr + (timedOut ? `\n[bare-pi-runner] timed out after ${timeoutMs}ms\n` : ""),
+            stderr:
+              stderr + (timedOut ? `\n[bare-pi-runner] timed out after ${timeoutMs}ms\n` : ""),
           });
         });
       },

@@ -26,11 +26,7 @@ export function writeResultsJsonl(runs: ScenarioRun[], outDir: string): string |
   const date = new Date().toISOString().slice(0, 10);
   const harnesses = [...new Set(runs.map((r) => r.harness ?? "orbit"))];
   const harnessSuffix =
-    harnesses.length === 1
-      ? harnesses[0] === "orbit"
-        ? ""
-        : `-${harnesses[0]}`
-      : "-mixed";
+    harnesses.length === 1 ? (harnesses[0] === "orbit" ? "" : `-${harnesses[0]}`) : "-mixed";
   const file = path.join(outDir, `${date}-${gitShortSha()}${harnessSuffix}.jsonl`);
 
   const lines = runs.map((r) =>

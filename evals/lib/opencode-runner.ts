@@ -87,10 +87,12 @@ export async function assertNonAdminGalaxyKey(
       if (timedOut) {
         throw new Error(
           `Galaxy non-admin key check timed out after ${timeoutMs}ms; refusing to run unsandboxed harness`,
+          { cause: err },
         );
       }
       throw new Error(
         `Galaxy non-admin key check failed (${err instanceof Error ? err.message : String(err)}); refusing to run unsandboxed harness`,
+        { cause: err },
       );
     }
 
@@ -142,7 +144,11 @@ export function resolvePinnedGalaxyMcpVersion(
   override?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const candidate = (override ?? env.ORBIT_EVAL_GALAXY_MCP_VERSION ?? DEFAULT_GALAXY_MCP_VERSION).trim();
+  const candidate = (
+    override ??
+    env.ORBIT_EVAL_GALAXY_MCP_VERSION ??
+    DEFAULT_GALAXY_MCP_VERSION
+  ).trim();
   if (!PYPI_VERSION_RE.test(candidate)) {
     throw new Error(`Invalid galaxy-mcp version '${candidate}'`);
   }
@@ -385,9 +391,7 @@ export function normalizeOpenCodeEvents(ndjson: string): AnyEvent[] {
             : "unknown";
       const toolName = normalizeOpenCodeToolName(rawToolName);
       const state =
-        part.state && typeof part.state === "object"
-          ? (part.state as Record<string, unknown>)
-          : {};
+        part.state && typeof part.state === "object" ? (part.state as Record<string, unknown>) : {};
       const args =
         state.input && typeof state.input === "object"
           ? state.input
@@ -415,8 +419,7 @@ export function normalizeOpenCodeEvents(ndjson: string): AnyEvent[] {
         openTools.delete(callId);
         const isError = status === "error" || Boolean(state.error);
         const outputRaw = isError ? (state.error ?? state.output ?? "") : (state.output ?? "");
-        const outputText =
-          typeof outputRaw === "string" ? outputRaw : JSON.stringify(outputRaw);
+        const outputText = typeof outputRaw === "string" ? outputRaw : JSON.stringify(outputRaw);
         const details =
           state.metadata && typeof state.metadata === "object"
             ? (state.metadata as Record<string, unknown>)
@@ -667,7 +670,8 @@ export async function runOpenCodeScenario(
     for (let i = 0; i < scenario.inputs.length; i++) {
       if (i > 0 && !sessionId) {
         missingSessionId = true;
-        combinedStderr += "\n[opencode-runner] cannot continue multi-turn scenario: turn 0 emitted no sessionID\n";
+        combinedStderr +=
+          "\n[opencode-runner] cannot continue multi-turn scenario: turn 0 emitted no sessionID\n";
         lastExitCode = -1;
         break;
       }

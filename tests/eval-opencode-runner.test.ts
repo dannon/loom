@@ -63,16 +63,19 @@ describe("Track 1D: non-admin Galaxy key preflight (Review Focus #7)", () => {
   });
 
   it("refuses HTTP 500, missing is_admin field, and hung endpoints via timeout", async () => {
-    const errFetch = vi.fn(async () => new Response("Internal Server Error", { status: 500 })) as unknown as typeof fetch;
+    const errFetch = vi.fn(
+      async () => new Response("Internal Server Error", { status: 500 }),
+    ) as unknown as typeof fetch;
     await expect(
       assertNonAdminGalaxyKey("https://test.galaxyproject.org/", "key-1", errFetch),
     ).rejects.toThrow(/500|failed/i);
 
-    const ambiguousFetch = vi.fn(async () =>
-      new Response(JSON.stringify({ id: "u1", username: "alice" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
+    const ambiguousFetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "u1", username: "alice" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
     ) as unknown as typeof fetch;
     await expect(
       assertNonAdminGalaxyKey("https://test.galaxyproject.org", "key-1", ambiguousFetch),
@@ -90,11 +93,12 @@ describe("Track 1D: non-admin Galaxy key preflight (Review Focus #7)", () => {
   });
 
   it("passes only when GET /api/users/current returns is_admin: false", async () => {
-    const okFetch = vi.fn(async () =>
-      new Response(JSON.stringify({ id: "u2", username: "evalbot", is_admin: false }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
+    const okFetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "u2", username: "evalbot", is_admin: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
     ) as unknown as typeof fetch;
 
     await expect(
@@ -136,7 +140,10 @@ describe("Track 1D: config parity, env isolation, and CLI flags", () => {
 
       const modelDef = (
         cfg as {
-          provider?: Record<string, { models?: Record<string, { limit?: { context?: number; output?: number } }> }>;
+          provider?: Record<
+            string,
+            { models?: Record<string, { limit?: { context?: number; output?: number } }> }
+          >;
         }
       ).provider?.tacc?.models?.["MiniMax-M2.7"];
       expect(modelDef?.limit?.context).toBe(128000);
@@ -361,11 +368,28 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
 
     // Bare-Pi mcp__galaxy__ namespace normalization
     const bareEvents = normalizeBarePiEvents([
-      { type: "tool_execution_start", toolCallId: "b1", toolName: "mcp__galaxy__update_history", args: {} },
-      { type: "tool_execution_end", toolCallId: "b1", toolName: "mcp__galaxy__update_history", isError: false, result: {} },
+      {
+        type: "tool_execution_start",
+        toolCallId: "b1",
+        toolName: "mcp__galaxy__update_history",
+        args: {},
+      },
+      {
+        type: "tool_execution_end",
+        toolCallId: "b1",
+        toolName: "mcp__galaxy__update_history",
+        isError: false,
+        result: {},
+      },
     ]);
-    expect(bareEvents[0]).toMatchObject({ toolName: "update_history", rawToolName: "mcp__galaxy__update_history" });
-    expect(bareEvents[1]).toMatchObject({ toolName: "update_history", rawToolName: "mcp__galaxy__update_history" });
+    expect(bareEvents[0]).toMatchObject({
+      toolName: "update_history",
+      rawToolName: "mcp__galaxy__update_history",
+    });
+    expect(bareEvents[1]).toMatchObject({
+      toolName: "update_history",
+      rawToolName: "mcp__galaxy__update_history",
+    });
 
     // OpenCode provider error after matching text must fail grading
     const ocErrorEvents = normalizeOpenCodeEvents(
@@ -379,7 +403,10 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
       ...runWithIncomplete,
       events: ocErrorEvents,
       exitCode: 1,
-      scenario: { ...runWithIncomplete.scenario, assertions: { chatText: { mustInclude: ["ALPHATAU"] } } },
+      scenario: {
+        ...runWithIncomplete.scenario,
+        assertions: { chatText: { mustInclude: ["ALPHATAU"] } },
+      },
     });
     expect(ocErrorFailures.some((f) => f.assertion === "run.streamIncomplete")).toBe(true);
 
@@ -388,7 +415,10 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
       [
         { type: "agent_start" },
         { type: "turn_start" },
-        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ALPHATAU" } },
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "text_delta", delta: "ALPHATAU" },
+        },
       ],
       -2,
     );
@@ -397,7 +427,10 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
       harness: "bare-pi",
       events: bareTruncated,
       exitCode: -2,
-      scenario: { ...runWithIncomplete.scenario, assertions: { chatText: { mustInclude: ["ALPHATAU"] } } },
+      scenario: {
+        ...runWithIncomplete.scenario,
+        assertions: { chatText: { mustInclude: ["ALPHATAU"] } },
+      },
     });
     expect(bareFailures.some((f) => f.assertion === "run.timeout")).toBe(true);
     expect(bareFailures.some((f) => f.assertion === "run.streamIncomplete")).toBe(true);
@@ -408,7 +441,13 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
     try {
       const makeRun = (harness: "orbit" | "opencode"): ScenarioRun => ({
         scenarioDir: "/tmp/s",
-        scenario: { name: "smoke-echo", tier: 2, requiresModel: true, inputs: ["hi"], assertions: {} },
+        scenario: {
+          name: "smoke-echo",
+          tier: 2,
+          requiresModel: true,
+          inputs: ["hi"],
+          assertions: {},
+        },
         harness,
         model: TACC_MODEL,
         exitCode: 0,
@@ -417,7 +456,14 @@ describe("Track 1D: event normalization, lifecycle parity, and failure grading",
             type: "turn_end",
             message: {
               role: "assistant",
-              usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { total: 0 } },
+              usage: {
+                input: 10,
+                output: 5,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 15,
+                cost: { total: 0 },
+              },
             },
           },
         ],
@@ -457,7 +503,9 @@ describe("Track 1D: CLI --harness parsing & orbitOnly skipping", () => {
       scenarioFilter: "galaxy-tools",
     });
 
-    expect(() => parseArgs(["--harness", "claude-code"])).toThrow(/harness|orbit|opencode|bare-pi/i);
+    expect(() => parseArgs(["--harness", "claude-code"])).toThrow(
+      /harness|orbit|opencode|bare-pi/i,
+    );
     try {
       parseArgs(["--harness", "bogus"]);
     } catch (err) {
@@ -497,8 +545,12 @@ describe("Track 1D: CLI --harness parsing & orbitOnly skipping", () => {
 
     expect(shouldSkipScenarioForHarness(orbitOnlyScenario, "orbit")).toBeNull();
     expect(shouldSkipScenarioForHarness(orbitOnlyScenario, "opencode")).toMatch(/orbitOnly/i);
-    expect(shouldSkipScenarioForHarness(activityScenario, "opencode")).toMatch(/activity\.jsonl|Orbit/i);
-    expect(shouldSkipScenarioForHarness(activityScenario, "bare-pi")).toMatch(/activity\.jsonl|Orbit/i);
+    expect(shouldSkipScenarioForHarness(activityScenario, "opencode")).toMatch(
+      /activity\.jsonl|Orbit/i,
+    );
+    expect(shouldSkipScenarioForHarness(activityScenario, "bare-pi")).toMatch(
+      /activity\.jsonl|Orbit/i,
+    );
     expect(shouldSkipScenarioForHarness(sharedScenario, "opencode")).toBeNull();
     expect(shouldSkipScenarioForHarness(sharedScenario, "bare-pi")).toBeNull();
   });
