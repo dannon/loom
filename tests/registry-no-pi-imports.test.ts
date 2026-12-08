@@ -214,7 +214,7 @@ describe("registry has no harness coupling", () => {
   });
 
   it("holds for zero-dependency browser-safe Track 3A context-trim modules", () => {
-    for (const name of ["galaxy-tool-exposure.ts"]) {
+    for (const name of ["galaxy-tool-exposure.ts", "stale-tool-results.ts"]) {
       const file = path.join(EXT, name);
       expect(couplingViolations(file), name).toEqual([]);
       expect(browserPureViolations(file), name).toEqual([]);

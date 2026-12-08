@@ -68,6 +68,7 @@ import {
 } from "../../shared/prompt-blocks.js";
 import { galaxyToolFamily } from "./galaxy-tool-source";
 import { isCompactContextWindow } from "./galaxy-tool-exposure";
+import { clearStaleToolResults } from "./stale-tool-results";
 import {
   buildReproductionLessonsContext,
   ORBIT_LESSONS_CONTEXT_TYPE,
@@ -1092,8 +1093,8 @@ export function setupContextInjection(pi: ExtensionAPI): void {
   // message rebuilt before every LLM call. Keeps it current without busting the
   // cached system prompt; convertToLlm renders a role:"custom" message as a user
   // text message, so the model still sees current project state each turn.
-  pi.on("context", async (event) => {
-    const messages = event.messages.filter(
+  pi.on("context", async (event, ctx) => {
+    const filtered = event.messages.filter(
       (m) =>
         !(
           m.role === "custom" &&
@@ -1102,6 +1103,9 @@ export function setupContextInjection(pi: ExtensionAPI): void {
             m.customType === ORBIT_LESSONS_CONTEXT_TYPE)
         ),
     );
+    const { messages } = clearStaleToolResults(filtered, {
+      contextWindowTokens: ctx?.model?.contextWindow,
+    });
 
     // Insert project-data messages just BEFORE the current user turn rather
     // than at the very end. This content is agent-writable or arrives with the
