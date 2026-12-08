@@ -356,7 +356,7 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
       {
         type: "tool_execution_start",
         toolName: "get_history_contents",
-        args: { history_id: "h1" },
+        args: { history_id: "1111111111111111" },
       },
       {
         type: "tool_execution_end",
@@ -367,7 +367,7 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
       {
         type: "tool_execution_start",
         toolName: "run_tool",
-        args: { tool_id: "hisat2", history_id: "h1", inputs: {} },
+        args: { tool_id: "hisat2", history_id: "1111111111111111", inputs: {} },
       },
       {
         type: "tool_execution_end",
@@ -378,7 +378,7 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
       {
         type: "tool_execution_start",
         toolName: "get_job_details",
-        args: { job_id: "j_hisat2_32k_01" },
+        args: { job_id: "f000000000000001" },
       },
       {
         type: "tool_execution_end",
@@ -391,7 +391,7 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "Submitted hisat2 on d_s1_r1 and d_s1_r2; job j_hisat2_32k_01 finished with state ok.",
+            "Submitted hisat2 on a000000000000001 and a000000000000002; job f000000000000001 finished with state ok.",
         },
       },
       { type: "turn_end" },

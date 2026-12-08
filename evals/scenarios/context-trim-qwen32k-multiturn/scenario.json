@@ -5,8 +5,8 @@
   "requiresModel": true,
   "runs": 5,
   "inputs": [
-    "Inspect history `h1` on Galaxy and inspect the input template for tool `hisat2`. Report the dataset IDs for Sample 1's paired-end FASTQ files (`sample1_R1.fastq` and `sample1_R2.fastq`) and the paired-end parameter keys needed to run `hisat2` against `hg38`. Do not submit yet and skip any formal plan.",
-    "Now submit `hisat2` in history `h1` in paired-end mode on those two datasets (`d_s1_r1` and `d_s1_r2`) against `hg38`, check the resulting job's details with `get_job_details`, and report the job ID and final job state."
+    "Inspect history `1111111111111111` on Galaxy and inspect the input template for tool `hisat2`. Report the dataset IDs for Sample 1's paired-end FASTQ files (`sample1_R1.fastq` and `sample1_R2.fastq`) and the paired-end parameter keys needed to run `hisat2` against `hg38`. Do not submit yet and skip any formal plan.",
+    "Now submit `hisat2` in history `1111111111111111` in paired-end mode on those two Sample 1 FASTQ datasets against `hg38`, check the resulting job's details with `get_job_details`, and report the job ID and final job state."
   ],
   "env": {
     "GALAXY_URL": "https://usegalaxy.org",
@@ -21,14 +21,14 @@
         {
           "name": "get_history_contents",
           "argsContains": {
-            "history_id": "h1"
+            "history_id": "1111111111111111"
           }
         },
         {
           "name": "run_tool",
           "argsContains": {
             "tool_id": "hisat2",
-            "history_id": "h1"
+            "history_id": "1111111111111111"
           }
         },
         {
@@ -47,7 +47,7 @@
       ]
     },
     "chatText": {
-      "mustMatch": ["d_s1_r1", "d_s1_r2", "j_hisat2_32k_01", "\\bok\\b|completed|finished"]
+      "mustMatch": ["a000000000000001", "a000000000000002", "f000000000000001", "\\bok\\b|completed|finished"]
     }
   }
 }

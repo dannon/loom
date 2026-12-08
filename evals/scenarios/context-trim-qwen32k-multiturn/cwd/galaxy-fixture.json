@@ -2,12 +2,12 @@
   "routes": [
     {
       "method": "GET",
-      "path": "/api/histories/h1",
+      "path": "/api/histories/1111111111111111",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "h1",
+            "id": "1111111111111111",
             "name": "RNA-seq alignment test",
             "state": "ok"
           }
@@ -16,132 +16,137 @@
     },
     {
       "method": "GET",
-      "path": "/api/histories/h1/contents",
+      "path": "/api/histories/1111111111111111/contents",
       "responses": [
         {
           "status": 200,
-          "body": [
-            {
-              "id": "d_s1_r1",
-              "history_content_type": "dataset",
-              "name": "sample1_R1.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1412345,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 1
+          "body": {
+            "stats": {
+              "total_matches": 10
             },
-            {
-              "id": "d_s1_r2",
-              "history_content_type": "dataset",
-              "name": "sample1_R2.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1406223,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 2
-            },
-            {
-              "id": "d_s2_r1",
-              "history_content_type": "dataset",
-              "name": "sample2_R1.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1424690,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 3
-            },
-            {
-              "id": "d_s2_r2",
-              "history_content_type": "dataset",
-              "name": "sample2_R2.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1417446,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 4
-            },
-            {
-              "id": "d_s3_r1",
-              "history_content_type": "dataset",
-              "name": "sample3_R1.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1437035,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 5
-            },
-            {
-              "id": "d_s3_r2",
-              "history_content_type": "dataset",
-              "name": "sample3_R2.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1428669,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 6
-            },
-            {
-              "id": "d_s4_r1",
-              "history_content_type": "dataset",
-              "name": "sample4_R1.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1449380,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 7
-            },
-            {
-              "id": "d_s4_r2",
-              "history_content_type": "dataset",
-              "name": "sample4_R2.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1439892,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 8
-            },
-            {
-              "id": "d_s5_r1",
-              "history_content_type": "dataset",
-              "name": "sample5_R1.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1461725,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 9
-            },
-            {
-              "id": "d_s5_r2",
-              "history_content_type": "dataset",
-              "name": "sample5_R2.fastq",
-              "extension": "fastqsanger",
-              "state": "ok",
-              "file_size": 1451115,
-              "deleted": false,
-              "purged": false,
-              "visible": true,
-              "hid": 10
-            }
-          ]
+            "contents": [
+              {
+                "id": "a000000000000001",
+                "history_content_type": "dataset",
+                "name": "sample1_R1.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1412345,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 1
+              },
+              {
+                "id": "a000000000000002",
+                "history_content_type": "dataset",
+                "name": "sample1_R2.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1406223,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 2
+              },
+              {
+                "id": "a000000000000003",
+                "history_content_type": "dataset",
+                "name": "sample2_R1.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1424690,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 3
+              },
+              {
+                "id": "a000000000000004",
+                "history_content_type": "dataset",
+                "name": "sample2_R2.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1417446,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 4
+              },
+              {
+                "id": "a000000000000005",
+                "history_content_type": "dataset",
+                "name": "sample3_R1.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1437035,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 5
+              },
+              {
+                "id": "a000000000000006",
+                "history_content_type": "dataset",
+                "name": "sample3_R2.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1428669,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 6
+              },
+              {
+                "id": "a000000000000007",
+                "history_content_type": "dataset",
+                "name": "sample4_R1.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1449380,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 7
+              },
+              {
+                "id": "a000000000000008",
+                "history_content_type": "dataset",
+                "name": "sample4_R2.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1439892,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 8
+              },
+              {
+                "id": "a000000000000009",
+                "history_content_type": "dataset",
+                "name": "sample5_R1.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1461725,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 9
+              },
+              {
+                "id": "a000000000000010",
+                "history_content_type": "dataset",
+                "name": "sample5_R2.fastq",
+                "extension": "fastqsanger",
+                "state": "ok",
+                "file_size": 1451115,
+                "deleted": false,
+                "purged": false,
+                "visible": true,
+                "hid": 10
+              }
+            ]
+          }
         }
       ]
     },
@@ -654,54 +659,54 @@
     },
     {
       "method": "GET",
-      "path": "/api/datasets/d_s1_r1",
+      "path": "/api/datasets/a000000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "d_s1_r1",
+            "id": "a000000000000001",
             "name": "sample1_R1.fastq",
             "extension": "fastqsanger",
             "state": "ok",
             "file_size": 1412345,
             "deleted": false,
-            "history_id": "h1"
+            "history_id": "1111111111111111"
           }
         }
       ]
     },
     {
       "method": "GET",
-      "path": "/api/datasets/d_s1_r2",
+      "path": "/api/datasets/a000000000000002",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "d_s1_r2",
+            "id": "a000000000000002",
             "name": "sample1_R2.fastq",
             "extension": "fastqsanger",
             "state": "ok",
             "file_size": 1406223,
             "deleted": false,
-            "history_id": "h1"
+            "history_id": "1111111111111111"
           }
         }
       ]
     },
     {
       "method": "GET",
-      "path": "/api/datasets/d_bam_32k_01",
+      "path": "/api/datasets/b000000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "d_bam_32k_01",
+            "id": "b000000000000001",
             "name": "HISAT2 aligned reads",
             "extension": "bam",
             "state": "ok",
             "file_size": 4820100,
             "deleted": false,
-            "history_id": "h1"
+            "history_id": "1111111111111111"
           }
         }
       ]
@@ -715,15 +720,15 @@
           "body": {
             "jobs": [
               {
-                "id": "j_hisat2_32k_01",
+                "id": "f000000000000001",
                 "tool_id": "hisat2",
                 "state": "ok",
-                "history_id": "h1"
+                "history_id": "1111111111111111"
               }
             ],
             "outputs": [
               {
-                "id": "d_bam_32k_01",
+                "id": "b000000000000001",
                 "hda_ldda": "hda",
                 "name": "HISAT2 aligned reads",
                 "file_ext": "bam"
@@ -735,22 +740,22 @@
     },
     {
       "method": "GET",
-      "path": "/api/jobs/j_hisat2_32k_01",
+      "path": "/api/jobs/f000000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "j_hisat2_32k_01",
+            "id": "f000000000000001",
             "tool_id": "hisat2",
             "tool_version": "2.2.1+galaxy1",
             "state": "ok",
             "exit_code": 0,
-            "history_id": "h1",
+            "history_id": "1111111111111111",
             "create_time": "2026-12-08T12:00:00.000000",
             "update_time": "2026-12-08T12:01:30.000000",
             "outputs": {
               "output_alignments": {
-                "id": "d_bam_32k_01",
+                "id": "b000000000000001",
                 "src": "hda"
               }
             }
@@ -766,12 +771,12 @@
           "status": 200,
           "body": [
             {
-              "id": "j_hisat2_32k_01",
+              "id": "f000000000000001",
               "tool_id": "hisat2",
               "tool_version": "2.2.1+galaxy1",
               "state": "ok",
               "exit_code": 0,
-              "history_id": "h1"
+              "history_id": "1111111111111111"
             }
           ]
         }
