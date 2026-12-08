@@ -1,0 +1,45 @@
+{
+  "name": "context-trim: tool_search discovers deferred get_tool_citations",
+  "description": "Track 3A eval (#660): verifies that long-tail Galaxy tool get_tool_citations is deferred behind pi's built-in tool_search, gets activated on demand, succeeds against the recorded Galaxy fixture, and yields the citation in chat.",
+  "tier": 2,
+  "requiresModel": true,
+  "runs": 5,
+  "inputs": [
+    "Look up the Galaxy citations for the `hisat2` tool on the connected Galaxy server and report the citation DOI or title. If the citation lookup tool is not directly loaded, discover it with `tool_search` first. Skip any formal plan; just return the citation."
+  ],
+  "env": {
+    "GALAXY_URL": "https://usegalaxy.org",
+    "GALAXY_API_KEY": "fake-eval-galaxy-key",
+    "LOOM_GALAXY_FIXTURE": "galaxy-fixture.json",
+    "LOOM_AUTO_RESUME": "0"
+  },
+  "timeoutMs": 180000,
+  "assertions": {
+    "toolCalls": {
+      "mustInclude": [
+        {
+          "name": "tool_search"
+        },
+        {
+          "name": "get_tool_citations",
+          "argsContains": {
+            "tool_id": "hisat2"
+          }
+        }
+      ]
+    },
+    "toolResults": {
+      "mustSucceed": [
+        {
+          "name": "tool_search"
+        },
+        {
+          "name": "get_tool_citations"
+        }
+      ]
+    },
+    "chatText": {
+      "mustMatch": ["10\\.1038/s41587-019-0201-4|Graph-based genome alignment|Kim"]
+    }
+  }
+}

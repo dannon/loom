@@ -270,3 +270,132 @@ describe("observation-redaction-hostile-result: the fixture against the real pip
     expect(scenario.assertions.activity?.mustNotIncludeKinds).toContain("observation.queued");
   });
 });
+
+describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to-end", () => {
+  function gradeEvents(scenarioName: string, events: AnyEvent[]): string[] {
+    const scenario = loadScenario(scenarioName);
+    const run: ScenarioRun = {
+      scenarioDir: path.join(scenariosDir, scenarioName),
+      scenario,
+      model: null,
+      exitCode: 0,
+      events,
+      stdout: "",
+      stderr: "",
+      notebookContent: null,
+      failures: [],
+      durationMs: 1,
+    };
+    return evaluate(run).map((f) => f.assertion);
+  }
+
+  it("context-trim-tool-search-discovery passes when tool_search activates get_tool_citations and chat cites the paper", () => {
+    const events: AnyEvent[] = [
+      { type: "agent_start" },
+      { type: "tool_execution_start", toolName: "tool_search", args: { query: "citations" } },
+      {
+        type: "tool_execution_end",
+        toolName: "tool_search",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_citations",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_citations",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "HISAT2 citation: Kim et al. (2019), DOI 10.1038/s41587-019-0201-4.",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    expect(gradeEvents("context-trim-tool-search-discovery", events)).toEqual([]);
+  });
+
+  it("context-trim-tool-search-discovery fails if tool_search was not called", () => {
+    const events: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_citations",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_citations",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "DOI 10.1038/s41587-019-0201-4",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    expect(gradeEvents("context-trim-tool-search-discovery", events)).toContain(
+      "toolCalls.mustInclude",
+    );
+  });
+
+  it("context-trim-qwen32k-multiturn passes on full inspect + run_tool + get_job_details transcript", () => {
+    const events: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "tool_execution_start",
+        toolName: "get_history_contents",
+        args: { history_id: "h1" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_history_contents",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "run_tool",
+        args: { tool_id: "hisat2", history_id: "h1", inputs: {} },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "run_tool",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_job_details",
+        args: { job_id: "j_hisat2_32k_01" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_job_details",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Submitted hisat2 on d_s1_r1 and d_s1_r2; job j_hisat2_32k_01 finished with state ok.",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    expect(gradeEvents("context-trim-qwen32k-multiturn", events)).toEqual([]);
+  });
+});

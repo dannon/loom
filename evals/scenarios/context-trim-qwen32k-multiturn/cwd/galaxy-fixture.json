@@ -1,0 +1,781 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/histories/h1",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "h1",
+            "name": "RNA-seq alignment test",
+            "state": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/h1/contents",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "d_s1_r1",
+              "history_content_type": "dataset",
+              "name": "sample1_R1.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1412345,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 1
+            },
+            {
+              "id": "d_s1_r2",
+              "history_content_type": "dataset",
+              "name": "sample1_R2.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1406223,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 2
+            },
+            {
+              "id": "d_s2_r1",
+              "history_content_type": "dataset",
+              "name": "sample2_R1.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1424690,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 3
+            },
+            {
+              "id": "d_s2_r2",
+              "history_content_type": "dataset",
+              "name": "sample2_R2.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1417446,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 4
+            },
+            {
+              "id": "d_s3_r1",
+              "history_content_type": "dataset",
+              "name": "sample3_R1.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1437035,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 5
+            },
+            {
+              "id": "d_s3_r2",
+              "history_content_type": "dataset",
+              "name": "sample3_R2.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1428669,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 6
+            },
+            {
+              "id": "d_s4_r1",
+              "history_content_type": "dataset",
+              "name": "sample4_R1.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1449380,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 7
+            },
+            {
+              "id": "d_s4_r2",
+              "history_content_type": "dataset",
+              "name": "sample4_R2.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1439892,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 8
+            },
+            {
+              "id": "d_s5_r1",
+              "history_content_type": "dataset",
+              "name": "sample5_R1.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1461725,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 9
+            },
+            {
+              "id": "d_s5_r2",
+              "history_content_type": "dataset",
+              "name": "sample5_R2.fastq",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "file_size": 1451115,
+              "deleted": false,
+              "purged": false,
+              "visible": true,
+              "hid": 10
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/hisat2",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "hisat2",
+            "name": "HISAT2",
+            "version": "2.2.1+galaxy1",
+            "description": "A fast and sensitive alignment program",
+            "inputs": [
+              {
+                "name": "reference_genome",
+                "type": "conditional",
+                "test_param": {
+                  "name": "source",
+                  "type": "select",
+                  "label": "Source for the reference genome",
+                  "value": "indexed",
+                  "options": [
+                    [
+                      "Use a built-in genome",
+                      "indexed",
+                      true
+                    ],
+                    [
+                      "Use a genome from history",
+                      "history",
+                      false
+                    ]
+                  ]
+                },
+                "cases": [
+                  {
+                    "value": "indexed",
+                    "inputs": [
+                      {
+                        "name": "index",
+                        "type": "select",
+                        "label": "Select a reference genome",
+                        "value": "hg38",
+                        "optional": false,
+                        "options": [
+                          [
+                            "Human (hg38)",
+                            "hg38",
+                            true
+                          ],
+                          [
+                            "Mouse (mm10)",
+                            "mm10",
+                            false
+                          ]
+                        ],
+                        "data_table": "hisat2_indexes"
+                      }
+                    ]
+                  },
+                  {
+                    "value": "history",
+                    "inputs": [
+                      {
+                        "name": "history_item",
+                        "type": "data",
+                        "label": "Select the reference genome",
+                        "extensions": [
+                          "fasta"
+                        ],
+                        "optional": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "library",
+                "type": "conditional",
+                "test_param": {
+                  "name": "type",
+                  "type": "select",
+                  "label": "Single-end or paired-end reads?",
+                  "value": "single",
+                  "options": [
+                    [
+                      "Individual unpaired reads",
+                      "single",
+                      true
+                    ],
+                    [
+                      "Individual paired-end reads",
+                      "paired",
+                      false
+                    ]
+                  ]
+                },
+                "cases": [
+                  {
+                    "value": "single",
+                    "inputs": [
+                      {
+                        "name": "input_1",
+                        "type": "data",
+                        "label": "FASTA/Q file",
+                        "extensions": [
+                          "fastqsanger",
+                          "fastqsanger.gz",
+                          "fastq"
+                        ],
+                        "optional": false
+                      }
+                    ]
+                  },
+                  {
+                    "value": "paired",
+                    "inputs": [
+                      {
+                        "name": "input_1",
+                        "type": "data",
+                        "label": "Forward reads (R1)",
+                        "extensions": [
+                          "fastqsanger",
+                          "fastqsanger.gz",
+                          "fastq"
+                        ],
+                        "optional": false
+                      },
+                      {
+                        "name": "input_2",
+                        "type": "data",
+                        "label": "Reverse reads (R2)",
+                        "extensions": [
+                          "fastqsanger",
+                          "fastqsanger.gz",
+                          "fastq"
+                        ],
+                        "optional": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "adv",
+                "type": "section",
+                "title": "Advanced options",
+                "expanded": false,
+                "inputs": [
+                  {
+                    "name": "opt_param_1",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 1",
+                    "help": "Fine-tuning option 1 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 1,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-1"
+                  },
+                  {
+                    "name": "opt_param_2",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 2",
+                    "help": "Fine-tuning option 2 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 2,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-2"
+                  },
+                  {
+                    "name": "opt_param_3",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 3",
+                    "help": "Fine-tuning option 3 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 3,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-3"
+                  },
+                  {
+                    "name": "opt_param_4",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 4",
+                    "help": "Fine-tuning option 4 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 4,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-4"
+                  },
+                  {
+                    "name": "opt_param_5",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 5",
+                    "help": "Fine-tuning option 5 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 5,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-5"
+                  },
+                  {
+                    "name": "opt_param_6",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 6",
+                    "help": "Fine-tuning option 6 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 6,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-6"
+                  },
+                  {
+                    "name": "opt_param_7",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 7",
+                    "help": "Fine-tuning option 7 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 7,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-7"
+                  },
+                  {
+                    "name": "opt_param_8",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 8",
+                    "help": "Fine-tuning option 8 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 8,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-8"
+                  },
+                  {
+                    "name": "opt_param_9",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 9",
+                    "help": "Fine-tuning option 9 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 9,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-9"
+                  },
+                  {
+                    "name": "opt_param_10",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 10",
+                    "help": "Fine-tuning option 10 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 10,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-10"
+                  },
+                  {
+                    "name": "opt_param_11",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 11",
+                    "help": "Fine-tuning option 11 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 11,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-11"
+                  },
+                  {
+                    "name": "opt_param_12",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 12",
+                    "help": "Fine-tuning option 12 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 12,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-12"
+                  },
+                  {
+                    "name": "opt_param_13",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 13",
+                    "help": "Fine-tuning option 13 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 13,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-13"
+                  },
+                  {
+                    "name": "opt_param_14",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 14",
+                    "help": "Fine-tuning option 14 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 14,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-14"
+                  },
+                  {
+                    "name": "opt_param_15",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 15",
+                    "help": "Fine-tuning option 15 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 15,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-15"
+                  },
+                  {
+                    "name": "opt_param_16",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 16",
+                    "help": "Fine-tuning option 16 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 16,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-16"
+                  },
+                  {
+                    "name": "opt_param_17",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 17",
+                    "help": "Fine-tuning option 17 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 17,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-17"
+                  },
+                  {
+                    "name": "opt_param_18",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 18",
+                    "help": "Fine-tuning option 18 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 18,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-18"
+                  },
+                  {
+                    "name": "opt_param_19",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 19",
+                    "help": "Fine-tuning option 19 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 19,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-19"
+                  },
+                  {
+                    "name": "opt_param_20",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 20",
+                    "help": "Fine-tuning option 20 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 20,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-20"
+                  },
+                  {
+                    "name": "opt_param_21",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 21",
+                    "help": "Fine-tuning option 21 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 21,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-21"
+                  },
+                  {
+                    "name": "opt_param_22",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 22",
+                    "help": "Fine-tuning option 22 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 22,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-22"
+                  },
+                  {
+                    "name": "opt_param_23",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 23",
+                    "help": "Fine-tuning option 23 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 23,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-23"
+                  },
+                  {
+                    "name": "opt_param_24",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 24",
+                    "help": "Fine-tuning option 24 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 24,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-24"
+                  },
+                  {
+                    "name": "opt_param_25",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 25",
+                    "help": "Fine-tuning option 25 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 25,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-25"
+                  },
+                  {
+                    "name": "opt_param_26",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 26",
+                    "help": "Fine-tuning option 26 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 26,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-26"
+                  },
+                  {
+                    "name": "opt_param_27",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 27",
+                    "help": "Fine-tuning option 27 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 27,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-27"
+                  },
+                  {
+                    "name": "opt_param_28",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 28",
+                    "help": "Fine-tuning option 28 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 28,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-28"
+                  },
+                  {
+                    "name": "opt_param_29",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 29",
+                    "help": "Fine-tuning option 29 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 29,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-29"
+                  },
+                  {
+                    "name": "opt_param_30",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 30",
+                    "help": "Fine-tuning option 30 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 30,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-30"
+                  },
+                  {
+                    "name": "opt_param_31",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 31",
+                    "help": "Fine-tuning option 31 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 31,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-31"
+                  },
+                  {
+                    "name": "opt_param_32",
+                    "type": "integer",
+                    "label": "Advanced alignment parameter 32",
+                    "help": "Fine-tuning option 32 controlling spliced alignment scoring, seed extension, and reporting thresholds for HISAT2.",
+                    "value": 32,
+                    "optional": true,
+                    "min": 0,
+                    "max": 1000,
+                    "argument": "--opt-param-32"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d_s1_r1",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d_s1_r1",
+            "name": "sample1_R1.fastq",
+            "extension": "fastqsanger",
+            "state": "ok",
+            "file_size": 1412345,
+            "deleted": false,
+            "history_id": "h1"
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d_s1_r2",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d_s1_r2",
+            "name": "sample1_R2.fastq",
+            "extension": "fastqsanger",
+            "state": "ok",
+            "file_size": 1406223,
+            "deleted": false,
+            "history_id": "h1"
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/d_bam_32k_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "d_bam_32k_01",
+            "name": "HISAT2 aligned reads",
+            "extension": "bam",
+            "state": "ok",
+            "file_size": 4820100,
+            "deleted": false,
+            "history_id": "h1"
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/tools",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "jobs": [
+              {
+                "id": "j_hisat2_32k_01",
+                "tool_id": "hisat2",
+                "state": "ok",
+                "history_id": "h1"
+              }
+            ],
+            "outputs": [
+              {
+                "id": "d_bam_32k_01",
+                "hda_ldda": "hda",
+                "name": "HISAT2 aligned reads",
+                "file_ext": "bam"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/j_hisat2_32k_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "j_hisat2_32k_01",
+            "tool_id": "hisat2",
+            "tool_version": "2.2.1+galaxy1",
+            "state": "ok",
+            "exit_code": 0,
+            "history_id": "h1",
+            "create_time": "2026-12-08T12:00:00.000000",
+            "update_time": "2026-12-08T12:01:30.000000",
+            "outputs": {
+              "output_alignments": {
+                "id": "d_bam_32k_01",
+                "src": "hda"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "j_hisat2_32k_01",
+              "tool_id": "hisat2",
+              "tool_version": "2.2.1+galaxy1",
+              "state": "ok",
+              "exit_code": 0,
+              "history_id": "h1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

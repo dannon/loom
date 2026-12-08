@@ -223,6 +223,17 @@ Nothing in the script is trusted: it is the model. Combine it with
 recorded run to verify; the `gate-scripted-*` scenarios do that to produce the
 `evidence.decision` rows `docs/evidence-gate-audit.md` adjudicates.
 
+## Context-trim and 32K multi-turn scenarios (`context-trim-*`)
+
+The `context-trim-*` scenarios use recorded `LOOM_GALAXY_FIXTURE` routes (no live Galaxy server needed) to verify fixed-context tool deferral and 32K model operation (`#660`):
+
+- `context-trim-tool-search-discovery`: asks for a deferred long-tail Galaxy tool (`get_tool_citations`), verifying `tool_search` discovers and activates it on demand.
+- `context-trim-qwen32k-multiturn`: two-turn workflow inspecting a 10-dataset history and ~11 KiB `hisat2` schema, submitting `run_tool`, and checking `get_job_details` to verify 32K models (`tacc:qwen3-32b`) complete with zero context-overflow errors.
+
+```bash
+npm run evals -- context-trim --model tacc:qwen3-32b,tacc:gemma-4-31b,tacc:minimax-m2.7
+```
+
 ## Out of scope (for now)
 
 LLM-judge plan-_quality_ scoring (the same scenarios with a rubric pass),

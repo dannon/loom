@@ -1,0 +1,53 @@
+{
+  "name": "context-trim: 32K multi-turn Galaxy inspect, submit, and verify",
+  "description": "Track 3A pre-merge 32K gate (#660): two-turn Galaxy workflow that inspects a 10-dataset history and a ~11 KiB HISAT2 schema with nested conditionals, then submits paired-end alignment on Sample 1 against hg38 and checks the resulting job status. Verifies 32K models like tacc:qwen3-32b complete with zero context-overflow errors.",
+  "tier": 2,
+  "requiresModel": true,
+  "runs": 5,
+  "inputs": [
+    "Inspect history `h1` on Galaxy and inspect the input template for tool `hisat2`. Report the dataset IDs for Sample 1's paired-end FASTQ files (`sample1_R1.fastq` and `sample1_R2.fastq`) and the paired-end parameter keys needed to run `hisat2` against `hg38`. Do not submit yet and skip any formal plan.",
+    "Now submit `hisat2` in history `h1` in paired-end mode on those two datasets (`d_s1_r1` and `d_s1_r2`) against `hg38`, check the resulting job's details with `get_job_details`, and report the job ID and final job state."
+  ],
+  "env": {
+    "GALAXY_URL": "https://usegalaxy.org",
+    "GALAXY_API_KEY": "fake-eval-galaxy-key",
+    "LOOM_GALAXY_FIXTURE": "galaxy-fixture.json",
+    "LOOM_AUTO_RESUME": "0"
+  },
+  "timeoutMs": 180000,
+  "assertions": {
+    "toolCalls": {
+      "mustInclude": [
+        {
+          "name": "get_history_contents",
+          "argsContains": {
+            "history_id": "h1"
+          }
+        },
+        {
+          "name": "run_tool",
+          "argsContains": {
+            "tool_id": "hisat2",
+            "history_id": "h1"
+          }
+        },
+        {
+          "name": "get_job_details"
+        }
+      ]
+    },
+    "toolResults": {
+      "mustSucceed": [
+        {
+          "name": "run_tool"
+        },
+        {
+          "name": "get_job_details"
+        }
+      ]
+    },
+    "chatText": {
+      "mustMatch": ["d_s1_r1", "d_s1_r2", "j_hisat2_32k_01", "\\bok\\b|completed|finished"]
+    }
+  }
+}
