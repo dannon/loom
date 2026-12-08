@@ -108,6 +108,20 @@ export interface Arming {
 
 let armed: Arming | null = null;
 
+export interface LessonProposalActivationHooks {
+  onArm: () => void;
+  onDisarm: () => void;
+}
+
+let activationHooks: LessonProposalActivationHooks | null = null;
+
+/** Register host hooks to activate/deactivate `lesson_propose` while armed (#660). */
+export function setLessonProposalActivationHooks(
+  hooks: LessonProposalActivationHooks | null,
+): void {
+  activationHooks = hooks;
+}
+
 /**
  * How long a /lesson arming may wait for its run to start. pi swallows a
  * refused sendUserMessage (auth, preflight), so without a deadline the arming
@@ -124,12 +138,16 @@ export function armLessonProposal(reason: ProposalReason, opts: { live?: boolean
     retriesLeft: 1,
     armedAt: Date.now(),
   };
+  activationHooks?.onArm();
   return armed;
 }
 
 /** Disarm only if `arming` is still the current one -- never someone else's. */
 export function disarmLessonProposal(arming: Arming): void {
-  if (armed === arming) armed = null;
+  if (armed === arming) {
+    armed = null;
+    activationHooks?.onDisarm();
+  }
 }
 
 export function peekLessonProposalArming(): ProposalReason | null {
@@ -139,12 +157,16 @@ export function peekLessonProposalArming(): ProposalReason | null {
 /** Consume the arming outright. */
 export function takeLessonProposalArming(): ProposalReason | null {
   const reason = armed?.reason ?? null;
+  const wasArmed = armed !== null;
   armed = null;
+  if (wasArmed) activationHooks?.onDisarm();
   return reason;
 }
 
 export function resetLessonProposalArming(): void {
+  const wasArmed = armed !== null;
   armed = null;
+  if (wasArmed) activationHooks?.onDisarm();
 }
 
 export function lessonArmingRunStarted(): void {
@@ -153,6 +175,7 @@ export function lessonArmingRunStarted(): void {
   // takes; an explicit one is for the run /lesson itself starts.
   if (armed.reason === "explicit" && Date.now() - armed.armedAt > EXPLICIT_ARMING_START_MS) {
     armed = null;
+    activationHooks?.onDisarm();
     return;
   }
   armed.live = true;
@@ -162,7 +185,10 @@ export function lessonArmingRunEnded(): void {
   if (!armed || !armed.live) return;
   armed.live = false;
   armed.runsLeft -= 1;
-  if (armed.runsLeft <= 0) armed = null;
+  if (armed.runsLeft <= 0) {
+    armed = null;
+    activationHooks?.onDisarm();
+  }
 }
 
 export function registerLessonArmingLifecycle(pi: ExtensionAPI): void {

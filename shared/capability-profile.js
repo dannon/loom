@@ -42,6 +42,9 @@ export {
  * @property {string} [authRemedy] what the model should ask of the user when Galaxy refuses the
  *   credentials, as an imperative with no closing period. The Node shells have /connect; the
  *   browser worker rides the Galaxy page's own sign-in.
+ * @property {boolean} [deferredTools] whether the host supports pi's `deferred` tool exposure and
+ *   `setActiveTools()` discovery via `tool_search`. True on Node shells; false/unset on the
+ *   browser worker, which maps non-hidden tools to direct and refuses `setActiveTools()`.
  */
 
 /**
@@ -58,6 +61,7 @@ export function profileFromEnv(env = process.env) {
     ui: isDesktopShell(env) ? "desktop" : "terminal",
     python: false,
     galaxy: "write",
+    deferredTools: true,
   };
 }
 

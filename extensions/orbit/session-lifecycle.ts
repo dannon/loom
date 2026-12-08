@@ -22,6 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { readEnv } from "../../shared/orbit-env.js";
 import { capabilityProfile } from "../../shared/capability-profile.js";
+import { reconcileDeferredActiveTools } from "./galaxy-tool-exposure";
 import {
   closeSessionRegistry,
   openSessionRegistry,
@@ -147,7 +148,24 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
 
     // The worker starts a session on every panel open, conversation switch and reload, so a
     // greeting there would be a model call each time and a turn nobody asked for.
-    if (capabilityProfile().ui === "worker") return;
+    const profile = capabilityProfile();
+    if (profile.deferredTools === true) {
+      try {
+        const allTools = pi.getAllTools();
+        const activeTools = pi.getActiveTools();
+        const nextActive = reconcileDeferredActiveTools({ activeTools, allTools });
+        if (
+          nextActive.length !== activeTools.length ||
+          nextActive.some((name, i) => name !== activeTools[i])
+        ) {
+          pi.setActiveTools(nextActive);
+        }
+      } catch {
+        /* best-effort in minimal test mocks */
+      }
+    }
+
+    if (profile.ui === "worker") return;
 
     const freshSession = readEnv("FRESH_SESSION") === "1";
     const isResume = process.argv.includes("--continue");

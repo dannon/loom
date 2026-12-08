@@ -31,6 +31,7 @@ import {
 import { listJobsBridge } from "./galaxy-job-ops";
 import { permanentHttpKind } from "./galaxy-failure";
 import { GALAXY_OP_POLICY, type GalaxyOpArgs, type GalaxyOpPolicy } from "./galaxy-op-policy";
+import { galaxyOpExposure, type OrbitToolExposure } from "./galaxy-tool-exposure";
 import { inspectOutput, type OutputQuery } from "./galaxy-output";
 import { galaxyOutputStore } from "./galaxy-output-store";
 import { updatePageBridge } from "./galaxy-page-ops";
@@ -191,6 +192,7 @@ export interface ToolFromOperationOptions {
   inputOf?: (args: GalaxyOpArgs) => GalaxyOpArgs;
   context?: GalaxyContextFactory;
   deadlineMs?: number;
+  exposure?: OrbitToolExposure;
 }
 
 /** One galaxy-ops operation as a pi tool: rendered schema, lax arguments, the shared wrapper. */
@@ -217,7 +219,7 @@ export function toolFromOperation(
     annotations: { readOnlyHint: op.readOnly !== false, destructiveHint: op.destructive === true },
     // upload_file stays registered so the family knows the name; the local upload tool is the
     // model's way in, as it was under the MCP server.
-    exposure: op.name === "upload_file" ? "hidden" : "direct",
+    exposure: opts.exposure ?? (op.name === "upload_file" ? "hidden" : "direct"),
     namespace: NAMESPACE,
     outputSchema: GALAXY_ENVELOPE_SCHEMA as unknown as TSchema,
     async execute(toolCallId, params: GalaxyOpArgs, signal) {
@@ -349,11 +351,16 @@ export interface GalaxyBridge {
 /** Bridges that replace an operation the entry has, under the same name. */
 const WIDENED: readonly GalaxyBridge[] = [updatePageBridge, listJobsBridge];
 
-function bridgeTool(bridge: GalaxyBridge, policy: GalaxyOpPolicy | undefined): GalaxyTool {
+function bridgeTool(
+  bridge: GalaxyBridge,
+  policy: GalaxyOpPolicy | undefined,
+  exposure?: OrbitToolExposure,
+): GalaxyTool {
   return toolFromOperation(bridge.op, {
     policy,
     parameters: bridge.parameters,
     inputOf: bridge.inputOf,
+    exposure,
   });
 }
 
@@ -368,6 +375,8 @@ export interface GalaxyOpsToolSourceOptions {
    */
   extras?: readonly GalaxyExtra[];
   policies?: Record<string, GalaxyOpPolicy>;
+  notebookMode?: "file" | "page";
+  deferredTools?: boolean;
 }
 
 /**
@@ -401,10 +410,14 @@ export function createGalaxyOpsToolSource(
       }
       return [
         ...ops.map((op) => {
+          const exposure = galaxyOpExposure(op.name, {
+            notebookMode: options.notebookMode,
+            deferredTools: options.deferredTools,
+          });
           const bridge = widened.get(op.name);
           return bridge
-            ? bridgeTool(bridge, policies[op.name])
-            : toolFromOperation(op, { policy: policies[op.name] });
+            ? bridgeTool(bridge, policies[op.name], exposure)
+            : toolFromOperation(op, { policy: policies[op.name], exposure });
         }),
         ...(options.extras ?? []),
       ];

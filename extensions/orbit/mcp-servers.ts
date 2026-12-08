@@ -6,14 +6,18 @@
  */
 
 import type { ExtensionAPI, McpServerConfig } from "@earendil-works/pi-coding-agent";
+import { capabilityProfile } from "../../shared/capability-profile.js";
 
-export function orbitMcpServers(): Record<string, McpServerConfig> {
+export function orbitMcpServers(opts?: {
+  deferredTools?: boolean;
+}): Record<string, McpServerConfig> {
+  const deferredTools = opts?.deferredTools ?? capabilityProfile().deferredTools === true;
   return {
     // Public, anonymous BRC genome/assembly/lineage lookups -- no credentials, so
-    // always on.
+    // always registered; deferred behind tool_search when the host supports it (#660).
     "brc-analytics": {
       url: "https://brc-analytics.org/api/v1/mcp/",
-      exposure: "direct",
+      exposure: deferredTools ? "deferred" : "direct",
     },
   };
 }

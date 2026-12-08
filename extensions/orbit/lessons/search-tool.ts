@@ -9,6 +9,8 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { capabilityProfile } from "../../../shared/capability-profile.js";
+import { orbitToolExposure } from "../galaxy-tool-exposure";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
 import { LESSONS_SEARCH_TOOL, recordSurfacing, renderLessonSearchResult } from "../lesson-hint";
@@ -20,6 +22,7 @@ export function registerLessonsSearchTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: LESSONS_SEARCH_TOOL,
     label: "Search Lessons",
+    exposure: orbitToolExposure(LESSONS_SEARCH_TOOL, capabilityProfile().deferredTools === true),
     description: `Search recorded lessons -- short notes on situations that go
 wrong in Galaxy and bioinformatics work, why, and what gets you past them. A
 lesson is observed and narrow ("in this situation, this goes wrong, for this

@@ -2,11 +2,14 @@ import { describe, it, expect, vi } from "vitest";
 import { orbitMcpServers, registerOrbitMcpServers } from "./mcp-servers";
 
 describe("orbitMcpServers", () => {
-  it("registers BRC Analytics as direct tools and nothing for Galaxy, credentials or not", () => {
+  it("registers BRC Analytics as deferred when deferredTools is enabled (default on Node) and direct when disabled", () => {
     vi.stubEnv("GALAXY_URL", "https://usegalaxy.org");
     vi.stubEnv("GALAXY_API_KEY", "k");
     try {
       expect(orbitMcpServers()).toEqual({
+        "brc-analytics": { url: "https://brc-analytics.org/api/v1/mcp/", exposure: "deferred" },
+      });
+      expect(orbitMcpServers({ deferredTools: false })).toEqual({
         "brc-analytics": { url: "https://brc-analytics.org/api/v1/mcp/", exposure: "direct" },
       });
     } finally {

@@ -56,6 +56,149 @@ export function couplingViolations(entry: string): string[] {
   return problems;
 }
 
+const FORBIDDEN_NODE_TOKEN_RE =
+  /node:|\bBuffer\b|\btmpdir\b|process\.env|\bcrypto\b|\brequire\s*\(/;
+
+function stripCommentsAndStrings(src: string): string {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = i + 1 < n ? src[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < n && src[i] !== quote) {
+        if (src[i] === "\\") i += 2;
+        else i++;
+      }
+      i = Math.min(n, i + 1);
+      out += '""';
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      out += " ";
+      while (i < n && src[i] !== "`") {
+        if (src[i] === "\\") {
+          i += 2;
+        } else if (src[i] === "$" && src[i + 1] === "{") {
+          i += 2;
+          let depth = 1;
+          let expr = "";
+          while (i < n && depth > 0) {
+            if (src[i] === "{") depth++;
+            else if (src[i] === "}") {
+              depth--;
+              if (depth === 0) {
+                i++;
+                break;
+              }
+            }
+            expr += src[i++];
+          }
+          out += ` ${stripCommentsAndStrings(expr)} `;
+        } else {
+          i++;
+        }
+      }
+      i = Math.min(n, i + 1);
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function stripComments(src: string): string {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = i + 1 < n ? src[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i + 1 < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += src[i++];
+      while (i < n && src[i] !== quote) {
+        if (src[i] === "\\") {
+          out += src[i++];
+          if (i < n) out += src[i++];
+        } else {
+          out += src[i++];
+        }
+      }
+      if (i < n) out += src[i++];
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+export function browserPureViolations(
+  entry: string,
+  opts?: { followRelative?: boolean; allowExternal?: boolean },
+): string[] {
+  const followRelative = opts?.followRelative ?? true;
+  const allowExternal = opts?.allowExternal ?? false;
+  const seen = new Set<string>();
+  const problems: string[] = [];
+  const queue = [entry];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const src = fs.readFileSync(file, "utf-8");
+    const stripped = stripCommentsAndStrings(src);
+    const tokenMatch = stripped.match(FORBIDDEN_NODE_TOKEN_RE);
+    if (tokenMatch) {
+      problems.push(`${path.basename(file)}: token ${tokenMatch[0]}`);
+    }
+    for (const m of stripComments(src).matchAll(IMPORT_RE)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const where = `${path.basename(file)}: ${spec}`;
+      if (spec.startsWith(".")) {
+        const target = resolveLocal(file, spec);
+        if (FORBIDDEN_LOCAL.has(path.basename(target)) && path.dirname(target) === EXT) {
+          problems.push(where);
+        }
+        if (followRelative) queue.push(target);
+      } else if (BUILTINS.has(spec) || !allowExternal) {
+        problems.push(where);
+      }
+    }
+  }
+  return problems;
+}
+
 describe("registry has no harness coupling", () => {
   it("imports only Node builtins and its own modules", () => {
     expect(couplingViolations(path.join(EXT, "registry.ts"))).toEqual([]);
@@ -68,6 +211,14 @@ describe("registry has no harness coupling", () => {
   it("holds for the evaluation core and the Page carrier codec too", () => {
     expect(couplingViolations(path.join(EXT, "registry-evaluation.ts"))).toEqual([]);
     expect(couplingViolations(path.join(EXT, "registry-carrier.ts"))).toEqual([]);
+  });
+
+  it("holds for zero-dependency browser-safe Track 3A context-trim modules", () => {
+    for (const name of ["galaxy-tool-exposure.ts"]) {
+      const file = path.join(EXT, name);
+      expect(couplingViolations(file), name).toEqual([]);
+      expect(browserPureViolations(file), name).toEqual([]);
+    }
   });
 
   it("walks the whole graph, not just the entry file", () => {

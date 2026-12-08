@@ -26,6 +26,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
+import { capabilityProfile } from "../../../shared/capability-profile.js";
 import {
   EVIDENCE_CAUSE,
   EVIDENCE_OUTCOME,
@@ -36,7 +37,11 @@ import {
   PROPOSABLE_NAMESPACES,
 } from "../../../shared/lesson-rules.js";
 import type { LessonProposalInput } from "./compose";
-import { proposeLesson, type ProposeUiContext } from "./propose";
+import {
+  proposeLesson,
+  setLessonProposalActivationHooks,
+  type ProposeUiContext,
+} from "./propose";
 
 export const LESSON_PROPOSE_TOOL_NAME = "lesson_propose";
 
@@ -178,11 +183,37 @@ function uiOf(ctx: ExtensionContext): ProposeUiContext {
 }
 
 export function registerLessonProposeTool(pi: ExtensionAPI): void {
+  const deferredTools = capabilityProfile().deferredTools === true;
+  if (deferredTools) {
+    setLessonProposalActivationHooks({
+      onArm: () => {
+        try {
+          const active = pi.getActiveTools();
+          if (!active.includes(LESSON_PROPOSE_TOOL_NAME)) {
+            pi.setActiveTools([...active, LESSON_PROPOSE_TOOL_NAME]);
+          }
+        } catch {
+          /* best-effort in minimal test mocks */
+        }
+      },
+      onDisarm: () => {
+        try {
+          const active = pi.getActiveTools();
+          if (active.includes(LESSON_PROPOSE_TOOL_NAME)) {
+            pi.setActiveTools(active.filter((name) => name !== LESSON_PROPOSE_TOOL_NAME));
+          }
+        } catch {
+          /* best-effort in minimal test mocks */
+        }
+      },
+    });
+  }
   pi.registerTool({
     name: LESSON_PROPOSE_TOOL_NAME,
     label: "Propose a Lesson",
     description: DESCRIPTION,
     parameters: PARAMETERS,
+    ...(deferredTools ? { defaultActive: false } : {}),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx: ExtensionContext) {
       // Never throw out of execute: the model always gets an answer it can act
       // on, and a thrown error would carry a stack instead.
