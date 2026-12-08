@@ -15,6 +15,7 @@
   },
   "timeoutMs": 180000,
   "assertions": {
+    "exitCode": 0,
     "toolCalls": {
       "mustInclude": [
         {

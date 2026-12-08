@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { allOperations } from "@galaxyproject/galaxy-ops";
 import {
@@ -16,9 +19,12 @@ import { orbitMcpServers } from "../extensions/orbit/mcp-servers";
 import {
   armLessonProposal,
   disarmLessonProposal,
+  proposeLesson,
   resetLessonProposalArming,
   setLessonProposalActivationHooks,
 } from "../extensions/orbit/lessons/propose";
+import { registerLessonProposeTool } from "../extensions/orbit/lessons/propose-tool";
+import { registerSessionLifecycle } from "../extensions/orbit/session-lifecycle";
 import {
   profileFromEnv,
   setCapabilityProfile,
@@ -81,8 +87,13 @@ describe("galaxy-tool-exposure", () => {
     ).toBe("deferred");
   });
 
-  it("defers every declared long-tail Galaxy op and never overlaps GUARD_REQUIRED_GALAXY_OPS", () => {
+  it("defers every declared long-tail Galaxy op, never overlaps GUARD_REQUIRED_GALAXY_OPS, and only names real galaxy-ops operations", () => {
+    const opNames = new Set(allOperations.map((op) => op.name));
+    for (const name of GUARD_REQUIRED_GALAXY_OPS) {
+      expect(opNames.has(name), `guard op exists: ${name}`).toBe(true);
+    }
     for (const name of DEFERRED_GALAXY_OPS) {
+      expect(opNames.has(name), `deferred op exists: ${name}`).toBe(true);
       expect(GUARD_REQUIRED_GALAXY_OPS.has(name), name).toBe(false);
       expect(galaxyOpExposure(name, { notebookMode: "file", deferredTools: true }), name).toBe(
         "deferred",
@@ -184,8 +195,9 @@ describe("galaxy-tool-exposure", () => {
     expect(onDisarm).toHaveBeenCalledTimes(2);
   });
 
-  it("emits the tool_search pointer only when deferredTools is enabled", () => {
+  it("emits the tool_search pointer only when deferredTools is enabled and tool_search is available", () => {
     expect(buildDeferredToolsBlock()).toContain("tool_search");
+    expect(buildDeferredToolsBlock({ hasToolSearch: false })).toBe("");
     setCapabilityProfile({
       shell: false,
       files: false,
@@ -196,6 +208,215 @@ describe("galaxy-tool-exposure", () => {
       deferredTools: false,
     });
     expect(buildDeferredToolsBlock()).toBe("");
+  });
+
+  it("disarms lesson_propose after proposeLesson exhausts retries or completes without clobbering tool_search tools", async () => {
+    vi.stubEnv("ORBIT_LESSONS", "on");
+    try {
+      let active = ["read", "run_tool", "tool_search", "get_tool_citations"];
+      const registered: Array<{ name: string; defaultActive?: boolean }> = [];
+      const pi = {
+        getActiveTools: () => [...active],
+        setActiveTools: (next: string[]) => {
+          active = [...next];
+        },
+        registerTool: (tool: { name: string; defaultActive?: boolean }) => {
+          registered.push(tool);
+        },
+      };
+
+      registerLessonProposeTool(pi as never);
+      expect(registered[0]).toMatchObject({ name: "lesson_propose", defaultActive: false });
+
+      // Arming merges lesson_propose without clobbering get_tool_citations (activated via tool_search).
+      armLessonProposal("explicit", { live: true });
+      expect(active).toEqual([
+        "read",
+        "run_tool",
+        "tool_search",
+        "get_tool_citations",
+        "lesson_propose",
+      ]);
+
+      // Two invalid proposals exhaust retriesLeft -> must disarm lesson_propose while keeping get_tool_citations!
+      const badInput = {
+        namespace: "invalid-ns",
+        slug: "bad slug!",
+        kind: "gotcha",
+        stage: ["run"],
+        trigger: "test",
+        summary: "test",
+        body: "test",
+      } as never;
+      const noopUi = {
+        hasUI: false,
+        select: async () => undefined,
+        confirm: async () => false,
+      };
+      await proposeLesson(badInput, noopUi);
+      expect(active).toContain("lesson_propose"); // 1 retry remaining
+      await proposeLesson(badInput, noopUi);
+      expect(active).toEqual(["read", "run_tool", "tool_search", "get_tool_citations"]);
+
+      // Resumed session with stale lesson_propose in activeTools gets stripped by resetLessonProposalArming.
+      active = ["read", "tool_search", "lesson_propose"];
+      resetLessonProposalArming();
+      expect(active).toEqual(["read", "tool_search"]);
+
+      // Worker profile (deferredTools: false) clears activation hooks and omits defaultActive: false.
+      setCapabilityProfile({
+        shell: false,
+        files: false,
+        notebook: "page",
+        network: false,
+        mcpServers: false,
+        ui: "worker",
+        deferredTools: false,
+      });
+      registered.length = 0;
+      const setCalls = vi.fn();
+      registerLessonProposeTool({
+        getActiveTools: () => [],
+        setActiveTools: setCalls,
+        registerTool: (tool: { name: string; defaultActive?: boolean }) => registered.push(tool),
+      } as never);
+      expect(registered[0].defaultActive).toBeUndefined();
+      armLessonProposal("explicit");
+      expect(setCalls).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("wires reconcileDeferredActiveTools into session_start and skips setActiveTools on worker profile", async () => {
+    const runSessionStart = async (opts: {
+      deferredTools: boolean;
+      hasToolSearch: boolean;
+      initialActive: string[];
+    }) => {
+      if (!opts.deferredTools) {
+        setCapabilityProfile({
+          shell: false,
+          files: false,
+          notebook: "page",
+          network: false,
+          mcpServers: false,
+          ui: "worker",
+          deferredTools: false,
+        });
+      }
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+      let active = [...opts.initialActive];
+      const setActiveTools = vi.fn((next: string[]) => {
+        active = [...next];
+      });
+      const allTools = [
+        { name: "read", exposure: "direct" },
+        { name: "get_tool_citations", exposure: "deferred" },
+        { name: "upload_file", exposure: "hidden" },
+        { name: "lesson_propose", exposure: "direct" },
+        ...(opts.hasToolSearch ? [{ name: "tool_search", exposure: "model-only" }] : []),
+      ];
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-session-start-"));
+      try {
+        registerSessionLifecycle({
+          on: (event: string, h: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+            handlers.set(event, h),
+          getActiveTools: () => [...active],
+          getAllTools: () => allTools,
+          setActiveTools,
+          sendUserMessage: () => {},
+        } as never);
+        await handlers.get("session_start")!(
+          {},
+          {
+            cwd: tmpDir,
+            hasUI: false,
+            ui: {
+              setStatus: () => {},
+              setWidget: () => {},
+              setToolsExpanded: () => {},
+              notify: () => {},
+            },
+          },
+        );
+        return { active, setActiveTools };
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    };
+
+    const withSearch = await runSessionStart({
+      deferredTools: true,
+      hasToolSearch: true,
+      initialActive: ["read"],
+    });
+    expect(withSearch.active).toEqual(["read", "tool_search"]);
+
+    const withoutSearch = await runSessionStart({
+      deferredTools: true,
+      hasToolSearch: false,
+      initialActive: ["read"],
+    });
+    expect(withoutSearch.active).toEqual(["read", "get_tool_citations"]);
+
+    const worker = await runSessionStart({
+      deferredTools: false,
+      hasToolSearch: false,
+      initialActive: ["read"],
+    });
+    expect(worker.setActiveTools).not.toHaveBeenCalled();
+  });
+
+  it("handles compact prompt combinations (Llama-4 omitAnchors, read-only page notebook, remote-only)", async () => {
+    vi.stubEnv("GALAXY_URL", "https://galaxy.example.org");
+    vi.stubEnv("GALAXY_API_KEY", "fixture-key");
+    try {
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+      setupContextInjection({
+        on: (event: string, h: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+          handlers.set(event, h),
+        getAllTools: () => [{ name: "tool_search" }],
+      } as never);
+      const beforeAgentStart = handlers.get("before_agent_start")!;
+
+      const llamaCompact = (await beforeAgentStart(
+        {},
+        {
+          cwd: process.cwd(),
+          model: { id: "Llama-4-Maverick-17B", provider: "tacc", contextWindow: 32_000 },
+          ui: { notify: () => {} },
+        },
+      )) as { systemPrompt: string };
+      expect(llamaCompact.systemPrompt).toContain("Do not write `{#plan-X-step-N}` anchors");
+      expect(llamaCompact.systemPrompt).toContain("inputs_by");
+
+      setCapabilityProfile({
+        shell: false,
+        files: false,
+        notebook: "page",
+        network: false,
+        mcpServers: false,
+        ui: "worker",
+        galaxy: "read",
+        deferredTools: false,
+      });
+      const readOnlyCompact = (await beforeAgentStart(
+        {},
+        {
+          cwd: process.cwd(),
+          model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_000 },
+          ui: { notify: () => {} },
+        },
+      )) as { systemPrompt: string };
+      expect(readOnlyCompact.systemPrompt).not.toContain("galaxy_invocation_check_all");
+      expect(readOnlyCompact.systemPrompt).not.toContain(
+        "Write to the notebook in the same turn you submit a run",
+      );
+      expect(readOnlyCompact.systemPrompt).not.toContain("## Deferred tools");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("switches to compact system prompt on <=48K context windows while preserving core Orbit invariants", async () => {

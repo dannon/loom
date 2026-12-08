@@ -7,12 +7,12 @@
  */
 
 import { utf8ByteLength } from "../../shared/truncate-middle.js";
+import { GALAXY_OUTPUT_MARKER } from "./galaxy-output";
 import { isCompactContextWindow } from "./galaxy-tool-exposure";
 
 const MIN_CLEARABLE_BYTES = 600;
 const MAX_ID_STUBS = 6;
 
-const GALAXY_OUTPUT_MARKER = "[loom Galaxy output]";
 const MCP_OUTPUT_MARKER = "[loom MCP output recovery]";
 
 export interface StaleResultThresholds {
@@ -117,7 +117,13 @@ export function isClearableReadOnlyTool(toolName: string | undefined): boolean {
     ? toolName.slice("mcp__galaxy__".length)
     : toolName;
   if (CLEARABLE_READ_ONLY_TOOLS.has(bare)) return true;
-  if (bare.startsWith("brc-analytics_")) return true;
+  if (
+    bare.startsWith("brc-analytics_") ||
+    bare.startsWith("mcp__brc_analytics__") ||
+    bare.startsWith("mcp__brc-analytics__")
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -138,6 +144,13 @@ function messageText(content: unknown): string {
   return parts.join("\n");
 }
 
+function nonTextBlocks(content: unknown): unknown[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (part) => !(part && typeof part === "object" && (part as { type?: unknown }).type === "text"),
+  );
+}
+
 function isOutputReaderTool(toolName: string | undefined): boolean {
   return toolName === "galaxy_read_output" || toolName === "mcp_read_output";
 }
@@ -146,16 +159,42 @@ function extractSpillOutputId(text: string): string | undefined {
   if (!text.includes(GALAXY_OUTPUT_MARKER) && !text.includes(MCP_OUTPUT_MARKER)) {
     return undefined;
   }
-  const match = /\boutputId\s+"([^"\n]+)"/.exec(text);
+  const match = /\boutputId\s+"([^\s"\n]{1,128})"/.exec(text);
   return match?.[1];
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{")) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function extractReaderOutputId(text: string): string | undefined {
-  const match = /"outputId"\s*:\s*"([^"\n]+)"/.exec(text);
+  const parsed = parseJsonObject(text);
+  if (typeof parsed?.outputId === "string" && parsed.outputId.length > 0) {
+    return parsed.outputId;
+  }
+  const match = /"outputId"\s*:\s*"([^\s"\n]{1,128})"/.exec(text);
   return match?.[1];
 }
 
+/**
+ * Whether an output-reader result still has more pages in its own top-level page envelope.
+ * Checks top-level JSON first so nested `galaxyPage.nextOffset` on `user_tool_catalog`
+ * responses does not false-positive when the top-level `nextOffset` is `null`.
+ */
 function hasPendingNextOffset(text: string): boolean {
+  const parsed = parseJsonObject(text);
+  if (parsed && Object.prototype.hasOwnProperty.call(parsed, "nextOffset")) {
+    return typeof parsed.nextOffset === "number";
+  }
   return /"nextOffset"\s*:\s*\d+/.test(text);
 }
 
@@ -173,6 +212,10 @@ export function extractCompactIdStubs(text: string): string[] {
     out.push(entry);
   };
 
+  // Preserve recovery outputId first so spill footers are never evicted by earlier fields.
+  const spillId = extractSpillOutputId(text);
+  if (spillId) push("outputId", spillId);
+
   const kvRe =
     /(?:["'])?(history_id|dataset_id|job_id|invocation_id|workflow_id|stored_workflow_id|collection_id|tool_id|outputId)(?:["'])?\s*[:=]\s*["']([^"'\s,}\]]{2,160})["']/g;
   let m: RegExpExecArray | null;
@@ -180,9 +223,14 @@ export function extractCompactIdStubs(text: string): string[] {
     push(m[1], m[2]);
   }
 
+  // Real Galaxy list/content envelopes (get_history_contents, get_histories, list_jobs,
+  // list_workflows) return primary identifiers under bare `"id"`. Capture Galaxy-shaped IDs
+  // (>=8 hex/slug chars) when room remains in the stub list.
   if (out.length < MAX_ID_STUBS) {
-    const spillId = extractSpillOutputId(text);
-    if (spillId) push("outputId", spillId);
+    const bareIdRe = /"id"\s*:\s*"([A-Za-z0-9._:/-]{8,128})"/g;
+    while ((m = bareIdRe.exec(text)) !== null && out.length < MAX_ID_STUBS) {
+      push("id", m[1]);
+    }
   }
 
   return out;
@@ -199,10 +247,11 @@ export function clearStaleToolResults<T extends MessageLike>(
   const { triggerBytes, batchBytes, keepRecent } = staleResultThresholds(opts.contextWindowTokens);
   const explicitActive = opts.activeOutputIds ?? new Set<string>();
 
-  // Locate all toolResult indices and track which outputIds have been read or finished paging.
+  // Locate all toolResult indices and track outputId consumption + latest paging state
+  // chronologically (ignoring errored reader calls).
   const toolResultIndices: number[] = [];
   const consumedOutputIds = new Set<string>();
-  const finishedOutputIds = new Set<string>();
+  const latestPagingByOutputId = new Map<string, boolean>();
   const textByIndex = new Map<number, string>();
 
   for (let i = 0; i < messages.length; i++) {
@@ -211,13 +260,11 @@ export function clearStaleToolResults<T extends MessageLike>(
     toolResultIndices.push(i);
     const text = messageText(msg.content);
     textByIndex.set(i, text);
-    if (isOutputReaderTool(msg.toolName)) {
+    if (isOutputReaderTool(msg.toolName) && msg.isError !== true) {
       const outputId = extractReaderOutputId(text);
       if (outputId) {
         consumedOutputIds.add(outputId);
-        if (!hasPendingNextOffset(text)) {
-          finishedOutputIds.add(outputId);
-        }
+        latestPagingByOutputId.set(outputId, hasPendingNextOffset(text));
       }
     }
   }
@@ -225,16 +272,17 @@ export function clearStaleToolResults<T extends MessageLike>(
   const protectedStart = Math.max(0, toolResultIndices.length - keepRecent);
   const protectedIndices = new Set(toolResultIndices.slice(protectedStart));
 
-  interface EligibleEntry {
+  interface CandidateEntry {
     index: number;
     toolCallId: string;
     toolName: string;
     text: string;
     bytes: number;
+    exempt: boolean;
   }
 
-  const eligible: EligibleEntry[] = [];
-  let totalEligibleBytes = 0;
+  const candidates: CandidateEntry[] = [];
+  let totalCandidateBytes = 0;
 
   for (const index of toolResultIndices) {
     if (protectedIndices.has(index)) continue;
@@ -246,35 +294,37 @@ export function clearStaleToolResults<T extends MessageLike>(
     const bytes = utf8ByteLength(text);
     if (bytes < MIN_CLEARABLE_BYTES) continue;
 
-    // Never strip an unconsumed or explicitly active output recovery handle.
+    // Count spill/paging candidates in the cumulative byte budget even while exempt so
+    // an earlier spill becoming consumed on a later turn never shifts batch boundaries
+    // backward or un-clears a later message (strict monotonicity + cache prefix stability).
+    let exempt = false;
     const spillId = extractSpillOutputId(text);
     if (spillId && (explicitActive.has(spillId) || !consumedOutputIds.has(spillId))) {
-      continue;
+      exempt = true;
     }
 
-    // Never strip a reader page whose outputId is explicitly active or still paging.
-    if (isOutputReaderTool(msg.toolName)) {
+    if (!exempt && isOutputReaderTool(msg.toolName)) {
       const readerId = extractReaderOutputId(text);
       if (
         readerId &&
-        (explicitActive.has(readerId) ||
-          (hasPendingNextOffset(text) && !finishedOutputIds.has(readerId)))
+        (explicitActive.has(readerId) || latestPagingByOutputId.get(readerId) === true)
       ) {
-        continue;
+        exempt = true;
       }
     }
 
-    eligible.push({
+    candidates.push({
       index,
       toolCallId: msg.toolCallId ?? `idx_${index}`,
       toolName: msg.toolName ?? "tool",
       text,
       bytes,
+      exempt,
     });
-    totalEligibleBytes += bytes;
+    totalCandidateBytes += bytes;
   }
 
-  if (totalEligibleBytes < triggerBytes) {
+  if (totalCandidateBytes < triggerBytes) {
     return {
       messages: [...messages],
       clearedToolCallIds: [],
@@ -282,11 +332,11 @@ export function clearStaleToolResults<T extends MessageLike>(
     };
   }
 
-  // Deterministic step function of totalEligibleBytes: stays constant across an
+  // Deterministic step function of totalCandidateBytes: stays constant across an
   // entire `batchBytes` window so previously cleared placeholders remain byte-identical
   // for prompt-cache prefix stability until the next batch boundary crosses.
   const keepBytes = Math.max(0, triggerBytes - batchBytes);
-  const targetClearBytes = Math.floor((totalEligibleBytes - keepBytes) / batchBytes) * batchBytes;
+  const targetClearBytes = Math.floor((totalCandidateBytes - keepBytes) / batchBytes) * batchBytes;
   if (targetClearBytes <= 0) {
     return {
       messages: [...messages],
@@ -297,22 +347,24 @@ export function clearStaleToolResults<T extends MessageLike>(
 
   const nextMessages = [...messages];
   const clearedToolCallIds: string[] = [];
-  let clearedRawBytes = 0;
+  let scannedBytes = 0;
   let bytesSaved = 0;
 
-  for (const item of eligible) {
-    if (clearedRawBytes >= targetClearBytes) break;
+  for (const item of candidates) {
+    if (scannedBytes >= targetClearBytes) break;
+    scannedBytes += item.bytes;
+    if (item.exempt) continue;
     const stubs = extractCompactIdStubs(item.text);
     const idStub = stubs.length > 0 ? stubs.join(", ") : "none";
     const placeholder = `[Cleared stale ${item.toolName} result (${item.bytes} B; ids: ${idStub}) -- re-call ${item.toolName} if full contents are needed]`;
     const placeholderBytes = utf8ByteLength(placeholder);
     const orig = nextMessages[item.index];
+    const preserved = nonTextBlocks(orig.content);
     nextMessages[item.index] = {
       ...orig,
-      content: [{ type: "text", text: placeholder }],
+      content: [{ type: "text", text: placeholder }, ...preserved],
     };
     clearedToolCallIds.push(item.toolCallId);
-    clearedRawBytes += item.bytes;
     bytesSaved += Math.max(0, item.bytes - placeholderBytes);
   }
 

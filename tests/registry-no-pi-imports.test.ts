@@ -276,5 +276,19 @@ describe("registry has no harness coupling", () => {
       });
       expect(couplingViolations(entry)).toHaveLength(1);
     });
+
+    it("browserPureViolations catches Node builtins and globals while ignoring comments and strings", () => {
+      const bad = graph({
+        "entry.ts":
+          'import fs from "node:fs";\nexport const x = process.env.HOME;\nexport const y = Buffer.from("a");\n',
+      });
+      expect(browserPureViolations(bad).length).toBeGreaterThanOrEqual(2);
+
+      const clean = graph({
+        "entry.ts":
+          '// Mentions process.env and Buffer in a comment only\nexport const note = "node:fs is forbidden";\n',
+      });
+      expect(browserPureViolations(clean)).toEqual([]);
+    });
   });
 });

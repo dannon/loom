@@ -142,11 +142,15 @@ export function armLessonProposal(reason: ProposalReason, opts: { live?: boolean
   return armed;
 }
 
+function clearArmed(): void {
+  armed = null;
+  activationHooks?.onDisarm();
+}
+
 /** Disarm only if `arming` is still the current one -- never someone else's. */
 export function disarmLessonProposal(arming: Arming): void {
   if (armed === arming) {
-    armed = null;
-    activationHooks?.onDisarm();
+    clearArmed();
   }
 }
 
@@ -164,9 +168,9 @@ export function takeLessonProposalArming(): ProposalReason | null {
 }
 
 export function resetLessonProposalArming(): void {
-  const wasArmed = armed !== null;
-  armed = null;
-  if (wasArmed) activationHooks?.onDisarm();
+  // Always invoke onDisarm (idempotent) so resumed sessions strip a stale
+  // lesson_propose entry from restored activeTools even when `armed` starts null.
+  clearArmed();
 }
 
 export function lessonArmingRunStarted(): void {
@@ -174,8 +178,7 @@ export function lessonArmingRunStarted(): void {
   // The nudge's arming waits for the user's next prompt, however long that
   // takes; an explicit one is for the run /lesson itself starts.
   if (armed.reason === "explicit" && Date.now() - armed.armedAt > EXPLICIT_ARMING_START_MS) {
-    armed = null;
-    activationHooks?.onDisarm();
+    clearArmed();
     return;
   }
   armed.live = true;
@@ -186,8 +189,7 @@ export function lessonArmingRunEnded(): void {
   armed.live = false;
   armed.runsLeft -= 1;
   if (armed.runsLeft <= 0) {
-    armed = null;
-    activationHooks?.onDisarm();
+    clearArmed();
   }
 }
 
@@ -352,7 +354,7 @@ export async function proposeLesson(
   const failValidation = (errors: string[]): ProposeOutcome => {
     const retry = arming.retriesLeft > 0;
     if (retry) arming.retriesLeft -= 1;
-    else armed = null;
+    else clearArmed();
     return rejectInvalid(id, errors, retry);
   };
 
@@ -371,7 +373,7 @@ export async function proposeLesson(
   const validation = validateLessonMarkdown(markdown, { namespace: namespace as string });
   if (!validation.ok) return failValidation(validation.errors);
 
-  armed = null;
+  clearArmed();
   const ns = namespace as string;
   const sl = slug as string;
   record("lesson.proposed", {

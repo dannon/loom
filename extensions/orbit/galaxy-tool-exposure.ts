@@ -101,6 +101,7 @@ export function galaxyOpExposure(
 ): OrbitToolExposure {
   if (opName === "upload_file") return "hidden";
   if (!opts.deferredTools) return "direct";
+  if (GUARD_REQUIRED_GALAXY_OPS.has(opName)) return "direct";
   if (opts.notebookMode === "page" && (opName === "get_page" || opName === "update_page")) {
     return "direct";
   }

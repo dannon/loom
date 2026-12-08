@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { allOperations } from "@galaxyproject/galaxy-ops";
 import {
   clearStaleToolResults,
   extractCompactIdStubs,
@@ -7,29 +8,32 @@ import {
 } from "../extensions/orbit/stale-tool-results";
 import { registerGalaxyRepeatGuard } from "../extensions/orbit/galaxy-repeat-guard";
 import { setupContextInjection } from "../extensions/orbit/context";
-import { galaxyToolFamily } from "../extensions/orbit/galaxy-tool-source";
 import { GALAXY_OUTPUT_MARKER } from "../extensions/orbit/galaxy-output";
+import { bareFamily } from "../shared/galaxy-tool-family.js";
 
 interface TestMessage {
   role: string;
   toolCallId?: string;
   toolName?: string;
   isError?: boolean;
-  content?: string | Array<{ type: string; text?: string }>;
+  content?: string | Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 }
 
 function makeToolResult(
   id: string,
   toolName: string,
   payload: string,
-  opts: { isError?: boolean } = {},
+  opts: {
+    isError?: boolean;
+    extraBlocks?: Array<{ type: string; data?: string; mimeType?: string }>;
+  } = {},
 ): TestMessage {
   return {
     role: "toolResult",
     toolCallId: id,
     toolName,
     isError: opts.isError ?? false,
-    content: [{ type: "text", text: payload }],
+    content: [{ type: "text", text: payload }, ...(opts.extraBlocks ?? [])],
   };
 }
 
@@ -73,7 +77,7 @@ describe("stale-tool-results", () => {
     });
   });
 
-  it("allowlists read-only inspection tools and excludes write/submission tools", () => {
+  it("allowlists read-only tools (including live mcp__brc_analytics__ names) and never clears write galaxy-ops", () => {
     for (const ro of [
       "get_history_contents",
       "get_tool_input_template",
@@ -85,9 +89,17 @@ describe("stale-tool-results", () => {
       "read",
       "web_search",
       "brc-analytics_search_assemblies",
+      "mcp__brc_analytics__search_assemblies",
+      "mcp__brc-analytics__search_assemblies",
       "mcp__galaxy__get_histories",
     ]) {
       expect(isClearableReadOnlyTool(ro), ro).toBe(true);
+    }
+
+    for (const op of allOperations) {
+      if (op.readOnly === false) {
+        expect(isClearableReadOnlyTool(op.name), op.name).toBe(false);
+      }
     }
 
     for (const write of [
@@ -111,7 +123,7 @@ describe("stale-tool-results", () => {
     }
   });
 
-  it("clears deterministically in cumulative-byte batches and keeps cleared prefix byte-identical until next batch boundary", () => {
+  it("clears deterministically across multiple batch boundaries while keeping previously cleared placeholders byte-identical", () => {
     // Compact 32K: trigger = 14_000 B, batch = 8_000 B, keepRecent = 2.
     const r1 = makeToolResult(
       "tc_1",
@@ -121,78 +133,165 @@ describe("stale-tool-results", () => {
     const r2 = makeToolResult(
       "tc_2",
       "get_history_contents",
-      paddedJson({ history_id: "hist_abc123", dataset_id: "ds_111aaa" }, 7_500),
+      paddedJson({ history_id: "1111111111111111", contents: [{ id: "a000000000000001" }] }, 7_500),
     );
     const r3 = makeToolResult(
       "tc_3",
       "get_dataset_details",
-      paddedJson({ dataset_id: "ds_222bbb" }, 2_000),
+      paddedJson({ id: "a000000000000002" }, 5_000),
     );
     const r4 = makeToolResult(
       "tc_4",
       "get_job_details",
-      paddedJson({ job_id: "job_333ccc" }, 2_000),
+      paddedJson({ id: "f000000000000001" }, 5_000),
+    );
+    const r5 = makeToolResult(
+      "tc_5",
+      "get_job_logs",
+      paddedJson({ job_id: "f000000000000002" }, 5_000),
+    );
+    const r6 = makeToolResult(
+      "tc_6",
+      "get_histories",
+      paddedJson({ id: "2222222222222222" }, 2_000),
+    );
+    const r7 = makeToolResult(
+      "tc_7",
+      "get_histories",
+      paddedJson({ id: "3333333333333333" }, 2_000),
     );
 
-    // Eligible = [r1 (7KB), r2 (7.5KB)] = ~14.5KB >= 14KB trigger; r3, r4 protected by keepRecent=2.
+    // Batch 1 (candidates = [r1, r2] ~= 14.5KB >= 14KB -> target 8KB -> clears [tc_1, tc_2]).
     const pass1 = clearStaleToolResults([r1, r2, r3, r4], { contextWindowTokens: 32_768 });
     expect(pass1.clearedToolCallIds).toEqual(["tc_1", "tc_2"]);
-    expect(pass1.bytesSaved).toBeGreaterThan(13_000);
-    expect(textOf(pass1.messages[0])).toContain("Cleared stale get_tool_input_template result");
     expect(textOf(pass1.messages[0])).toContain(
       "toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1",
     );
-    expect(textOf(pass1.messages[1])).toContain("hist_abc123");
-    expect(textOf(pass1.messages[1])).toContain("ds_111aaa");
-    // Recent results untouched by reference.
+    expect(textOf(pass1.messages[1])).toContain("1111111111111111");
+    expect(textOf(pass1.messages[1])).toContain("a000000000000001");
     expect(pass1.messages[2]).toBe(r3);
     expect(pass1.messages[3]).toBe(r4);
 
-    // Add a small turn that pushes r3 into eligible (+2KB -> total ~16.5KB, still below 22KB next batch).
-    const r5 = makeToolResult("tc_5", "get_job_logs", paddedJson({ job_id: "job_444ddd" }, 2_000));
+    // Adding r5 pushes r3 into candidates (~19.5KB, still < 22KB batch 2) -> byte-identical!
     const pass2 = clearStaleToolResults([r1, r2, r3, r4, r5], { contextWindowTokens: 32_768 });
     expect(pass2.clearedToolCallIds).toEqual(["tc_1", "tc_2"]);
     expect(textOf(pass2.messages[0])).toBe(textOf(pass1.messages[0]));
     expect(textOf(pass2.messages[1])).toBe(textOf(pass1.messages[1]));
-    expect(pass2.messages[2]).toBe(r3);
 
-    // Stateless: re-running on the same messages or a branched/truncated copy produces exact deterministic output.
-    const pass1Again = clearStaleToolResults([r1, r2, r3, r4], { contextWindowTokens: 32_768 });
-    expect(pass1Again.clearedToolCallIds).toEqual(pass1.clearedToolCallIds);
-    expect(textOf(pass1Again.messages[0])).toBe(textOf(pass1.messages[0]));
-    // Compaction drops r1 -> remaining eligible is only r2 (~7.5KB < 14KB trigger) -> clears 0!
+    // Adding r6, r7 crosses batch 2 (~29.5KB -> target 16KB) -> adds tc_3 while tc_1/tc_2 stay byte-identical!
+    const pass3 = clearStaleToolResults([r1, r2, r3, r4, r5, r6, r7], {
+      contextWindowTokens: 32_768,
+    });
+    expect(pass3.clearedToolCallIds).toEqual(["tc_1", "tc_2", "tc_3"]);
+    expect(textOf(pass3.messages[0])).toBe(textOf(pass1.messages[0]));
+    expect(textOf(pass3.messages[1])).toBe(textOf(pass1.messages[1]));
+    expect(textOf(pass3.messages[2])).toContain("a000000000000002");
+
+    // Stateless after compaction: dropping r1 leaves only r2 (~7.5KB < 14KB) -> clears 0.
     const afterCompaction = clearStaleToolResults([r2, r3, r4], { contextWindowTokens: 32_768 });
     expect(afterCompaction.clearedToolCallIds).toEqual([]);
   });
 
-  it("exempts errors, write tools, tiny results, and active unconsumed outputId handles", () => {
+  it("stays strictly monotonic when an earlier unconsumed spill later becomes consumed", () => {
+    // Regression: E0 (11KB unconsumed spill) + E1 (5KB) + E2 (5KB) + E3 (5KB) + 2 recent.
+    const e0 = makeToolResult(
+      "tc_e0",
+      "get_tool_input_template",
+      `${"a".repeat(11_000)}\n${GALAXY_OUTPUT_MARKER}\nFor more detail, use galaxy_read_output with outputId "out_mono_1".`,
+    );
+    const e1 = makeToolResult(
+      "tc_e1",
+      "get_history_contents",
+      paddedJson({ id: "a000000000000001" }, 5_000),
+    );
+    const e2 = makeToolResult(
+      "tc_e2",
+      "get_dataset_details",
+      paddedJson({ id: "a000000000000002" }, 5_000),
+    );
+    const e3 = makeToolResult(
+      "tc_e3",
+      "get_job_details",
+      paddedJson({ id: "f000000000000001" }, 5_000),
+    );
+    const rec1 = makeToolResult("tc_r1", "get_histories", "z".repeat(700));
+    const rec2 = makeToolResult("tc_r2", "get_histories", "z".repeat(700));
+
+    const beforeConsume = clearStaleToolResults([e0, e1, e2, e3, rec1, rec2], {
+      contextWindowTokens: 32_768,
+    });
+    // E0 is exempt (unconsumed), while E1 is cleared within batch target 16KB.
+    expect(beforeConsume.clearedToolCallIds).not.toContain("tc_e0");
+    expect(beforeConsume.clearedToolCallIds).toContain("tc_e1");
+
+    // Next turn: model consumes out_mono_1. Every ID cleared before MUST remain cleared!
+    const consumeCall = makeToolResult(
+      "tc_read_e0",
+      "galaxy_read_output",
+      paddedJson({ outputId: "out_mono_1", nextOffset: null, items: [] }, 700),
+    );
+    const afterConsume = clearStaleToolResults([e0, e1, e2, e3, rec1, rec2, consumeCall], {
+      contextWindowTokens: 32_768,
+    });
+    for (const prevId of beforeConsume.clearedToolCallIds) {
+      expect(afterConsume.clearedToolCallIds).toContain(prevId);
+    }
+    expect(afterConsume.clearedToolCallIds).toContain("tc_e0");
+  });
+
+  it("exempts errors, write tools, tiny results, unconsumed Galaxy/MCP spills, and active paging results", () => {
     const errRes = makeToolResult("tc_err", "get_history_contents", "e".repeat(9_000), {
       isError: true,
     });
     const writeRes = makeToolResult(
       "tc_write",
       "run_tool",
-      paddedJson({ job_id: "job_keep", history_id: "hist_keep" }, 9_000),
+      paddedJson({ job_id: "f000000000000001", history_id: "1111111111111111" }, 9_000),
     );
-    const unconsumedSpill = makeToolResult(
+    const unconsumedGalaxySpill = makeToolResult(
       "tc_spill",
       "get_tool_input_template",
       `${"a".repeat(8_000)}\n${GALAXY_OUTPUT_MARKER}\nFor more detail, use galaxy_read_output with outputId "out_active_1".`,
     );
-    const activeReadPage = makeToolResult(
-      "tc_page",
-      "galaxy_read_output",
-      paddedJson({ outputId: "out_active_2", nextOffset: 20, items: [] }, 8_000),
+    const unconsumedMcpSpill = makeToolResult(
+      "tc_mcp_spill",
+      "mcp__brc_analytics__search_assemblies",
+      `${"m".repeat(8_000)}\n[loom MCP output recovery]\nFor more detail, use mcp_read_output with outputId "mcp_active_1".`,
     );
-    const consumedSpill = makeToolResult(
-      "tc_consumed",
-      "get_tool_details",
-      `${"b".repeat(8_000)}\n${GALAXY_OUTPUT_MARKER}\nFor more detail, use galaxy_read_output with outputId "out_done_3".`,
-    );
-    const consumedReader = makeToolResult(
-      "tc_consumed_read",
+    // Active paging tested independently (NO activeOutputIds override passed!).
+    const earlierMetaNull = makeToolResult(
+      "tc_meta_null",
       "galaxy_read_output",
-      paddedJson({ outputId: "out_done_3", nextOffset: null, items: [] }, 8_000),
+      paddedJson({ outputId: "out_paging_2", pointer: "/meta", nextOffset: null }, 8_000),
+    );
+    const laterDataPaging = makeToolResult(
+      "tc_data_page",
+      "galaxy_read_output",
+      paddedJson({ outputId: "out_paging_2", pointer: "/data", nextOffset: 20, items: [] }, 8_000),
+    );
+    // Finished user_tool_catalog page: top-level nextOffset is null even though nested galaxyPage.nextOffset is 50!
+    const finishedUdtCatalog = makeToolResult(
+      "tc_udt_done",
+      "galaxy_read_output",
+      paddedJson(
+        {
+          outputId: "out_udt_done",
+          type: "user_tool_catalog",
+          nextOffset: null,
+          galaxyPage: { hasNext: true, nextOffset: 50, totalItems: 100 },
+        },
+        8_000,
+      ),
+    );
+    const consumedMcpSpill = makeToolResult(
+      "tc_mcp_consumed",
+      "mcp__brc_analytics__search_assemblies",
+      `${"c".repeat(8_000)}\n[loom MCP output recovery]\nFor more detail, use mcp_read_output with outputId "mcp_done_3".`,
+    );
+    const consumedMcpReader = makeToolResult(
+      "tc_mcp_reader",
+      "mcp_read_output",
+      paddedJson({ outputId: "mcp_done_3", nextOffset: null, items: [] }, 8_000),
     );
     const tiny = makeToolResult("tc_tiny", "get_histories", '{"ok":true}');
     const recent1 = makeToolResult("tc_rec1", "get_histories", "z".repeat(1_000));
@@ -202,53 +301,79 @@ describe("stale-tool-results", () => {
       [
         errRes,
         writeRes,
-        unconsumedSpill,
-        activeReadPage,
-        consumedSpill,
-        consumedReader,
+        unconsumedGalaxySpill,
+        unconsumedMcpSpill,
+        earlierMetaNull,
+        laterDataPaging,
+        finishedUdtCatalog,
+        consumedMcpSpill,
+        consumedMcpReader,
         tiny,
         recent1,
         recent2,
       ],
-      {
-        contextWindowTokens: 32_768,
-        activeOutputIds: new Set(["out_active_2"]),
-      },
+      { contextWindowTokens: 32_768 },
     );
 
-    // Only consumedSpill and consumedReader are eligible (>=16KB >= 14KB trigger); errors, writes,
-    // unconsumedSpill, activeReadPage, tiny, and last 2 are all preserved untouched.
-    expect(out.clearedToolCallIds).toEqual(["tc_consumed"]);
     expect(out.messages[0]).toBe(errRes);
     expect(out.messages[1]).toBe(writeRes);
-    expect(out.messages[2]).toBe(unconsumedSpill);
-    expect(out.messages[3]).toBe(activeReadPage);
-    expect(textOf(out.messages[4])).toContain("out_done_3");
-    expect(out.messages[6]).toBe(tiny);
-    expect(out.messages[7]).toBe(recent1);
-    expect(out.messages[8]).toBe(recent2);
+    expect(out.messages[2]).toBe(unconsumedGalaxySpill);
+    expect(out.messages[3]).toBe(unconsumedMcpSpill);
+    // Because laterDataPaging has nextOffset: 20 after earlierMetaNull, out_paging_2 is still actively paging.
+    expect(out.messages[4]).toBe(earlierMetaNull);
+    expect(out.messages[5]).toBe(laterDataPaging);
+    // Finished UDT catalog (top-level nextOffset: null) and consumed MCP spill ARE cleared!
+    expect(out.clearedToolCallIds).toContain("tc_udt_done");
+    expect(out.clearedToolCallIds).toContain("tc_mcp_consumed");
+    expect(textOf(out.messages[7])).toContain("outputId=mcp_done_3");
+    expect(out.messages[9]).toBe(tiny);
+    expect(out.messages[10]).toBe(recent1);
+    expect(out.messages[11]).toBe(recent2);
   });
 
-  it("extracts up to 6 unique Galaxy/output IDs deterministically", () => {
+  it("preserves non-text (e.g. image) content blocks when clearing stale text results", () => {
+    const imgBlock = { type: "image", data: "base64png", mimeType: "image/png" };
+    const r1 = makeToolResult("tc_img", "read", "x".repeat(9_000), { extraBlocks: [imgBlock] });
+    const r2 = makeToolResult("tc_2", "read", "y".repeat(9_000));
+    const r3 = makeToolResult("tc_3", "read", "z".repeat(1_000));
+    const r4 = makeToolResult("tc_4", "read", "z".repeat(1_000));
+
+    const out = clearStaleToolResults([r1, r2, r3, r4], { contextWindowTokens: 32_768 });
+    expect(out.clearedToolCallIds).toContain("tc_img");
+    const blocks = out.messages[0].content as Array<{ type: string; text?: string; data?: string }>;
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].type).toBe("text");
+    expect(blocks[0].text).toContain("Cleared stale read result");
+    expect(blocks[1]).toEqual(imgBlock);
+  });
+
+  it("extracts explicit IDs, bare Galaxy IDs, and keeps spill outputId first", () => {
     const sample = JSON.stringify({
-      history_id: "h1234567890abcdef",
-      dataset_id: "d1234567890abcdef",
-      job_id: "j1234567890abcdef",
-      invocation_id: "inv1234567890abcd",
-      tool_id: "toolshed/iuc/hisat2/2.2.1",
-      outputId: "call_xyz_1",
-      extra: { dataset_id: "d1234567890abcdef", workflow_id: "wf99999999" },
+      history_id: "1111111111111111",
+      contents: [
+        { id: "a000000000000001", name: "sample1_R1.fastq" },
+        { id: "a000000000000002", name: "sample1_R2.fastq" },
+      ],
     });
-    const ids = extractCompactIdStubs(sample);
-    expect(ids).toHaveLength(6);
-    expect(ids).toEqual([
-      "history_id=h1234567890abcdef",
-      "dataset_id=d1234567890abcdef",
-      "job_id=j1234567890abcdef",
-      "invocation_id=inv1234567890abcd",
-      "tool_id=toolshed/iuc/hisat2/2.2.1",
-      "outputId=call_xyz_1",
+    expect(extractCompactIdStubs(sample)).toEqual([
+      "history_id=1111111111111111",
+      "id=a000000000000001",
+      "id=a000000000000002",
     ]);
+
+    // Spill outputId is preserved first even when 6+ earlier IDs exist in the body.
+    const crowdedSpill = `${JSON.stringify({
+      history_id: "h11111111",
+      dataset_id: "d11111111",
+      job_id: "j11111111",
+      invocation_id: "i11111111",
+      workflow_id: "w11111111",
+      tool_id: "hisat2",
+      collection_id: "c11111111",
+    })}\n${GALAXY_OUTPUT_MARKER}\nFor more detail, use galaxy_read_output with outputId "spill_keep_first".`;
+    const stubs = extractCompactIdStubs(crowdedSpill);
+    expect(stubs).toHaveLength(6);
+    expect(stubs[0]).toBe("outputId=spill_keep_first");
   });
 
   it("wires into context.ts without adding extra pi.on handlers and scales with ctx.model.contextWindow", async () => {
@@ -265,14 +390,17 @@ describe("stale-tool-results", () => {
 
     const msgs = [
       { role: "user", content: "inspect history" },
-      makeToolResult("tc_1", "get_history_contents", paddedJson({ history_id: "h1" }, 8_000)),
+      makeToolResult(
+        "tc_1",
+        "get_history_contents",
+        paddedJson({ history_id: "1111111111111111" }, 8_000),
+      ),
       makeToolResult("tc_2", "get_tool_input_template", paddedJson({ tool_id: "hisat2" }, 8_000)),
-      makeToolResult("tc_3", "get_dataset_details", paddedJson({ dataset_id: "d1" }, 1_000)),
-      makeToolResult("tc_4", "get_job_details", paddedJson({ job_id: "j1" }, 1_000)),
+      makeToolResult("tc_3", "get_dataset_details", paddedJson({ id: "a000000000000001" }, 1_000)),
+      makeToolResult("tc_4", "get_job_details", paddedJson({ id: "f000000000000001" }, 1_000)),
     ];
 
     const onContext = handlers.get("context")!;
-    // Under 128K window, 16KB eligible < 24KB trigger -> nothing cleared.
     const wide = (await onContext({ messages: msgs }, { model: { contextWindow: 128_000 } })) as {
       messages: TestMessage[];
     };
@@ -280,7 +408,6 @@ describe("stale-tool-results", () => {
       "Cleared stale",
     );
 
-    // Under 32K window, 16KB eligible >= 14KB trigger -> oldest batch cleared.
     const compact = (await onContext({ messages: msgs }, { model: { contextWindow: 32_768 } })) as {
       messages: TestMessage[];
     };
@@ -289,7 +416,7 @@ describe("stale-tool-results", () => {
     );
   });
 
-  it("allows galaxy-repeat-guard to re-call a cleared read-only tool with identical arguments", () => {
+  it("allows galaxy-repeat-guard to re-call a cleared read-only tool with identical arguments while still blocking repeated errors", () => {
     const handlers = new Map<string, (event: unknown, ctx?: unknown) => unknown>();
     registerGalaxyRepeatGuard(
       {
@@ -297,7 +424,7 @@ describe("stale-tool-results", () => {
           handlers.set(event, h);
         },
       } as never,
-      galaxyToolFamily(),
+      bareFamily(["get_history_contents"]),
     );
 
     const toolCall = handlers.get("tool_call")!;
@@ -305,12 +432,30 @@ describe("stale-tool-results", () => {
     // Repeat identical successful calls 5 times (simulating re-calling after stale clearing).
     for (let i = 1; i <= 5; i++) {
       const check = toolCall({
-        toolCallId: `tc_${i}`,
+        toolCallId: `tc_ok_${i}`,
         toolName: "get_history_contents",
-        input: { history_id: "hist_abc" },
+        input: { history_id: "1111111111111111" },
       });
       expect(check).toBeUndefined();
-      toolResult({ toolCallId: `tc_${i}`, isError: false }, {});
+      toolResult({ toolCallId: `tc_ok_${i}`, isError: false }, {});
     }
+
+    // Negative control: 3 consecutive identical errors DO trigger the repeat guard on the 4th call.
+    for (let i = 1; i <= 3; i++) {
+      expect(
+        toolCall({
+          toolCallId: `tc_err_${i}`,
+          toolName: "get_history_contents",
+          input: { history_id: "bad_hist" },
+        }),
+      ).toBeUndefined();
+      toolResult({ toolCallId: `tc_err_${i}`, isError: true }, {});
+    }
+    const blocked = toolCall({
+      toolCallId: "tc_err_4",
+      toolName: "get_history_contents",
+      input: { history_id: "bad_hist" },
+    }) as { block?: boolean } | undefined;
+    expect(blocked?.block).toBe(true);
   });
 });

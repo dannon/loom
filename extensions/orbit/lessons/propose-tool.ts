@@ -203,6 +203,8 @@ export function registerLessonProposeTool(pi: ExtensionAPI): void {
         }
       },
     });
+  } else {
+    setLessonProposalActivationHooks(null);
   }
   pi.registerTool({
     name: LESSON_PROPOSE_TOOL_NAME,

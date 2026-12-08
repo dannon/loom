@@ -366,6 +366,17 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
       },
       {
         type: "tool_execution_start",
+        toolName: "get_tool_input_template",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_input_template",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
         toolName: "run_tool",
         args: { tool_id: "hisat2", history_id: "1111111111111111", inputs: {} },
       },
