@@ -2,6 +2,23 @@
   "routes": [
     {
       "method": "GET",
+      "path": "/api/tools",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "hisat2",
+              "name": "HISAT2",
+              "version": "2.2.1+galaxy1",
+              "description": "A fast and sensitive alignment program"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/tools/hisat2",
       "responses": [
         {
