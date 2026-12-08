@@ -128,14 +128,20 @@ describe("stale-tool-results", () => {
       "get_dataset_details",
       paddedJson({ dataset_id: "ds_222bbb" }, 2_000),
     );
-    const r4 = makeToolResult("tc_4", "get_job_details", paddedJson({ job_id: "job_333ccc" }, 2_000));
+    const r4 = makeToolResult(
+      "tc_4",
+      "get_job_details",
+      paddedJson({ job_id: "job_333ccc" }, 2_000),
+    );
 
     // Eligible = [r1 (7KB), r2 (7.5KB)] = ~14.5KB >= 14KB trigger; r3, r4 protected by keepRecent=2.
     const pass1 = clearStaleToolResults([r1, r2, r3, r4], { contextWindowTokens: 32_768 });
     expect(pass1.clearedToolCallIds).toEqual(["tc_1", "tc_2"]);
     expect(pass1.bytesSaved).toBeGreaterThan(13_000);
     expect(textOf(pass1.messages[0])).toContain("Cleared stale get_tool_input_template result");
-    expect(textOf(pass1.messages[0])).toContain("toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1");
+    expect(textOf(pass1.messages[0])).toContain(
+      "toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1",
+    );
     expect(textOf(pass1.messages[1])).toContain("hist_abc123");
     expect(textOf(pass1.messages[1])).toContain("ds_111aaa");
     // Recent results untouched by reference.
@@ -267,19 +273,17 @@ describe("stale-tool-results", () => {
 
     const onContext = handlers.get("context")!;
     // Under 128K window, 16KB eligible < 24KB trigger -> nothing cleared.
-    const wide = (await onContext(
-      { messages: msgs },
-      { model: { contextWindow: 128_000 } },
-    )) as { messages: TestMessage[] };
+    const wide = (await onContext({ messages: msgs }, { model: { contextWindow: 128_000 } })) as {
+      messages: TestMessage[];
+    };
     expect(wide.messages.filter((m) => m.toolCallId === "tc_1").map(textOf)[0]).not.toContain(
       "Cleared stale",
     );
 
     // Under 32K window, 16KB eligible >= 14KB trigger -> oldest batch cleared.
-    const compact = (await onContext(
-      { messages: msgs },
-      { model: { contextWindow: 32_768 } },
-    )) as { messages: TestMessage[] };
+    const compact = (await onContext({ messages: msgs }, { model: { contextWindow: 32_768 } })) as {
+      messages: TestMessage[];
+    };
     expect(compact.messages.filter((m) => m.toolCallId === "tc_1").map(textOf)[0]).toContain(
       "Cleared stale get_history_contents result",
     );

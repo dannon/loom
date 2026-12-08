@@ -34,14 +34,12 @@ afterEach(() => {
 describe("galaxy-tool-exposure", () => {
   it("keeps every guard-referenced Galaxy op direct even when deferredTools is enabled", () => {
     for (const opName of GUARD_REQUIRED_GALAXY_OPS) {
-      expect(
-        galaxyOpExposure(opName, { notebookMode: "file", deferredTools: true }),
-        opName,
-      ).toBe("direct");
-      expect(
-        galaxyOpExposure(opName, { notebookMode: "page", deferredTools: true }),
-        opName,
-      ).toBe("direct");
+      expect(galaxyOpExposure(opName, { notebookMode: "file", deferredTools: true }), opName).toBe(
+        "direct",
+      );
+      expect(galaxyOpExposure(opName, { notebookMode: "page", deferredTools: true }), opName).toBe(
+        "direct",
+      );
     }
   });
 

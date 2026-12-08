@@ -691,9 +691,7 @@ Evidence comes before assertion. Run an actual verification check before marking
   return `${verificationBlock({ recordFile: notebookName(), ...(runCheck ? { runCheck } : {}) })}\n`;
 }
 
-function buildPlanConventionBlock(
-  opts: { omitAnchors?: boolean; compact?: boolean } = {},
-): string {
+function buildPlanConventionBlock(opts: { omitAnchors?: boolean; compact?: boolean } = {}): string {
   const omitAnchors = opts.omitAnchors === true;
   if (opts.compact) {
     const rec = pageNotebook() ? notebookName() : "`notebook.md`";

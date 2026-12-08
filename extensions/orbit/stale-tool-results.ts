@@ -286,8 +286,7 @@ export function clearStaleToolResults<T extends MessageLike>(
   // entire `batchBytes` window so previously cleared placeholders remain byte-identical
   // for prompt-cache prefix stability until the next batch boundary crosses.
   const keepBytes = Math.max(0, triggerBytes - batchBytes);
-  const targetClearBytes =
-    Math.floor((totalEligibleBytes - keepBytes) / batchBytes) * batchBytes;
+  const targetClearBytes = Math.floor((totalEligibleBytes - keepBytes) / batchBytes) * batchBytes;
   if (targetClearBytes <= 0) {
     return {
       messages: [...messages],

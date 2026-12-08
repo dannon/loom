@@ -41,7 +41,9 @@ const cwIdx = args.indexOf("--context-window");
 const contextWindowArg = cwIdx >= 0 ? Number(args[cwIdx + 1]) : undefined;
 if (
   cwIdx >= 0 &&
-  (!Number.isFinite(contextWindowArg) || !Number.isInteger(contextWindowArg) || contextWindowArg <= 0)
+  (!Number.isFinite(contextWindowArg) ||
+    !Number.isInteger(contextWindowArg) ||
+    contextWindowArg <= 0)
 ) {
   console.error(`--context-window requires a positive integer, got: ${args[cwIdx + 1]}`);
   process.exit(1);

@@ -108,10 +108,7 @@ export function galaxyOpExposure(
   return "direct";
 }
 
-export function orbitToolExposure(
-  toolName: string,
-  deferredTools: boolean,
-): "direct" | "deferred" {
+export function orbitToolExposure(toolName: string, deferredTools: boolean): "direct" | "deferred" {
   if (!deferredTools) return "direct";
   return DEFERRED_ORBIT_TOOLS.has(toolName) ? "deferred" : "direct";
 }
@@ -132,8 +129,6 @@ export function reconcileDeferredActiveTools(input: {
   if (hasToolSearch) {
     return [...new Set([...input.activeTools, "tool_search"])];
   }
-  const deferredNames = input.allTools
-    .filter((t) => t.exposure === "deferred")
-    .map((t) => t.name);
+  const deferredNames = input.allTools.filter((t) => t.exposure === "deferred").map((t) => t.name);
   return [...new Set([...input.activeTools, ...deferredNames])];
 }

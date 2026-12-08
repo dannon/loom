@@ -37,11 +37,7 @@ import {
   PROPOSABLE_NAMESPACES,
 } from "../../../shared/lesson-rules.js";
 import type { LessonProposalInput } from "./compose";
-import {
-  proposeLesson,
-  setLessonProposalActivationHooks,
-  type ProposeUiContext,
-} from "./propose";
+import { proposeLesson, setLessonProposalActivationHooks, type ProposeUiContext } from "./propose";
 
 export const LESSON_PROPOSE_TOOL_NAME = "lesson_propose";
 

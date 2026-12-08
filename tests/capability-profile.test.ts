@@ -17,6 +17,7 @@ describe("profileFromEnv", () => {
       ui: "terminal",
       python: false,
       galaxy: "write",
+      deferredTools: true,
     });
   });
 
