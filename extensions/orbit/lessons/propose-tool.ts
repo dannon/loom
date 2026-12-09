@@ -37,7 +37,7 @@ import {
   PROPOSABLE_NAMESPACES,
 } from "../../../shared/lesson-rules.js";
 import type { LessonProposalInput } from "./compose";
-import { proposeLesson, setLessonProposalActivationHooks, type ProposeUiContext } from "./propose";
+import { proposeLesson, type ProposeUiContext } from "./propose";
 
 export const LESSON_PROPOSE_TOOL_NAME = "lesson_propose";
 
@@ -180,32 +180,6 @@ function uiOf(ctx: ExtensionContext): ProposeUiContext {
 
 export function registerLessonProposeTool(pi: ExtensionAPI): void {
   const deferredTools = capabilityProfile().deferredTools === true;
-  if (deferredTools) {
-    setLessonProposalActivationHooks({
-      onArm: () => {
-        try {
-          const active = pi.getActiveTools();
-          if (!active.includes(LESSON_PROPOSE_TOOL_NAME)) {
-            pi.setActiveTools([...active, LESSON_PROPOSE_TOOL_NAME]);
-          }
-        } catch {
-          /* best-effort in minimal test mocks */
-        }
-      },
-      onDisarm: () => {
-        try {
-          const active = pi.getActiveTools();
-          if (active.includes(LESSON_PROPOSE_TOOL_NAME)) {
-            pi.setActiveTools(active.filter((name) => name !== LESSON_PROPOSE_TOOL_NAME));
-          }
-        } catch {
-          /* best-effort in minimal test mocks */
-        }
-      },
-    });
-  } else {
-    setLessonProposalActivationHooks(null);
-  }
   pi.registerTool({
     name: LESSON_PROPOSE_TOOL_NAME,
     label: "Propose a Lesson",

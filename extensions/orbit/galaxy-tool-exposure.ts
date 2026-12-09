@@ -133,3 +133,30 @@ export function reconcileDeferredActiveTools(input: {
   const deferredNames = input.allTools.filter((t) => t.exposure === "deferred").map((t) => t.name);
   return [...new Set([...input.activeTools, ...deferredNames])];
 }
+
+export interface ActiveToolHost {
+  getActiveTools?: () => string[];
+  setActiveTools?: (names: string[]) => void;
+}
+
+/** Merge `toolName` into `pi` active tools without disturbing unrelated or deferred tools. */
+export function activateTool(host: ActiveToolHost, toolName: string): boolean {
+  if (typeof host.getActiveTools !== "function" || typeof host.setActiveTools !== "function") {
+    return false;
+  }
+  const active = host.getActiveTools();
+  if (active.includes(toolName)) return false;
+  host.setActiveTools([...active, toolName]);
+  return true;
+}
+
+/** Remove `toolName` from `pi` active tools only when present and the host exposes tool activation. */
+export function deactivateTool(host: ActiveToolHost, toolName: string): boolean {
+  if (typeof host.getActiveTools !== "function" || typeof host.setActiveTools !== "function") {
+    return false;
+  }
+  const active = host.getActiveTools();
+  if (!active.includes(toolName)) return false;
+  host.setActiveTools(active.filter((name) => name !== toolName));
+  return true;
+}

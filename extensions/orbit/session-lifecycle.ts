@@ -149,19 +149,20 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
     // The worker starts a session on every panel open, conversation switch and reload, so a
     // greeting there would be a model call each time and a turn nobody asked for.
     const profile = capabilityProfile();
-    if (profile.deferredTools === true) {
-      try {
-        const allTools = pi.getAllTools();
-        const activeTools = pi.getActiveTools();
-        const nextActive = reconcileDeferredActiveTools({ activeTools, allTools });
-        if (
-          nextActive.length !== activeTools.length ||
-          nextActive.some((name, i) => name !== activeTools[i])
-        ) {
-          pi.setActiveTools(nextActive);
-        }
-      } catch {
-        /* best-effort in minimal test mocks */
+    if (
+      profile.deferredTools === true &&
+      typeof pi.getAllTools === "function" &&
+      typeof pi.getActiveTools === "function" &&
+      typeof pi.setActiveTools === "function"
+    ) {
+      const allTools = pi.getAllTools();
+      const activeTools = pi.getActiveTools();
+      const nextActive = reconcileDeferredActiveTools({ activeTools, allTools });
+      if (
+        nextActive.length !== activeTools.length ||
+        nextActive.some((name, i) => name !== activeTools[i])
+      ) {
+        pi.setActiveTools(nextActive);
       }
     }
 

@@ -22,9 +22,10 @@ import { orbitMcpServers } from "../extensions/orbit/mcp-servers";
 import {
   armLessonProposal,
   disarmLessonProposal,
+  peekLessonProposalArming,
   proposeLesson,
+  registerLessonArmingLifecycle,
   resetLessonProposalArming,
-  setLessonProposalActivationHooks,
 } from "../extensions/orbit/lessons/propose";
 import { registerLessonProposeTool } from "../extensions/orbit/lessons/propose-tool";
 import { registerSessionLifecycle } from "../extensions/orbit/session-lifecycle";
@@ -36,7 +37,6 @@ import {
 
 afterEach(() => {
   setCapabilityProfile(null);
-  setLessonProposalActivationHooks(null);
   resetLessonProposalArming();
 });
 
@@ -180,24 +180,6 @@ describe("galaxy-tool-exposure", () => {
     expect(orbitMcpServers()["brc-analytics"].exposure).toBe("direct");
   });
 
-  it("notifies activation hooks when lesson_propose is armed and disarmed", () => {
-    const onArm = vi.fn();
-    const onDisarm = vi.fn();
-    setLessonProposalActivationHooks({ onArm, onDisarm });
-
-    const arming = armLessonProposal("explicit");
-    expect(onArm).toHaveBeenCalledTimes(1);
-    expect(onDisarm).not.toHaveBeenCalled();
-
-    disarmLessonProposal(arming);
-    expect(onDisarm).toHaveBeenCalledTimes(1);
-
-    armLessonProposal("user_correction");
-    resetLessonProposalArming();
-    expect(onArm).toHaveBeenCalledTimes(2);
-    expect(onDisarm).toHaveBeenCalledTimes(2);
-  });
-
   it("emits the tool_search pointer only when deferredTools is enabled and tool_search is available", () => {
     expect(buildDeferredToolsBlock()).toContain("tool_search");
     expect(buildDeferredToolsBlock({ hasToolSearch: false })).toBe("");
@@ -213,25 +195,81 @@ describe("galaxy-tool-exposure", () => {
     expect(buildDeferredToolsBlock()).toBe("");
   });
 
-  it("disarms lesson_propose after proposeLesson exhausts retries or completes without clobbering tool_search tools", async () => {
+  it("manages lesson_propose lifecycle across completions, retries, unused turns, session_start, session_tree, and shutdown without mid-run cache busts or _pendingToolNames wipes", async () => {
+    const tmpLessons = fs.mkdtempSync(path.join(os.tmpdir(), "loom-lesson-lifecycle-"));
     vi.stubEnv("ORBIT_LESSONS", "on");
+    vi.stubEnv("ORBIT_LESSONS_DIR", tmpLessons);
     try {
       let active = ["read", "run_tool", "tool_search", "get_tool_citations"];
+      const setActiveCalls: string[][] = [];
       const registered: Array<{ name: string; defaultActive?: boolean }> = [];
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
       const pi = {
+        on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+          handlers.set(event, handler),
         getActiveTools: () => [...active],
         setActiveTools: (next: string[]) => {
           active = [...next];
+          setActiveCalls.push([...next]);
         },
         registerTool: (tool: { name: string; defaultActive?: boolean }) => {
           registered.push(tool);
         },
       };
 
+      registerLessonArmingLifecycle(pi as never);
       registerLessonProposeTool(pi as never);
       expect(registered[0]).toMatchObject({ name: "lesson_propose", defaultActive: false });
+      expect(handlers.has("session_tree")).toBe(true);
+      expect(handlers.has("before_agent_start")).toBe(true);
+      expect(handlers.has("session_shutdown")).toBe(true);
 
-      // Arming merges lesson_propose without clobbering get_tool_citations (activated via tool_search).
+      const validDraft = (slug: string) =>
+        ({
+          namespace: "stats",
+          slug,
+          title: "Numeric filters treat NA as zero, so missing p-values pass a cutoff",
+          description: "A significance filter counts NA rows as significant and nothing errors.",
+          kind: "pitfall",
+          stage: ["result-interpretation"],
+          stale_after: "2027-09-30",
+          cues: "thresholding a p-value column with awk",
+          applies_to: { versions: "any", tested: "awk on DESeq2 output" },
+          evidence: {
+            symptom: "verified",
+            cause: "verified",
+            outcome: "validated",
+            method: "coercion check plus a recount excluding NA",
+          },
+          trigger: { tools: ["deseq2"] },
+          sections: {
+            symptom: "Implausibly many significant genes. Nothing errors.",
+            check_first: "Count rows where the tested column is literally NA.",
+            intervention: "Exclude NA explicitly before comparing.",
+            validate: "State the significant count among non-NA rows and the total.",
+            not_when: "The table has no missing values in that column.",
+          },
+        }) as never;
+
+      const noopUi = {
+        hasUI: false,
+        ui: {
+          notify: () => {},
+          select: async () => undefined,
+          confirm: async () => false,
+        },
+      };
+      const uiWithChoice = (choice: string) => ({
+        hasUI: true,
+        ui: {
+          notify: () => {},
+          select: async () => choice,
+          confirm: async () => true,
+        },
+      });
+
+      // 1. Validation retry exhaustion disarms armed state mid-run WITHOUT calling setActiveTools mid-turn;
+      //    agent_end then drops lesson_propose while keeping get_tool_citations intact.
       armLessonProposal("explicit", { live: true });
       expect(active).toEqual([
         "read",
@@ -240,8 +278,7 @@ describe("galaxy-tool-exposure", () => {
         "get_tool_citations",
         "lesson_propose",
       ]);
-
-      // Two invalid proposals exhaust retriesLeft -> must disarm lesson_propose while keeping get_tool_citations!
+      const callsBeforePropose = setActiveCalls.length;
       const badInput = {
         namespace: "invalid-ns",
         slug: "bad slug!",
@@ -251,22 +288,76 @@ describe("galaxy-tool-exposure", () => {
         summary: "test",
         body: "test",
       } as never;
-      const noopUi = {
-        hasUI: false,
-        select: async () => undefined,
-        confirm: async () => false,
-      };
       await proposeLesson(badInput, noopUi);
-      expect(active).toContain("lesson_propose"); // 1 retry remaining
+      expect(peekLessonProposalArming()).toBe("explicit");
       await proposeLesson(badInput, noopUi);
+      expect(peekLessonProposalArming()).toBeNull();
+      expect(setActiveCalls.length).toBe(callsBeforePropose); // no mid-run cache bust
+      await handlers.get("agent_end")!({}, {});
       expect(active).toEqual(["read", "run_tool", "tool_search", "get_tool_citations"]);
 
-      // Resumed session with stale lesson_propose in activeTools gets stripped by resetLessonProposalArming.
+      // 2. Completion via Save it & Discard it disarms on agent_end without mid-run setActiveTools.
+      for (const [slug, choice] of [
+        ["na-coerced-to-zero-save", "Save it"],
+        ["na-coerced-to-zero-discard", "Discard it"],
+      ] as const) {
+        armLessonProposal("explicit");
+        await handlers.get("before_agent_start")!({}, {});
+        await handlers.get("agent_start")!({}, {});
+        expect(active).toContain("lesson_propose");
+        const beforeCall = setActiveCalls.length;
+        const outcome = await proposeLesson(validDraft(slug), uiWithChoice(choice));
+        expect(outcome.ok).toBe(choice === "Save it");
+        expect(peekLessonProposalArming()).toBeNull();
+        expect(setActiveCalls.length).toBe(beforeCall);
+        await handlers.get("agent_end")!({}, {});
+        expect(active).toEqual(["read", "run_tool", "tool_search", "get_tool_citations"]);
+      }
+
+      // 3. Unused arming expires after its turn finishes at agent_end.
+      armLessonProposal("explicit");
+      await handlers.get("before_agent_start")!({}, {});
+      await handlers.get("agent_start")!({}, {});
+      expect(active).toContain("lesson_propose");
+      await handlers.get("agent_end")!({}, {});
+      expect(peekLessonProposalArming()).toBeNull();
+      expect(active).toEqual(["read", "run_tool", "tool_search", "get_tool_citations"]);
+
+      // 4. Pre-run disarmLessonProposal clears active tool immediately when not yet live.
+      const preRunArming = armLessonProposal("explicit");
+      expect(active).toContain("lesson_propose");
+      disarmLessonProposal(preRunArming);
+      expect(active).toEqual(["read", "run_tool", "tool_search", "get_tool_citations"]);
+
+      // 5. Resumed session (--continue) or /tree branch switch clears armed state WITHOUT calling
+      //    setActiveTools synchronously inside session_start/session_tree (preserving _pendingToolNames);
+      //    stale lesson_propose is pruned at before_agent_start.
+      armLessonProposal("user_correction");
       active = ["read", "tool_search", "lesson_propose"];
-      resetLessonProposalArming();
+      setActiveCalls.length = 0;
+      await handlers.get("session_start")!({}, {});
+      expect(peekLessonProposalArming()).toBeNull();
+      expect(setActiveCalls).toEqual([]);
+      await handlers.get("before_agent_start")!({}, {});
       expect(active).toEqual(["read", "tool_search"]);
 
-      // Worker profile (deferredTools: false) clears activation hooks and omits defaultActive: false.
+      armLessonProposal("user_correction");
+      active = ["read", "tool_search", "lesson_propose"];
+      setActiveCalls.length = 0;
+      await handlers.get("session_tree")!({}, {});
+      expect(peekLessonProposalArming()).toBeNull();
+      expect(setActiveCalls).toEqual([]);
+      await handlers.get("before_agent_start")!({}, {});
+      expect(active).toEqual(["read", "tool_search"]);
+
+      // 6. session_shutdown detaches the host pi so subsequent armLessonProposal does not touch it.
+      await handlers.get("session_shutdown")!({}, {});
+      setActiveCalls.length = 0;
+      armLessonProposal("explicit");
+      expect(setActiveCalls).toEqual([]);
+      resetLessonProposalArming();
+
+      // 7. Worker profile (deferredTools: false) omits defaultActive, keeps 3 worker handlers, and never calls setActiveTools.
       setCapabilityProfile({
         shell: false,
         files: false,
@@ -277,17 +368,45 @@ describe("galaxy-tool-exposure", () => {
         deferredTools: false,
       });
       registered.length = 0;
-      const setCalls = vi.fn();
-      registerLessonProposeTool({
+      const workerHandlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+      const workerSetCalls = vi.fn();
+      const workerPi = {
+        on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+          workerHandlers.set(event, handler),
         getActiveTools: () => [],
-        setActiveTools: setCalls,
+        setActiveTools: workerSetCalls,
         registerTool: (tool: { name: string; defaultActive?: boolean }) => registered.push(tool),
-      } as never);
+      };
+      registerLessonArmingLifecycle(workerPi as never);
+      registerLessonProposeTool(workerPi as never);
       expect(registered[0].defaultActive).toBeUndefined();
+      expect([...workerHandlers.keys()].sort()).toEqual([
+        "agent_end",
+        "agent_start",
+        "session_start",
+      ]);
       armLessonProposal("explicit");
-      expect(setCalls).not.toHaveBeenCalled();
+      expect(workerSetCalls).not.toHaveBeenCalled();
+
+      // 8. Errors from setActiveTools are surfaced instead of swallowed by bare try/catch.
+      setCapabilityProfile(null);
+      const throwingHandlers = new Map<
+        string,
+        (event: unknown, ctx: unknown) => Promise<unknown>
+      >();
+      registerLessonArmingLifecycle({
+        on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+          throwingHandlers.set(event, handler),
+        getActiveTools: () => ["read"],
+        setActiveTools: () => {
+          throw new Error("setActiveTools boom");
+        },
+      } as never);
+      expect(() => armLessonProposal("explicit")).toThrow("setActiveTools boom");
+      await throwingHandlers.get("session_shutdown")!({}, {});
     } finally {
       vi.unstubAllEnvs();
+      fs.rmSync(tmpLessons, { recursive: true, force: true });
     }
   });
 
