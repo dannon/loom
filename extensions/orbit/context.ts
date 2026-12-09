@@ -1117,8 +1117,18 @@ export function setupContextInjection(pi: ExtensionAPI): void {
             m.customType === ORBIT_LESSONS_CONTEXT_TYPE)
         ),
     );
+    const readOnlyTools = new Set<string>();
+    const nonReadOnlyTools = new Set<string>();
+    if (typeof pi.getAllTools === "function") {
+      for (const t of pi.getAllTools()) {
+        if (t.annotations?.readOnlyHint === true) readOnlyTools.add(t.name);
+        else if (t.annotations?.readOnlyHint === false) nonReadOnlyTools.add(t.name);
+      }
+    }
     const { messages } = clearStaleToolResults(filtered, {
       contextWindowTokens: ctx?.model?.contextWindow,
+      ...(readOnlyTools.size > 0 ? { readOnlyTools } : {}),
+      ...(nonReadOnlyTools.size > 0 ? { nonReadOnlyTools } : {}),
     });
 
     // Insert project-data messages just BEFORE the current user turn rather

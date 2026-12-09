@@ -7,13 +7,11 @@
  */
 
 import { utf8ByteLength } from "../../shared/truncate-middle.js";
-import { GALAXY_OUTPUT_MARKER } from "./galaxy-output";
+import { GALAXY_OUTPUT_MARKER, MCP_OUTPUT_MARKER } from "./galaxy-output";
 import { isCompactContextWindow } from "./galaxy-tool-exposure";
 
 const MIN_CLEARABLE_BYTES = 600;
 const MAX_ID_STUBS = 6;
-
-const MCP_OUTPUT_MARKER = "[loom MCP output recovery]";
 
 export interface StaleResultThresholds {
   triggerBytes: number;
@@ -24,6 +22,10 @@ export interface StaleResultThresholds {
 export interface ClearStaleToolResultsOptions {
   contextWindowTokens?: number;
   activeOutputIds?: ReadonlySet<string>;
+  /** Tools explicitly declaring `annotations.readOnlyHint === true`. */
+  readOnlyTools?: ReadonlySet<string>;
+  /** Tools explicitly declaring `annotations.readOnlyHint === false` (never cleared). */
+  nonReadOnlyTools?: ReadonlySet<string>;
 }
 
 export interface MessageLike {
@@ -111,11 +113,19 @@ export function staleResultThresholds(contextWindowTokens?: number): StaleResult
   };
 }
 
-export function isClearableReadOnlyTool(toolName: string | undefined): boolean {
+export function isClearableReadOnlyTool(
+  toolName: string | undefined,
+  readOnlyTools?: ReadonlySet<string>,
+  nonReadOnlyTools?: ReadonlySet<string>,
+): boolean {
   if (!toolName) return false;
+  if (nonReadOnlyTools?.has(toolName)) return false;
+  if (readOnlyTools?.has(toolName)) return true;
   const bare = toolName.startsWith("mcp__galaxy__")
     ? toolName.slice("mcp__galaxy__".length)
     : toolName;
+  if (nonReadOnlyTools?.has(bare)) return false;
+  if (readOnlyTools?.has(bare)) return true;
   if (CLEARABLE_READ_ONLY_TOOLS.has(bare)) return true;
   if (
     bare.startsWith("brc-analytics_") ||
@@ -321,6 +331,8 @@ function scanCandidates<T extends MessageLike>(
   messages: readonly T[],
   keepRecent: number,
   explicitActive: ReadonlySet<string>,
+  readOnlyTools?: ReadonlySet<string>,
+  nonReadOnlyTools?: ReadonlySet<string>,
 ): CandidateScan {
   const toolResultIndices: number[] = [];
   const consumedOutputIds = new Set<string>();
@@ -370,7 +382,7 @@ function scanCandidates<T extends MessageLike>(
     if (protectedIndices.has(index)) continue;
     const msg = messages[index];
     if (msg.isError === true) continue;
-    if (!isClearableReadOnlyTool(msg.toolName)) continue;
+    if (!isClearableReadOnlyTool(msg.toolName, readOnlyTools, nonReadOnlyTools)) continue;
 
     const text = textByIndex.get(index) ?? "";
     const bytes = utf8ByteLength(text);
@@ -465,10 +477,22 @@ export function clearStaleToolResults<T extends MessageLike>(
   const { triggerBytes, batchBytes, keepRecent } = staleResultThresholds(opts.contextWindowTokens);
   const explicitActive = opts.activeOutputIds ?? new Set<string>();
 
-  const fullScan = scanCandidates(messages, keepRecent, explicitActive);
+  const fullScan = scanCandidates(
+    messages,
+    keepRecent,
+    explicitActive,
+    opts.readOnlyTools,
+    opts.nonReadOnlyTools,
+  );
   let forced = new Set<string>();
   for (const boundary of fullScan.transitionIndices) {
-    const prefixScan = scanCandidates(messages.slice(0, boundary), keepRecent, explicitActive);
+    const prefixScan = scanCandidates(
+      messages.slice(0, boundary),
+      keepRecent,
+      explicitActive,
+      opts.readOnlyTools,
+      opts.nonReadOnlyTools,
+    );
     forced = selectClearedIds(prefixScan, triggerBytes, batchBytes, forced);
   }
 
