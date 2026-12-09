@@ -64,7 +64,7 @@ const GALAXY_OPS_NAMES = new Set([...allOperations.map((op) => op.name), "galaxy
 const TOOL_GROUPS = [
   ["pi builtins", (n) => /^(read|write|edit|bash|grep|find|ls)$/.test(n)],
   ["mcp gateway", (n) => /^mcp($|_)|^mcpScript$/.test(n)],
-  ["brc-analytics", (n) => n.startsWith("brc-analytics_")],
+  ["brc-analytics", (n) => n.startsWith("mcp__brc_analytics__") || n.startsWith("brc-analytics_")],
   [
     "web + gtn",
     (n) => /^(web_search|fetch_content|get_search_content|source_check|code_search)$|^gtn_/.test(n),
