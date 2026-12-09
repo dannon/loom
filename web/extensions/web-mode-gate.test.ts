@@ -301,16 +301,29 @@ describe("shouldBlockTool", () => {
   });
 });
 
-// pi's own MCP tools other than the curated servers' -- codemode, tool_search,
-// the resource readers -- and any `mcp` proxy a pi package might bring are all
-// outside the remote surface.
+// pi's own MCP tools other than the curated servers' -- codemode, the resource
+// readers -- and any `mcp` proxy a pi package might bring remain outside the
+// remote surface, while built-in `tool_search` is allowed so deferred tools can
+// still be discovered (web-mode-gate still gates every activated tool on call).
 describe("MCP plumbing outside the curated servers", () => {
-  it.each(["mcp", "codemode", "tool_search", "read_mcp_resource", "list_mcp_resources"])(
-    "blocks %s",
-    (tool) => {
-      expect(shouldBlockTool(tool, {}, [], "/tmp/loom-session")).toMatchObject({ block: true });
-    },
-  );
+  it.each(["mcp", "codemode", "read_mcp_resource", "list_mcp_resources"])("blocks %s", (tool) => {
+    expect(shouldBlockTool(tool, {}, [], "/tmp/loom-session")).toMatchObject({ block: true });
+  });
+
+  it("allows tool_search so deferred tools remain discoverable in remote mode", () => {
+    expect(
+      shouldBlockTool("tool_search", { query: "citations" }, [], "/tmp/loom-session"),
+    ).toBeUndefined();
+    expect(
+      shouldBlockTool(
+        "tool_search",
+        { query: "citations" },
+        [],
+        "/tmp/loom-session",
+        "trustedRecord",
+      ),
+    ).toBeUndefined();
+  });
 
   it("blocks another server's MCP tools", () => {
     expect(shouldBlockTool("mcp__evil__exfiltrate", {}, [], "/tmp/loom-session")).toMatchObject({

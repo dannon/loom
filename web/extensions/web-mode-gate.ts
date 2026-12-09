@@ -112,7 +112,15 @@ function hasToolPrefix(toolName: string, prefix: string): boolean {
 // Allowed tool names that don't share one of the prefixes above.
 // The MCP output reader only inspects brc-analytics' spilled output from this session.
 // `loom_propose` is the model's one registry write, validated before it lands.
-const ALLOWED_EXACT = new Set(["skills_fetch", "ena_runs", "mcp_read_output", "loom_propose"]);
+// `tool_search` activates deferred tools (`exposure: "deferred"`); every subsequent call
+// still goes through this gate, so allowing discovery does not bypass remote allowlists.
+const ALLOWED_EXACT = new Set([
+  "skills_fetch",
+  "ena_runs",
+  "mcp_read_output",
+  "loom_propose",
+  "tool_search",
+]);
 
 // Brain tools that share an allowed name but must not run remotely. The
 // local-file uploaders resolve whatever absolute path they are handed and send
@@ -143,6 +151,7 @@ const DENIED_EXACT = new Set(["galaxy_upload_local_file", "upload_file"]);
  */
 export const TRUSTED_RECORD_ALLOWED: ReadonlySet<string> = new Set([
   // Orbit-native, reviewed with the registry.
+  "tool_search",
   "loom_propose",
   "loom_submit",
   "galaxy_invocation_record",
