@@ -188,16 +188,8 @@
                   "label": "Source for the reference genome",
                   "value": "indexed",
                   "options": [
-                    [
-                      "Use a built-in genome",
-                      "indexed",
-                      true
-                    ],
-                    [
-                      "Use a genome from history",
-                      "history",
-                      false
-                    ]
+                    ["Use a built-in genome", "indexed", true],
+                    ["Use a genome from history", "history", false]
                   ]
                 },
                 "cases": [
@@ -211,16 +203,8 @@
                         "value": "hg38",
                         "optional": false,
                         "options": [
-                          [
-                            "Human (hg38)",
-                            "hg38",
-                            true
-                          ],
-                          [
-                            "Mouse (mm10)",
-                            "mm10",
-                            false
-                          ]
+                          ["Human (hg38)", "hg38", true],
+                          ["Mouse (mm10)", "mm10", false]
                         ],
                         "data_table": "hisat2_indexes"
                       }
@@ -233,9 +217,7 @@
                         "name": "history_item",
                         "type": "data",
                         "label": "Select the reference genome",
-                        "extensions": [
-                          "fasta"
-                        ],
+                        "extensions": ["fasta"],
                         "optional": false
                       }
                     ]
@@ -251,16 +233,8 @@
                   "label": "Single-end or paired-end reads?",
                   "value": "single",
                   "options": [
-                    [
-                      "Individual unpaired reads",
-                      "single",
-                      true
-                    ],
-                    [
-                      "Individual paired-end reads",
-                      "paired",
-                      false
-                    ]
+                    ["Individual unpaired reads", "single", true],
+                    ["Individual paired-end reads", "paired", false]
                   ]
                 },
                 "cases": [
@@ -271,11 +245,7 @@
                         "name": "input_1",
                         "type": "data",
                         "label": "FASTA/Q file",
-                        "extensions": [
-                          "fastqsanger",
-                          "fastqsanger.gz",
-                          "fastq"
-                        ],
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
                         "optional": false
                       }
                     ]
@@ -287,22 +257,14 @@
                         "name": "input_1",
                         "type": "data",
                         "label": "Forward reads (R1)",
-                        "extensions": [
-                          "fastqsanger",
-                          "fastqsanger.gz",
-                          "fastq"
-                        ],
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
                         "optional": false
                       },
                       {
                         "name": "input_2",
                         "type": "data",
                         "label": "Reverse reads (R2)",
-                        "extensions": [
-                          "fastqsanger",
-                          "fastqsanger.gz",
-                          "fastq"
-                        ],
+                        "extensions": ["fastqsanger", "fastqsanger.gz", "fastq"],
                         "optional": false
                       }
                     ]
