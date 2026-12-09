@@ -1,6 +1,11 @@
 export function activeModelBlock(options?: { model?: string; provider?: string }): string;
 export function currentDateBlock(now?: Date, options?: { record?: string }): string;
-export function parameterReviewBlock(options?: { approved?: string }): string;
+export function parameterReviewBlock(options?: {
+  approved?: string;
+  recordFile?: string;
+  compact?: boolean;
+  readOnlyRecord?: boolean;
+}): string;
 export function sraImportGuidance(options?: {
   before?: string;
   record?: string;
@@ -11,7 +16,11 @@ export function draftingAPlan(options?: {
   local?: boolean;
   resume?: string;
 }): string;
-export function chatFormatting(options?: { results?: string }): string;
+export function chatFormatting(options?: {
+  results?: string;
+  links?: string;
+  compact?: boolean;
+}): string;
 export function galaxyTerminology(options?: {
   tool?: (name: string) => string;
   more?: string[];
@@ -22,6 +31,7 @@ export function artifactLinkGuidance(options?: {
   record?: string;
   blocks?: string;
   root?: string;
+  compact?: boolean;
 }): string;
 export function noLocalShellBlock(options?: { tools?: string; instead?: string }): string;
 export function galaxyUnavailableBlock(options?: { cause?: string; remedy?: string }): string;
@@ -44,6 +54,7 @@ export function operatingDiscipline(options?: {
   realMechanism?: string;
   exists?: string;
   exportHint?: string;
+  compact?: boolean;
 }): string;
 export function verificationBlock(options?: {
   record?: string;
@@ -53,6 +64,7 @@ export function verificationBlock(options?: {
   await?: string;
   awaitJobs?: string;
   inspect?: string;
+  compact?: boolean;
 }): string;
 export function recordWrites(options?: {
   tool?: (name: string) => string;
@@ -63,6 +75,9 @@ export function recordWrites(options?: {
   visibility?: string;
   writeVerb?: string;
   writeClaim?: string;
+  compact?: boolean;
+  page?: boolean;
+  readOnly?: boolean;
 }): string;
 export function planConvention(options?: {
   tool?: (name: string) => string;
@@ -77,6 +92,10 @@ export function planConvention(options?: {
   awaitRun?: string;
   anchor?: (id: string) => string;
   anchorGuidance?: string;
+  compact?: boolean;
+  galaxyConnected?: boolean;
+  localOnly?: boolean;
+  readOnlyRecord?: boolean;
 }): string;
 export function executingAStep(options?: {
   record?: string;
@@ -84,4 +103,11 @@ export function executingAStep(options?: {
   recording?: string;
   waiting?: string;
   tail?: string;
+  compact?: boolean;
+}): string;
+export function galaxyCompactGuidance(options?: {
+  tool?: (name: string) => string;
+  local?: boolean;
+  page?: boolean;
+  uploadLocal?: string;
 }): string;

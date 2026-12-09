@@ -15,6 +15,9 @@ import {
 } from "../extensions/orbit/galaxy-tool-exposure";
 import { createGalaxyOpsToolSource } from "../extensions/orbit/galaxy-ops-tools";
 import { buildDeferredToolsBlock, setupContextInjection } from "../extensions/orbit/context";
+import { setNotebookPath } from "../extensions/orbit/state";
+import { setInstructionSource } from "../extensions/orbit/user-instructions";
+import { setConfigSource } from "../shared/config-source.js";
 import { orbitMcpServers } from "../extensions/orbit/mcp-servers";
 import {
   armLessonProposal,
@@ -368,9 +371,22 @@ describe("galaxy-tool-exposure", () => {
     expect(worker.setActiveTools).not.toHaveBeenCalled();
   });
 
-  it("handles compact prompt combinations (Llama-4 omitAnchors, read-only page notebook, remote-only)", async () => {
+  it("handles compact prompt combinations (Llama-4 omitAnchors, read-only page notebook, remote-only, local-mode, disconnected)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "loom-compact-prompt-"));
+    const stubCleanEnv = () => {
+      for (const name of Object.keys(process.env)) {
+        if (/^(ORBIT|LOOM|GALAXY)_/.test(name)) vi.stubEnv(name, undefined);
+      }
+      vi.stubEnv("PI_CODING_AGENT_DIR", tmpDir);
+    };
+    stubCleanEnv();
     vi.stubEnv("GALAXY_URL", "https://galaxy.example.org");
     vi.stubEnv("GALAXY_API_KEY", "fixture-key");
+    setConfigSource({
+      load: () => ({ llm: { active: "tacc", providers: { tacc: { model: "qwen3-32b" } } } }),
+    });
+    setInstructionSource({ files: () => [] });
+    setNotebookPath(null);
     try {
       const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
       setupContextInjection({
@@ -383,13 +399,105 @@ describe("galaxy-tool-exposure", () => {
       const llamaCompact = (await beforeAgentStart(
         {},
         {
-          cwd: process.cwd(),
+          cwd: tmpDir,
           model: { id: "Llama-4-Maverick-17B", provider: "tacc", contextWindow: 32_000 },
           ui: { notify: () => {} },
         },
       )) as { systemPrompt: string };
       expect(llamaCompact.systemPrompt).toContain("Do not write `{#plan-X-step-N}` anchors");
       expect(llamaCompact.systemPrompt).toContain("inputs_by");
+      expect(llamaCompact.systemPrompt).toContain("loom_propose");
+      expect(llamaCompact.systemPrompt).toContain("/approve");
+      expect(llamaCompact.systemPrompt).toContain("proposalId");
+      expect(llamaCompact.systemPrompt).toContain("notebook_list_galaxy_pages");
+      expect(llamaCompact.systemPrompt).toContain("notebook_resume_from_galaxy");
+      expect(llamaCompact.systemPrompt).toContain("drop the surrounding ```plan fence");
+
+      // executionMode=local must not direct recommend_iwc_workflows or Galaxy routing tags.
+      setConfigSource({ load: () => ({ executionMode: "local" }) });
+      const localCompact = (await beforeAgentStart(
+        {},
+        {
+          cwd: tmpDir,
+          model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_000 },
+          ui: { notify: () => {} },
+        },
+      )) as { systemPrompt: string };
+      expect(localCompact.systemPrompt).not.toContain("recommend_iwc_workflows");
+      expect(localCompact.systemPrompt).toContain("## Execution mode: LOCAL");
+      expect(localCompact.systemPrompt).toMatch(/All step\s+routing must be `\[local\]`/);
+      const localPlanHeading = localCompact.systemPrompt.slice(
+        localCompact.systemPrompt.indexOf("## Project model and plan sections"),
+        localCompact.systemPrompt.indexOf("## Parameter review"),
+      );
+      expect(localPlanHeading).toContain("`[local]`");
+      expect(localPlanHeading).not.toContain("`[remote]`");
+
+      // Disconnected Galaxy must also drop recommend_iwc_workflows from compact plan guidance.
+      setConfigSource({ load: () => ({}) });
+      vi.stubEnv("GALAXY_URL", undefined);
+      vi.stubEnv("GALAXY_API_KEY", undefined);
+      const disconnectedCompact = (await beforeAgentStart(
+        {},
+        {
+          cwd: tmpDir,
+          model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_000 },
+          ui: { notify: () => {} },
+        },
+      )) as { systemPrompt: string };
+      expect(disconnectedCompact.systemPrompt).not.toContain("recommend_iwc_workflows");
+
+      // Reconnect Galaxy + remote-only shell: plan routing restricts to `[remote]` (no [hybrid]/[local]).
+      vi.stubEnv("GALAXY_URL", "https://galaxy.example.org");
+      vi.stubEnv("GALAXY_API_KEY", "fixture-key");
+      setCapabilityProfile({
+        shell: false,
+        files: true,
+        notebook: "file",
+        network: true,
+        mcpServers: false,
+        ui: "desktop",
+        galaxy: "write",
+        deferredTools: false,
+      });
+      const remoteOnlyCompact = (await beforeAgentStart(
+        {},
+        {
+          cwd: tmpDir,
+          model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_000 },
+          ui: { notify: () => {} },
+        },
+      )) as { systemPrompt: string };
+      const remotePlanSection = remoteOnlyCompact.systemPrompt.slice(
+        remoteOnlyCompact.systemPrompt.indexOf("## Project model and plan sections"),
+        remoteOnlyCompact.systemPrompt.indexOf("## Parameter review"),
+      );
+      expect(remotePlanSection).toContain("`[remote]`");
+      expect(remotePlanSection).not.toContain("`[hybrid]`");
+      expect(remotePlanSection).not.toContain("`[local]`");
+
+      // Writable page notebook keeps `~~~` fence guidance for Galaxy pages.
+      setCapabilityProfile({
+        shell: false,
+        files: false,
+        notebook: "page",
+        network: false,
+        mcpServers: false,
+        ui: "worker",
+        galaxy: "write",
+        deferredTools: false,
+      });
+      const writablePageCompact = (await beforeAgentStart(
+        {},
+        {
+          cwd: tmpDir,
+          model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_000 },
+          ui: { notify: () => {} },
+        },
+      )) as { systemPrompt: string };
+      expect(writablePageCompact.systemPrompt).toContain("update_page");
+      expect(writablePageCompact.systemPrompt).toContain("~~~");
+      expect(writablePageCompact.systemPrompt).not.toContain("notebook_list_galaxy_pages");
 
       setCapabilityProfile({
         shell: false,
@@ -404,7 +512,7 @@ describe("galaxy-tool-exposure", () => {
       const readOnlyCompact = (await beforeAgentStart(
         {},
         {
-          cwd: process.cwd(),
+          cwd: tmpDir,
           model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_000 },
           ui: { notify: () => {} },
         },
@@ -413,15 +521,42 @@ describe("galaxy-tool-exposure", () => {
       expect(readOnlyCompact.systemPrompt).not.toContain(
         "Write to the notebook in the same turn you submit a run",
       );
+      expect(readOnlyCompact.systemPrompt).not.toContain("only then write to");
       expect(readOnlyCompact.systemPrompt).not.toContain("## Deferred tools");
     } finally {
+      setNotebookPath(null);
+      setInstructionSource(null);
+      setConfigSource(null);
       vi.unstubAllEnvs();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
   it("switches to compact system prompt on <=48K context windows while preserving core Orbit invariants", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "loom-compact-ratio-"));
+    for (const name of Object.keys(process.env)) {
+      if (/^(ORBIT|LOOM|GALAXY)_/.test(name)) vi.stubEnv(name, undefined);
+    }
+    vi.stubEnv("PI_CODING_AGENT_DIR", tmpDir);
     vi.stubEnv("GALAXY_URL", "https://galaxy.example.org");
     vi.stubEnv("GALAXY_API_KEY", "fixture-key");
+    setConfigSource({
+      load: () => ({
+        llm: { active: "anthropic", providers: { anthropic: { model: "claude-test" } } },
+      }),
+    });
+    setInstructionSource({ files: () => [] });
+    setNotebookPath(null);
+    setCapabilityProfile({
+      shell: true,
+      files: true,
+      notebook: "file",
+      network: true,
+      mcpServers: true,
+      ui: "cli",
+      galaxy: "write",
+      deferredTools: true,
+    });
     try {
       const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
       setupContextInjection({
@@ -433,7 +568,7 @@ describe("galaxy-tool-exposure", () => {
       const standard = (await beforeAgentStart(
         {},
         {
-          cwd: process.cwd(),
+          cwd: tmpDir,
           model: { id: "claude-test", provider: "anthropic", contextWindow: 128_000 },
           ui: { notify: () => {} },
         },
@@ -442,7 +577,7 @@ describe("galaxy-tool-exposure", () => {
       const compact = (await beforeAgentStart(
         {},
         {
-          cwd: process.cwd(),
+          cwd: tmpDir,
           model: { id: "qwen3-32b", provider: "tacc", contextWindow: 32_768 },
           ui: { notify: () => {} },
         },
@@ -451,6 +586,7 @@ describe("galaxy-tool-exposure", () => {
       expect(compact.systemPrompt.length).toBeLessThan(standard.systemPrompt.length * 0.45);
       for (const required of [
         "## Operating discipline",
+        "Compaction (shrinking the",
         "## Verification before completion",
         "Evidence comes before assertion",
         "## Project model and plan sections",
@@ -462,13 +598,24 @@ describe("galaxy-tool-exposure", () => {
         "udt-authoring",
         "upload_file_from_url",
         "fasterq_dump",
+        "loom_propose",
+        "/approve",
+        "proposalId",
+        "notebook_list_galaxy_pages",
+        "history_id",
+        "notebook_resume_from_galaxy",
+        "drop the surrounding ```plan fence",
       ]) {
         expect(compact.systemPrompt, required).toContain(required);
       }
       expect(compact.systemPrompt).not.toContain("### Verification examples");
       expect(compact.systemPrompt).not.toContain("### Plan section template");
     } finally {
+      setNotebookPath(null);
+      setInstructionSource(null);
+      setConfigSource(null);
       vi.unstubAllEnvs();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
