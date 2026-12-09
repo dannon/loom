@@ -677,7 +677,7 @@ the history or the invocation to see whether Galaxy took it; never replay a subm
 
 ## Deferred tools (`tool_search`)
 
-Core Galaxy, IWC, UDT, workflow, upload, and job-triage tools are active directly. Long-tail Galaxy operations (pages, citations, tool panel, biocontainer lookup, UDT management, user/server info), `brc-analytics` MCP tools, dashboards, notebook page sync, `lessons_search`, and `ena_runs` are deferred -- call `tool_search` with a keyword or tool name to load them on demand.
+Core Galaxy, IWC, UDT, workflow, upload, and job-triage tools are active directly. Long-tail Galaxy operations (pages, citations, tool panel, biocontainer lookup, UDT management, user/server info), `brc-analytics` MCP tools (organisms, assemblies, lineage), dashboards, notebook page sync, `lessons_search`, and `ena_runs` are deferred -- call `tool_search` with a keyword or tool name to load them on demand.
 
 ### Slow Galaxy requests
 

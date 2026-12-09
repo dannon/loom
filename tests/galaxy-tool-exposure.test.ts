@@ -351,8 +351,35 @@ describe("galaxy-tool-exposure", () => {
   it("emits the tool_search pointer only when deferredTools is enabled and tool_search is available", async () => {
     setConfigSource({ load: () => ({}) });
     setInstructionSource({ files: () => [] });
-    expect(buildDeferredToolsBlock()).toContain("tool_search");
+    const full = buildDeferredToolsBlock();
+    expect(full).toContain("tool_search");
+    expect(full).toContain("(organisms, assemblies, lineage)");
+    expect(full).toContain("notebook page sync");
     expect(buildDeferredToolsBlock({ hasToolSearch: false })).toBe("");
+
+    setConfigSource({ load: () => ({ executionMode: "local" }) });
+    const localBlock = buildDeferredToolsBlock();
+    expect(localBlock).toContain("local-only");
+    expect(localBlock).toContain("(organisms, assemblies, lineage)");
+    expect(localBlock).not.toContain("Core Galaxy");
+    expect(localBlock).not.toContain("notebook page sync");
+
+    setConfigSource({ load: () => ({}) });
+    setCapabilityProfile({ ...profileFromEnv({}), deferredTools: true, galaxy: "read" });
+    const readOnlyBlock = buildDeferredToolsBlock();
+    expect(readOnlyBlock).toContain("Core read-only Galaxy");
+    expect(readOnlyBlock).not.toContain("notebook page sync");
+
+    setCapabilityProfile({
+      ...profileFromEnv({}),
+      deferredTools: true,
+      mcpServers: false,
+      notebook: "page",
+    });
+    const noMcpPageBlock = buildDeferredToolsBlock();
+    expect(noMcpPageBlock).not.toContain("brc-analytics");
+    expect(noMcpPageBlock).not.toContain("notebook page sync");
+
     setCapabilityProfile({
       shell: false,
       files: false,

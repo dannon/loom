@@ -245,14 +245,43 @@ page id:
 /**
  * Concise pointer to pi's native `tool_search` when the host defers long-tail tools (#660).
  * Omitted when `deferredTools` is false (e.g. browser worker) or when `tool_search` is not
- * registered so fallback hosts and browser prompt goldens stay accurate.
+ * registered, and adapts to local-only, read-only, page-notebook, and MCP capabilities.
  */
 export function buildDeferredToolsBlock(opts?: { hasToolSearch?: boolean }): string {
-  if (capabilityProfile().deferredTools !== true) return "";
+  const profile = capabilityProfile();
+  if (profile.deferredTools !== true) return "";
   if (opts?.hasToolSearch === false) return "";
+  const readOnly = galaxyReadOnly();
+  const localOnly = loadConfig().executionMode === "local";
+  const deferredParts: string[] = [];
+  if (!localOnly) {
+    deferredParts.push(
+      readOnly
+        ? "Long-tail read-only Galaxy operations (pages, citations, tool panel, biocontainer lookup, UDT info, user/server info)"
+        : "Long-tail Galaxy operations (pages, citations, tool panel, biocontainer lookup, UDT management, user/server info)",
+    );
+  }
+  if (profile.mcpServers) {
+    deferredParts.push("`brc-analytics` MCP tools (organisms, assemblies, lineage)");
+  }
+  deferredParts.push("dashboards");
+  if (profile.notebook !== "page" && !readOnly && !localOnly) {
+    deferredParts.push("notebook page sync");
+  }
+  deferredParts.push("`lessons_search`", "and `ena_runs`");
+  const deferredList = deferredParts.join(", ");
+  if (localOnly) {
+    return `## Deferred tools (\`tool_search\`)
+
+In local-only mode, ${deferredList} are deferred -- call \`tool_search\` with a keyword or tool name to load them on demand.
+`;
+  }
+  const activeLead = readOnly
+    ? "Core read-only Galaxy inspection and job-lookup tools are active directly."
+    : "Core Galaxy, IWC, UDT, workflow, upload, and job-triage tools are active directly.";
   return `## Deferred tools (\`tool_search\`)
 
-Core Galaxy, IWC, UDT, workflow, upload, and job-triage tools are active directly. Long-tail Galaxy operations (pages, citations, tool panel, biocontainer lookup, UDT management, user/server info), \`brc-analytics\` MCP tools, dashboards, notebook page sync, \`lessons_search\`, and \`ena_runs\` are deferred -- call \`tool_search\` with a keyword or tool name to load them on demand.
+${activeLead} ${deferredList} are deferred -- call \`tool_search\` with a keyword or tool name to load them on demand.
 `;
 }
 
