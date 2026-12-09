@@ -450,6 +450,56 @@ describe("stale-tool-results", () => {
     expect(afterReopen.messages[4]).toBe(dataReopen);
   });
 
+  it("parses top-level nextOffset accurately even when lesson or skill hints are appended to output-reader results", () => {
+    const udtWithLessonBlock: TestMessage = {
+      role: "toolResult",
+      toolCallId: "tc_udt_lesson",
+      toolName: "galaxy_read_output",
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: paddedJson(
+            {
+              outputId: "out_udt_lesson",
+              type: "user_tool_catalog",
+              nextOffset: null,
+              galaxyPage: { hasNext: true, nextOffset: 50, totalItems: 100 },
+            },
+            8_000,
+          ),
+        },
+        { type: "text", text: "[loom lesson] Check first: inspect tool inputs." },
+      ],
+    };
+    const udtWithInlineSkillHint = makeToolResult(
+      "tc_udt_skill",
+      "mcp_read_output",
+      `${paddedJson(
+        {
+          outputId: "out_udt_skill",
+          type: "user_tool_catalog",
+          nextOffset: null,
+          galaxyPage: { hasNext: true, nextOffset: 75, totalItems: 150 },
+        },
+        8_000,
+      )}\n\n[loom] Fetch failed -- inspect ENA/SRA URLs first.`,
+    );
+    const udtTail = makeToolResult(
+      "tc_udt_tail",
+      "get_histories",
+      paddedJson({ id: "4444444444444444" }, 8_000),
+    );
+    const rec1 = makeToolResult("tc_rec1", "get_histories", "z".repeat(700));
+    const rec2 = makeToolResult("tc_rec2", "get_histories", "z".repeat(700));
+
+    const out = clearStaleToolResults(
+      [udtWithLessonBlock, udtWithInlineSkillHint, udtTail, rec1, rec2],
+      { contextWindowTokens: 32_768 },
+    );
+    expect(out.clearedToolCallIds).toEqual(["tc_udt_lesson", "tc_udt_skill"]);
+  });
+
   it("preserves non-text (e.g. image) content blocks when clearing stale text results", () => {
     const imgBlock = { type: "image", data: "base64png", mimeType: "image/png" };
     const r1 = makeToolResult("tc_img", "read", "x".repeat(9_000), { extraBlocks: [imgBlock] });

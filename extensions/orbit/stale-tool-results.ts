@@ -163,23 +163,69 @@ function extractSpillOutputId(text: string): string | undefined {
   return match?.[1];
 }
 
-function parseJsonObject(text: string): Record<string, unknown> | undefined {
-  const trimmed = text.trim();
+function firstTextBlock(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  for (const part of content) {
+    if (
+      part &&
+      typeof part === "object" &&
+      (part as { type?: unknown }).type === "text" &&
+      typeof (part as { text?: unknown }).text === "string"
+    ) {
+      return (part as { text: string }).text;
+    }
+  }
+  return "";
+}
+
+function parseLeadingJsonObject(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.trimStart();
   if (!trimmed.startsWith("{")) return undefined;
   try {
-    const parsed = JSON.parse(trimmed);
+    const parsed = JSON.parse(trimmed.trimEnd());
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : undefined;
   } catch {
+    // Trailing appended hints (e.g. `\n\n[loom] ...`) sit after the closing `}`.
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(trimmed.slice(0, i + 1));
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        }
+      }
+    }
     return undefined;
   }
 }
 
-function extractReaderOutputId(text: string): string | undefined {
-  const parsed = parseJsonObject(text);
-  if (typeof parsed?.outputId === "string" && parsed.outputId.length > 0) {
-    return parsed.outputId;
+function extractReaderOutputId(text: string, parsed?: Record<string, unknown>): string | undefined {
+  const obj = parsed ?? parseLeadingJsonObject(text);
+  if (typeof obj?.outputId === "string" && obj.outputId.length > 0) {
+    return obj.outputId;
   }
   const match = /"outputId"\s*:\s*"([^\s"\n]{1,128})"/.exec(text);
   return match?.[1];
@@ -190,10 +236,10 @@ function extractReaderOutputId(text: string): string | undefined {
  * Checks top-level JSON first so nested `galaxyPage.nextOffset` on `user_tool_catalog`
  * responses does not false-positive when the top-level `nextOffset` is `null`.
  */
-function hasPendingNextOffset(text: string): boolean {
-  const parsed = parseJsonObject(text);
-  if (parsed && Object.prototype.hasOwnProperty.call(parsed, "nextOffset")) {
-    return typeof parsed.nextOffset === "number";
+function hasPendingNextOffset(text: string, parsed?: Record<string, unknown>): boolean {
+  const obj = parsed ?? parseLeadingJsonObject(text);
+  if (obj && Object.prototype.hasOwnProperty.call(obj, "nextOffset")) {
+    return typeof obj.nextOffset === "number";
   }
   return /"nextOffset"\s*:\s*\d+/.test(text);
 }
@@ -242,16 +288,17 @@ interface ReaderPagingInfo {
   pending: boolean;
 }
 
-function readerPagingInfo(text: string): ReaderPagingInfo | undefined {
-  const parsed = parseJsonObject(text);
-  const outputId = extractReaderOutputId(text);
+function readerPagingInfo(content: unknown, fallbackText: string): ReaderPagingInfo | undefined {
+  const lead = firstTextBlock(content) || fallbackText;
+  const parsed = parseLeadingJsonObject(lead);
+  const outputId = extractReaderOutputId(lead, parsed);
   if (!outputId) return undefined;
   const pointer = typeof parsed?.pointer === "string" ? parsed.pointer : "";
   const type = typeof parsed?.type === "string" ? parsed.type : "";
   return {
     outputId,
     streamKey: `${outputId}\0${pointer}\0${type}`,
-    pending: hasPendingNextOffset(text),
+    pending: hasPendingNextOffset(lead, parsed),
   };
 }
 
@@ -291,7 +338,7 @@ function scanCandidates<T extends MessageLike>(
     const text = messageText(msg.content);
     textByIndex.set(i, text);
     if (isOutputReaderTool(msg.toolName) && msg.isError !== true) {
-      const info = readerPagingInfo(text);
+      const info = readerPagingInfo(msg.content, text);
       if (info) {
         pagingByIndex.set(i, info);
         const firstConsume = !consumedOutputIds.has(info.outputId);
