@@ -259,12 +259,33 @@ describe("galaxy-tool-exposure", () => {
       allTools: [
         { name: "read", exposure: "direct" },
         { name: "run_tool", exposure: "direct" },
-        { name: "tool_search", exposure: "model-only" },
+        { name: "tool_search", exposure: "model-only", reachesTools: () => "all" },
         { name: "get_tool_citations", exposure: "deferred" },
         { name: "upload_file", exposure: "hidden" },
       ],
     });
     expect(withSearch).toEqual(["read", "run_tool", "custom_activated", "tool_search"]);
+
+    // Hidden or non-discovery `tool_search` overrides (lacking `reachesTools`) must fall back instead of activating dummy `tool_search`.
+    const withoutReachesTools = reconcileDeferredActiveTools({
+      activeTools: ["read"],
+      allTools: [
+        { name: "read", exposure: "direct" },
+        { name: "tool_search", exposure: "direct" },
+        { name: "get_tool_citations", exposure: "deferred" },
+      ],
+    });
+    expect(withoutReachesTools).toEqual(["read", "get_tool_citations"]);
+
+    const hiddenSearch = reconcileDeferredActiveTools({
+      activeTools: ["read"],
+      allTools: [
+        { name: "read", exposure: "direct" },
+        { name: "tool_search", exposure: "hidden", reachesTools: () => "all" },
+        { name: "get_tool_citations", exposure: "deferred" },
+      ],
+    });
+    expect(hiddenSearch).toEqual(["read", "get_tool_citations"]);
 
     const withoutSearch = reconcileDeferredActiveTools({
       activeTools: ["read", "run_tool"],
@@ -310,7 +331,9 @@ describe("galaxy-tool-exposure", () => {
     expect(orbitMcpServers()["brc-analytics"].exposure).toBe("direct");
   });
 
-  it("emits the tool_search pointer only when deferredTools is enabled and tool_search is available", () => {
+  it("emits the tool_search pointer only when deferredTools is enabled and tool_search is available", async () => {
+    setConfigSource({ load: () => ({}) });
+    setInstructionSource({ files: () => [] });
     expect(buildDeferredToolsBlock()).toContain("tool_search");
     expect(buildDeferredToolsBlock({ hasToolSearch: false })).toBe("");
     setCapabilityProfile({
@@ -323,6 +346,27 @@ describe("galaxy-tool-exposure", () => {
       deferredTools: false,
     });
     expect(buildDeferredToolsBlock()).toBe("");
+
+    // setupContextInjection omits ## Deferred tools when `tool_search` lacks reachesTools or is hidden.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "loom-tool-search-block-"));
+    try {
+      setCapabilityProfile({ ...profileFromEnv({}), deferredTools: true });
+      for (const fakeSearch of [
+        { name: "tool_search", exposure: "direct" },
+        { name: "tool_search", exposure: "hidden", reachesTools: () => "all" },
+      ]) {
+        const mock = createMockPi({ allTools: [fakeSearch] });
+        setupContextInjection(mock.api as never);
+        const handlers = mock.handlers.get("before_agent_start")!;
+        const res = (await handlers[0](
+          {},
+          { cwd: tmpDir, model: { contextWindow: 128_000 }, ui: { notify: () => {} } },
+        )) as { systemPrompt: string };
+        expect(res.systemPrompt).not.toContain("## Deferred tools");
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("manages lesson_propose lifecycle across completions, retries, unused turns, session_start, session_tree, and shutdown without mid-run cache busts or _pendingToolNames wipes", async () => {
@@ -573,7 +617,9 @@ describe("galaxy-tool-exposure", () => {
         { name: "get_tool_citations", exposure: "deferred" },
         { name: "upload_file", exposure: "hidden" },
         { name: "lesson_propose", exposure: "direct" },
-        ...(opts.hasToolSearch ? [{ name: "tool_search", exposure: "model-only" }] : []),
+        ...(opts.hasToolSearch
+          ? [{ name: "tool_search", exposure: "model-only", reachesTools: () => "all" }]
+          : []),
       ];
       const mock = createMockPi({ initialActive: opts.initialActive, allTools });
       const setActiveCallsSpy = vi.fn((next: string[]) => {
@@ -656,7 +702,9 @@ describe("galaxy-tool-exposure", () => {
       setupContextInjection({
         on: (event: string, h: (event: unknown, ctx: unknown) => Promise<unknown>) =>
           handlers.set(event, h),
-        getAllTools: () => [{ name: "tool_search" }],
+        getAllTools: () => [
+          { name: "tool_search", exposure: "model-only", reachesTools: () => "all" },
+        ],
       } as never);
       const beforeAgentStart = handlers.get("before_agent_start")!;
 

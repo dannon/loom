@@ -151,20 +151,36 @@ export function withToolExposure<T extends object>(
   });
 }
 
+export interface ToolInfoLike {
+  name: string;
+  exposure?: string;
+  reachesTools?: unknown;
+}
+
+/**
+ * True only when `tool_search` is registered, non-hidden, and declares Pi's discovery hook
+ * (`reachesTools`), matching Pi's own MCP discovery check (`mcp/index.js`).
+ */
+export function hasUsableToolSearch(allTools: ReadonlyArray<ToolInfoLike>): boolean {
+  return allTools.some(
+    (t) =>
+      t.name === "tool_search" && t.exposure !== "hidden" && typeof t.reachesTools === "function",
+  );
+}
+
 /**
  * Compute the next active-tool list on session start for hosts with `deferredTools: true`.
  *
- * - If pi's built-in `tool_search` is registered, merge-activate it without clobbering
+ * - If pi's built-in `tool_search` is usable, merge-activate it without clobbering
  *   existing active tools.
- * - If `tool_search` is absent (e.g. an SDK host that did not load it), fall back to
+ * - If `tool_search` is absent or unusable (e.g. overridden/hidden), fall back to
  *   activating all registered `deferred` tools so nothing becomes unreachable.
  */
 export function reconcileDeferredActiveTools(input: {
   activeTools: readonly string[];
-  allTools: ReadonlyArray<{ name: string; exposure?: string }>;
+  allTools: ReadonlyArray<ToolInfoLike>;
 }): string[] {
-  const hasToolSearch = input.allTools.some((t) => t.name === "tool_search");
-  if (hasToolSearch) {
+  if (hasUsableToolSearch(input.allTools)) {
     return [...new Set([...input.activeTools, "tool_search"])];
   }
   const deferredNames = input.allTools.filter((t) => t.exposure === "deferred").map((t) => t.name);

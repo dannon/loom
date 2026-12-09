@@ -59,7 +59,7 @@ import {
   verificationBlock,
 } from "../../shared/prompt-blocks.js";
 import { galaxyToolFamily } from "./galaxy-tool-source";
-import { isCompactContextWindow } from "./galaxy-tool-exposure";
+import { hasUsableToolSearch, isCompactContextWindow } from "./galaxy-tool-exposure";
 import { clearStaleToolResults } from "./stale-tool-results";
 import {
   buildReproductionLessonsContext,
@@ -828,9 +828,7 @@ export function setupContextInjection(pi: ExtensionAPI): void {
     const omitAnchors = isLlama4Family(ctx.model);
     const compact = isCompactContextWindow(ctx.model?.contextWindow);
     const hasToolSearch =
-      typeof pi.getAllTools === "function"
-        ? pi.getAllTools().some((t) => t.name === "tool_search")
-        : undefined;
+      typeof pi.getAllTools === "function" ? hasUsableToolSearch(pi.getAllTools()) : undefined;
     for (const notice of takeShadowNotices(discoverInstructionFiles())) {
       ctx.ui.notify(notice, "info");
     }
