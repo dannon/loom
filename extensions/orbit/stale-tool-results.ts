@@ -236,6 +236,25 @@ export function extractCompactIdStubs(text: string): string[] {
   return out;
 }
 
+interface ReaderPagingInfo {
+  outputId: string;
+  streamKey: string;
+  pending: boolean;
+}
+
+function readerPagingInfo(text: string): ReaderPagingInfo | undefined {
+  const parsed = parseJsonObject(text);
+  const outputId = extractReaderOutputId(text);
+  if (!outputId) return undefined;
+  const pointer = typeof parsed?.pointer === "string" ? parsed.pointer : "";
+  const type = typeof parsed?.type === "string" ? parsed.type : "";
+  return {
+    outputId,
+    streamKey: `${outputId}\0${pointer}\0${type}`,
+    pending: hasPendingNextOffset(text),
+  };
+}
+
 interface CandidateEntry {
   index: number;
   toolCallId: string;
@@ -258,9 +277,12 @@ function scanCandidates<T extends MessageLike>(
 ): CandidateScan {
   const toolResultIndices: number[] = [];
   const consumedOutputIds = new Set<string>();
-  const latestPagingByOutputId = new Map<string, boolean>();
+  const lastNullIndexByStream = new Map<string, number>();
+  const pendingFirstByStream = new Map<string, number>();
+  const pagingByIndex = new Map<number, ReaderPagingInfo>();
   const textByIndex = new Map<number, string>();
-  const readerIndices: Array<{ index: number; outputId: string }> = [];
+  const transitionSet = new Set<number>();
+  const readerEvents: Array<{ index: number; info: ReaderPagingInfo; firstConsume: boolean }> = [];
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
@@ -269,13 +291,24 @@ function scanCandidates<T extends MessageLike>(
     const text = messageText(msg.content);
     textByIndex.set(i, text);
     if (isOutputReaderTool(msg.toolName) && msg.isError !== true) {
-      const outputId = extractReaderOutputId(text);
-      if (outputId) {
-        if (!consumedOutputIds.has(outputId)) {
-          readerIndices.push({ index: i, outputId });
+      const info = readerPagingInfo(text);
+      if (info) {
+        pagingByIndex.set(i, info);
+        const firstConsume = !consumedOutputIds.has(info.outputId);
+        consumedOutputIds.add(info.outputId);
+        readerEvents.push({ index: i, info, firstConsume });
+        if (info.pending) {
+          if (!pendingFirstByStream.has(info.streamKey)) {
+            pendingFirstByStream.set(info.streamKey, i);
+          }
+        } else {
+          lastNullIndexByStream.set(info.streamKey, i);
+          const firstPending = pendingFirstByStream.get(info.streamKey);
+          if (firstPending !== undefined && firstPending < i) {
+            transitionSet.add(i);
+            pendingFirstByStream.delete(info.streamKey);
+          }
         }
-        consumedOutputIds.add(outputId);
-        latestPagingByOutputId.set(outputId, hasPendingNextOffset(text));
       }
     }
   }
@@ -306,12 +339,13 @@ function scanCandidates<T extends MessageLike>(
     }
 
     if (!exempt && isOutputReaderTool(msg.toolName)) {
-      const readerId = extractReaderOutputId(text);
-      if (
-        readerId &&
-        (explicitActive.has(readerId) || latestPagingByOutputId.get(readerId) === true)
-      ) {
-        exempt = true;
+      const info = pagingByIndex.get(index);
+      if (info) {
+        const lastNull = lastNullIndexByStream.get(info.streamKey);
+        const isActivePage = info.pending && (lastNull === undefined || index > lastNull);
+        if (explicitActive.has(info.outputId) || isActivePage) {
+          exempt = true;
+        }
       }
     }
 
@@ -326,13 +360,15 @@ function scanCandidates<T extends MessageLike>(
     totalCandidateBytes += bytes;
   }
 
-  // Reader boundaries where an earlier spill first became consumed (may shift budget).
-  const transitionIndices = readerIndices
-    .filter(({ index, outputId }) => {
-      const firstSpill = spillFirstIndex.get(outputId);
-      return firstSpill !== undefined && firstSpill < index;
-    })
-    .map(({ index }) => index);
+  // Transitions where an earlier spill becomes consumed or a paging stream closes.
+  for (const { index, info, firstConsume } of readerEvents) {
+    if (!firstConsume) continue;
+    const firstSpill = spillFirstIndex.get(info.outputId);
+    if (firstSpill !== undefined && firstSpill < index) {
+      transitionSet.add(index);
+    }
+  }
+  const transitionIndices = [...transitionSet].sort((a, b) => a - b);
 
   return { candidates, totalCandidateBytes, transitionIndices };
 }

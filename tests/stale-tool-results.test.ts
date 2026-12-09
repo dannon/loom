@@ -296,16 +296,30 @@ describe("stale-tool-results", () => {
       "mcp__brc_analytics__search_assemblies",
       `${"m".repeat(8_000)}\n[loom MCP output recovery]\nFor more detail, use mcp_read_output with outputId "mcp_active_1".`,
     );
-    // Active paging tested independently (NO activeOutputIds override passed!).
-    const earlierMetaNull = makeToolResult(
+    // Interleaved paging across pointers: /data (nextOffset: 20) stays exempt even after /meta finishes (nextOffset: null).
+    const dataPage0 = makeToolResult(
+      "tc_data_page_0",
+      "galaxy_read_output",
+      paddedJson(
+        { outputId: "out_paging_2", pointer: "/data", type: "array", offset: 0, nextOffset: 20 },
+        8_000,
+      ),
+    );
+    const interleavedMetaNull = makeToolResult(
       "tc_meta_null",
       "galaxy_read_output",
-      paddedJson({ outputId: "out_paging_2", pointer: "/meta", nextOffset: null }, 8_000),
+      paddedJson(
+        { outputId: "out_paging_2", pointer: "/meta", type: "object", offset: 0, nextOffset: null },
+        8_000,
+      ),
     );
-    const laterDataPaging = makeToolResult(
-      "tc_data_page",
+    const dataPage1 = makeToolResult(
+      "tc_data_page_1",
       "galaxy_read_output",
-      paddedJson({ outputId: "out_paging_2", pointer: "/data", nextOffset: 20, items: [] }, 8_000),
+      paddedJson(
+        { outputId: "out_paging_2", pointer: "/data", type: "array", offset: 20, nextOffset: 40 },
+        8_000,
+      ),
     );
     // Finished user_tool_catalog page: top-level nextOffset is null even though nested galaxyPage.nextOffset is 50!
     const finishedUdtCatalog = makeToolResult(
@@ -341,8 +355,9 @@ describe("stale-tool-results", () => {
         writeRes,
         unconsumedGalaxySpill,
         unconsumedMcpSpill,
-        earlierMetaNull,
-        laterDataPaging,
+        dataPage0,
+        interleavedMetaNull,
+        dataPage1,
         finishedUdtCatalog,
         consumedMcpSpill,
         consumedMcpReader,
@@ -357,16 +372,82 @@ describe("stale-tool-results", () => {
     expect(out.messages[1]).toBe(writeRes);
     expect(out.messages[2]).toBe(unconsumedGalaxySpill);
     expect(out.messages[3]).toBe(unconsumedMcpSpill);
-    // Because laterDataPaging has nextOffset: 20 after earlierMetaNull, out_paging_2 is still actively paging.
-    expect(out.messages[4]).toBe(earlierMetaNull);
-    expect(out.messages[5]).toBe(laterDataPaging);
+    // Active /data pages stay exempt when interleaved with completed /meta, while completed /meta clears.
+    expect(out.messages[4]).toBe(dataPage0);
+    expect(out.clearedToolCallIds).toContain("tc_meta_null");
+    expect(out.messages[6]).toBe(dataPage1);
     // Finished UDT catalog (top-level nextOffset: null) and consumed MCP spill ARE cleared!
     expect(out.clearedToolCallIds).toContain("tc_udt_done");
     expect(out.clearedToolCallIds).toContain("tc_mcp_consumed");
-    expect(textOf(out.messages[7])).toContain("outputId=mcp_done_3");
-    expect(out.messages[9]).toBe(tiny);
-    expect(out.messages[10]).toBe(recent1);
-    expect(out.messages[11]).toBe(recent2);
+    expect(textOf(out.messages[8])).toContain("outputId=mcp_done_3");
+    expect(out.messages[10]).toBe(tiny);
+    expect(out.messages[11]).toBe(recent1);
+    expect(out.messages[12]).toBe(recent2);
+  });
+
+  it("keeps interleaved paging streams independent and never un-clears completed pages when reopening a stream", () => {
+    const dataP0 = makeToolResult(
+      "tc_data_0",
+      "galaxy_read_output",
+      paddedJson(
+        { outputId: "out_1", pointer: "/data", type: "array", offset: 0, nextOffset: 20 },
+        9_000,
+      ),
+    );
+    const metaDone = makeToolResult(
+      "tc_meta_done",
+      "galaxy_read_output",
+      paddedJson(
+        { outputId: "out_1", pointer: "/meta", type: "object", offset: 0, nextOffset: null },
+        9_000,
+      ),
+    );
+    const filler = makeToolResult(
+      "tc_filler",
+      "get_dataset_details",
+      paddedJson({ id: "a000000000000001" }, 9_000),
+    );
+    const rec1 = makeToolResult("tc_rec1", "get_histories", "z".repeat(700));
+    const rec2 = makeToolResult("tc_rec2", "get_histories", "z".repeat(700));
+
+    // Completing /meta must not drop protection for /data page 0.
+    const duringInterleave = clearStaleToolResults([dataP0, metaDone, filler, rec1, rec2], {
+      contextWindowTokens: 32_768,
+    });
+    expect(duringInterleave.messages[0]).toBe(dataP0);
+    expect(duringInterleave.clearedToolCallIds).toEqual(["tc_meta_done", "tc_filler"]);
+
+    // Once /data finishes (nextOffset: null), earlier /data page 0 becomes clearable.
+    const dataDone = makeToolResult(
+      "tc_data_done",
+      "galaxy_read_output",
+      paddedJson(
+        { outputId: "out_1", pointer: "/data", type: "array", offset: 20, nextOffset: null },
+        9_000,
+      ),
+    );
+    const afterDataDone = clearStaleToolResults([dataP0, metaDone, filler, dataDone, rec1, rec2], {
+      contextWindowTokens: 32_768,
+    });
+    expect(afterDataDone.clearedToolCallIds).toContain("tc_data_0");
+
+    // Re-opening /data later must NOT resurrect previously cleared tc_data_0.
+    const dataReopen = makeToolResult(
+      "tc_data_reopen",
+      "galaxy_read_output",
+      paddedJson(
+        { outputId: "out_1", pointer: "/data", type: "array", offset: 0, nextOffset: 20 },
+        9_000,
+      ),
+    );
+    const afterReopen = clearStaleToolResults(
+      [dataP0, metaDone, filler, dataDone, dataReopen, rec1, rec2],
+      { contextWindowTokens: 32_768 },
+    );
+    for (const prevId of afterDataDone.clearedToolCallIds) {
+      expect(afterReopen.clearedToolCallIds).toContain(prevId);
+    }
+    expect(afterReopen.messages[4]).toBe(dataReopen);
   });
 
   it("preserves non-text (e.g. image) content blocks when clearing stale text results", () => {
