@@ -22,7 +22,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { readEnv } from "../../shared/orbit-env.js";
 import { capabilityProfile } from "../../shared/capability-profile.js";
-import { reconcileDeferredActiveTools } from "./galaxy-tool-exposure";
+import { hasUsableToolSearch, syncSessionDeferredTools } from "./galaxy-tool-exposure";
+import { registerOrbitMcpServers } from "./mcp-servers";
 import {
   closeSessionRegistry,
   openSessionRegistry,
@@ -149,20 +150,18 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
     // The worker starts a session on every panel open, conversation switch and reload, so a
     // greeting there would be a model call each time and a turn nobody asked for.
     const profile = capabilityProfile();
-    if (
-      profile.deferredTools === true &&
-      typeof pi.getAllTools === "function" &&
-      typeof pi.getActiveTools === "function" &&
-      typeof pi.setActiveTools === "function"
-    ) {
-      const allTools = pi.getAllTools();
-      const activeTools = pi.getActiveTools();
-      const nextActive = reconcileDeferredActiveTools({ activeTools, allTools });
+    if (profile.deferredTools === true) {
+      syncSessionDeferredTools(pi);
       if (
-        nextActive.length !== activeTools.length ||
-        nextActive.some((name, i) => name !== activeTools[i])
+        profile.mcpServers &&
+        typeof pi.getAllTools === "function" &&
+        !hasUsableToolSearch(pi.getAllTools()) &&
+        typeof pi.registerMcpServer === "function"
       ) {
-        pi.setActiveTools(nextActive);
+        // Flip registered MCP configs (such as brc-analytics) back to direct before
+        // async server discovery completes, otherwise late-connecting MCP tools remain
+        // hidden in hosts without tool_search.
+        registerOrbitMcpServers(pi, { deferredTools: false });
       }
     }
 

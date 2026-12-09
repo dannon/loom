@@ -192,6 +192,42 @@ export interface ActiveToolHost {
   setActiveTools?: (names: string[]) => void;
 }
 
+export interface DeferredToolSyncHost extends ActiveToolHost {
+  getAllTools?: () => ReadonlyArray<ToolInfoLike>;
+}
+
+/**
+ * Reconcile active deferred tools against `tool_search` availability. With
+ * `fallbackOnly: true`, activates registered `deferred` tools only when
+ * `tool_search` is unusable so mid-session tool toggles stay undisturbed.
+ */
+export function syncSessionDeferredTools(
+  host: DeferredToolSyncHost,
+  opts: { fallbackOnly?: boolean } = {},
+): boolean {
+  if (
+    typeof host.getAllTools !== "function" ||
+    typeof host.getActiveTools !== "function" ||
+    typeof host.setActiveTools !== "function"
+  ) {
+    return false;
+  }
+  const allTools = host.getAllTools();
+  if (opts.fallbackOnly && hasUsableToolSearch(allTools)) {
+    return false;
+  }
+  const activeTools = host.getActiveTools();
+  const nextActive = reconcileDeferredActiveTools({ activeTools, allTools });
+  if (
+    nextActive.length === activeTools.length &&
+    nextActive.every((name, i) => name === activeTools[i])
+  ) {
+    return false;
+  }
+  host.setActiveTools(nextActive);
+  return true;
+}
+
 /** Merge `toolName` into `pi` active tools without disturbing unrelated or deferred tools. */
 export function activateTool(host: ActiveToolHost, toolName: string): boolean {
   if (typeof host.getActiveTools !== "function" || typeof host.setActiveTools !== "function") {

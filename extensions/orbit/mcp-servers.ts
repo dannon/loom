@@ -22,8 +22,11 @@ export function orbitMcpServers(opts?: {
   };
 }
 
-export function registerOrbitMcpServers(pi: ExtensionAPI): void {
-  for (const [name, config] of Object.entries(orbitMcpServers())) {
+export function registerOrbitMcpServers(
+  pi: ExtensionAPI,
+  opts?: { deferredTools?: boolean },
+): void {
+  for (const [name, config] of Object.entries(orbitMcpServers(opts))) {
     pi.registerMcpServer(name, config);
   }
 }

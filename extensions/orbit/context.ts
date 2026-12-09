@@ -59,7 +59,11 @@ import {
   verificationBlock,
 } from "../../shared/prompt-blocks.js";
 import { galaxyToolFamily } from "./galaxy-tool-source";
-import { hasUsableToolSearch, isCompactContextWindow } from "./galaxy-tool-exposure";
+import {
+  hasUsableToolSearch,
+  isCompactContextWindow,
+  syncSessionDeferredTools,
+} from "./galaxy-tool-exposure";
 import { clearStaleToolResults } from "./stale-tool-results";
 import {
   buildReproductionLessonsContext,
@@ -827,6 +831,11 @@ export function setupContextInjection(pi: ExtensionAPI): void {
     // The live activity tail was likewise dropped; it stays in the Activity pane.
     const omitAnchors = isLlama4Family(ctx.model);
     const compact = isCompactContextWindow(ctx.model?.contextWindow);
+    if (capabilityProfile().deferredTools === true) {
+      // Activate late-registered deferred tools (such as async MCP tools that finish
+      // connecting after session_start) before Pi freezes the turn's tool loadout.
+      syncSessionDeferredTools(pi, { fallbackOnly: true });
+    }
     const hasToolSearch =
       typeof pi.getAllTools === "function" ? hasUsableToolSearch(pi.getAllTools()) : undefined;
     for (const notice of takeShadowNotices(discoverInstructionFiles())) {

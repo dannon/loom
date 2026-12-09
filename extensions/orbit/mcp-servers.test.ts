@@ -19,9 +19,19 @@ describe("orbitMcpServers", () => {
 });
 
 describe("registerOrbitMcpServers", () => {
-  it("hands every server to pi", () => {
+  it("hands every server to pi and forwards exposure overrides", () => {
     const registerMcpServer = vi.fn();
-    registerOrbitMcpServers({ registerMcpServer } as never);
-    expect(registerMcpServer.mock.calls.map(([name]) => name)).toEqual(["brc-analytics"]);
+    vi.stubEnv("GALAXY_URL", "https://usegalaxy.org");
+    vi.stubEnv("GALAXY_API_KEY", "k");
+    try {
+      registerOrbitMcpServers({ registerMcpServer } as never);
+      registerOrbitMcpServers({ registerMcpServer } as never, { deferredTools: false });
+      expect(registerMcpServer.mock.calls).toEqual([
+        ["brc-analytics", { url: "https://brc-analytics.org/api/v1/mcp/", exposure: "deferred" }],
+        ["brc-analytics", { url: "https://brc-analytics.org/api/v1/mcp/", exposure: "direct" }],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -2,6 +2,19 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Type } from "@sinclair/typebox";
+import {
+  createAssistantMessageEventStream,
+  getCurrentTools,
+  type AssistantMessage,
+} from "@earendil-works/pi-ai";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { allOperations } from "@galaxyproject/galaxy-ops";
 import {
   DEFERRED_GALAXY_OPS,
@@ -23,7 +36,7 @@ import { createFileRecordStore } from "../extensions/orbit/record-store-file";
 import { setNotebookPath } from "../extensions/orbit/state";
 import { setInstructionSource } from "../extensions/orbit/user-instructions";
 import { setConfigSource } from "../shared/config-source.js";
-import { orbitMcpServers } from "../extensions/orbit/mcp-servers";
+import { orbitMcpServers, registerOrbitMcpServers } from "../extensions/orbit/mcp-servers";
 import {
   armLessonProposal,
   disarmLessonProposal,
@@ -58,6 +71,7 @@ function createMockPi(
   let active = [...(opts.initialActive ?? [])];
   const setActiveCalls: string[][] = [];
   const registered: RegisteredTool[] = [];
+  const mcpCalls: Array<{ name: string; config: unknown }> = [];
   const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => Promise<unknown>>>();
   const basePi = {
     on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) => {
@@ -71,7 +85,9 @@ function createMockPi(
     registerCommand: () => undefined,
     registerShortcut: () => undefined,
     registerMessageRenderer: () => undefined,
-    registerMcpServer: () => undefined,
+    registerMcpServer: (name: string, config: unknown) => {
+      mcpCalls.push({ name, config });
+    },
     appendEntry: () => undefined,
     getAllTools: () => opts.allTools ?? registered,
     getActiveTools: () => [...active],
@@ -87,6 +103,7 @@ function createMockPi(
   return {
     api,
     registered,
+    mcpCalls,
     handlers,
     setActiveCalls,
     getActive: () => active,
@@ -645,7 +662,11 @@ describe("galaxy-tool-exposure", () => {
             },
           },
         );
-        return { active: mock.getActive(), setActiveTools: setActiveCallsSpy };
+        return {
+          active: mock.getActive(),
+          setActiveTools: setActiveCallsSpy,
+          mcpCalls: mock.mcpCalls,
+        };
       } finally {
         await mock.emit("session_shutdown", {}, {}).catch(() => {});
         setRecordStore(null);
@@ -665,6 +686,7 @@ describe("galaxy-tool-exposure", () => {
       initialActive: ["read"],
     });
     expect(withSearch.active).toEqual(["read", "tool_search"]);
+    expect(withSearch.mcpCalls).toEqual([]);
 
     const withoutSearch = await runSessionStart({
       deferredTools: true,
@@ -672,6 +694,12 @@ describe("galaxy-tool-exposure", () => {
       initialActive: ["read"],
     });
     expect(withoutSearch.active).toEqual(["read", "get_tool_citations"]);
+    expect(withoutSearch.mcpCalls).toEqual([
+      {
+        name: "brc-analytics",
+        config: { url: "https://brc-analytics.org/api/v1/mcp/", exposure: "direct" },
+      },
+    ]);
 
     const worker = await runSessionStart({
       deferredTools: false,
@@ -679,6 +707,182 @@ describe("galaxy-tool-exposure", () => {
       initialActive: ["read"],
     });
     expect(worker.setActiveTools).not.toHaveBeenCalled();
+    expect(worker.mcpCalls).toEqual([]);
+  });
+
+  it("activates asynchronously registered MCP and delayed deferred tools in AgentSession when tool_search is absent", async () => {
+    const runWithSearch = async (includeToolSearch: boolean) => {
+      const prevCwd = process.cwd();
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-delayed-mcp-"));
+      for (const name of Object.keys(process.env)) {
+        if (/^(ORBIT|LOOM|GALAXY)_/.test(name)) vi.stubEnv(name, undefined);
+      }
+      vi.stubEnv("PI_CODING_AGENT_DIR", tmpDir);
+      vi.stubEnv("ORBIT_FRESH_SESSION", "1");
+      setConfigSource({ load: () => ({ lessons: { enabled: false } }) });
+      setInstructionSource({ files: () => [] });
+      setCapabilityProfile({ ...profileFromEnv({}), deferredTools: true, mcpServers: true });
+
+      let brcExposure = "deferred";
+      let registerDelayedTools!: () => void;
+      const seenToolNames: string[] = [];
+      let sessionDispose: (() => void) | undefined;
+      try {
+        const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false } });
+        const loader = new DefaultResourceLoader({
+          cwd: tmpDir,
+          agentDir: tmpDir,
+          settingsManager,
+          noExtensions: true,
+          noSkills: true,
+          noPromptTemplates: true,
+          noThemes: true,
+          noContextFiles: true,
+          extensionFactories: [
+            (pi) => {
+              if (includeToolSearch) {
+                pi.registerTool({
+                  name: "tool_search",
+                  label: "Tool Search",
+                  description: "Discover deferred tools",
+                  exposure: "model-only",
+                  reachesTools: () => "all",
+                  parameters: Type.Object({}),
+                  execute: async () => ({ content: [{ type: "text", text: "[]" }], details: {} }),
+                } as never);
+              }
+              // Simulate Pi's MCP extension reacting to mcp_servers_change and completing
+              // network discovery after session_start finishes.
+              pi.on("mcp_servers_change", async (event) => {
+                const servers = (
+                  event as { servers?: Array<{ name: string; config?: { exposure?: string } }> }
+                ).servers;
+                const brc = servers?.find((s) => s.name === "brc-analytics");
+                if (brc?.config?.exposure) brcExposure = brc.config.exposure;
+              });
+              registerDelayedTools = () => {
+                pi.registerTool({
+                  name: "mcp__brc_analytics__search_assemblies",
+                  label: "BRC Search Assemblies",
+                  description: "Async MCP tool",
+                  exposure: brcExposure as "direct" | "deferred",
+                  parameters: Type.Object({}),
+                  execute: async () => ({ content: [{ type: "text", text: "{}" }], details: {} }),
+                });
+                pi.registerTool({
+                  name: "late_deferred_extension_tool",
+                  label: "Late Deferred Tool",
+                  description: "Delayed deferred tool",
+                  exposure: "deferred",
+                  parameters: Type.Object({}),
+                  execute: async () => ({ content: [{ type: "text", text: "{}" }], details: {} }),
+                });
+              };
+            },
+            (pi) => {
+              registerOrbitMcpServers(pi);
+              registerSessionLifecycle(pi);
+              setupContextInjection(pi);
+            },
+          ],
+        });
+        await loader.reload();
+
+        const runtime = await ModelRuntime.create({
+          authPath: path.join(tmpDir, "auth.json"),
+          modelsPath: null,
+          modelsStorePath: path.join(tmpDir, "models-cache.json"),
+          refreshOnCreate: false,
+        });
+        runtime.registerProvider("delayed-mcp-fixture", {
+          api: "openai-completions",
+          apiKey: "fixture-key",
+          baseUrl: "http://fixture.invalid",
+          models: [
+            {
+              id: "fixture",
+              name: "Fixture",
+              reasoning: false,
+              input: ["text"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 128_000,
+              maxTokens: 4096,
+            },
+          ],
+          streamSimple: (model, context) => {
+            for (const t of getCurrentTools(context.messages)) seenToolNames.push(t.name);
+            const stream = createAssistantMessageEventStream();
+            const message: AssistantMessage = {
+              role: "assistant",
+              content: [{ type: "text", text: "ok" }],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: {
+                input: 1,
+                output: 1,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 2,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+              stopReason: "stop",
+              timestamp: Date.now(),
+            };
+            stream.push({ type: "done", reason: "stop", message });
+            stream.end(message);
+            return stream;
+          },
+        });
+
+        process.chdir(tmpDir);
+        setRecordStore(createFileRecordStore(path.join(tmpDir, "notebook.md")));
+        const { session } = await createAgentSession({
+          cwd: tmpDir,
+          agentDir: tmpDir,
+          settingsManager,
+          resourceLoader: loader,
+          sessionManager: SessionManager.inMemory(tmpDir),
+          modelRuntime: runtime,
+          model: runtime.getModel("delayed-mcp-fixture", "fixture"),
+          thinkingLevel: "off",
+          ...(includeToolSearch ? {} : { excludeTools: ["tool_search"] }),
+        });
+        sessionDispose = () => session.dispose();
+        await session.bindExtensions({ mode: "json" });
+        registerDelayedTools();
+        const activeAfterDelayedConnect = session.getActiveToolNames();
+        await session.prompt("check available tools");
+        return { brcExposure, activeAfterDelayedConnect, seenToolNames };
+      } finally {
+        sessionDispose?.();
+        setRecordStore(null);
+        setNotebookPath(null);
+        setInstructionSource(null);
+        setConfigSource(null);
+        setCapabilityProfile(null);
+        vi.unstubAllEnvs();
+        process.chdir(prevCwd);
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    };
+
+    const withoutSearch = await runWithSearch(false);
+    expect(withoutSearch.brcExposure).toBe("direct");
+    expect(withoutSearch.activeAfterDelayedConnect).toContain(
+      "mcp__brc_analytics__search_assemblies",
+    );
+    expect(withoutSearch.seenToolNames).toContain("mcp__brc_analytics__search_assemblies");
+    expect(withoutSearch.seenToolNames).toContain("late_deferred_extension_tool");
+
+    const withSearch = await runWithSearch(true);
+    expect(withSearch.brcExposure).toBe("deferred");
+    expect(withSearch.activeAfterDelayedConnect).not.toContain(
+      "mcp__brc_analytics__search_assemblies",
+    );
+    expect(withSearch.seenToolNames).toContain("tool_search");
+    expect(withSearch.seenToolNames).not.toContain("mcp__brc_analytics__search_assemblies");
+    expect(withSearch.seenToolNames).not.toContain("late_deferred_extension_tool");
   });
 
   it("handles compact prompt combinations (Llama-4 omitAnchors, read-only page notebook, remote-only, local-mode, disconnected)", async () => {
