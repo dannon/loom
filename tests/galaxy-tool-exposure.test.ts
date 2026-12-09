@@ -4,17 +4,22 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { allOperations } from "@galaxyproject/galaxy-ops";
 import {
-  COMPACT_CONTEXT_WINDOW_MAX,
   DEFERRED_GALAXY_OPS,
   DEFERRED_ORBIT_TOOLS,
-  GUARD_REQUIRED_GALAXY_OPS,
   isCompactContextWindow,
   reconcileDeferredActiveTools,
   toolExposure,
   withToolExposure,
 } from "../extensions/orbit/galaxy-tool-exposure";
 import { createGalaxyOpsToolSource } from "../extensions/orbit/galaxy-ops-tools";
+import { setGalaxyToolSource } from "../extensions/orbit/galaxy-tool-source";
 import { buildDeferredToolsBlock, setupContextInjection } from "../extensions/orbit/context";
+import { ORBIT_WRITING_TOOLS } from "../extensions/orbit/galaxy-grant";
+import { SUBMISSION_TOOLS } from "../extensions/orbit/galaxy-submission";
+import { iwcTools } from "../extensions/orbit/iwc-plan-check";
+import { skillTriggers } from "../extensions/orbit/skill-triggers";
+import { setRecordStore } from "../extensions/orbit/record-store";
+import { createFileRecordStore } from "../extensions/orbit/record-store-file";
 import { setNotebookPath } from "../extensions/orbit/state";
 import { setInstructionSource } from "../extensions/orbit/user-instructions";
 import { setConfigSource } from "../shared/config-source.js";
@@ -34,97 +39,221 @@ import {
   setCapabilityProfile,
   type CapabilityProfile,
 } from "../shared/capability-profile.js";
+import { GALAXY } from "./galaxy-family-fixture";
+
+type RegisteredTool = {
+  name: string;
+  exposure?: string;
+  defaultActive?: boolean;
+  annotations?: { readOnlyHint?: boolean };
+};
+
+function createMockPi(
+  opts: {
+    initialActive?: string[];
+    allTools?: RegisteredTool[];
+    wrapExposure?: { notebookMode?: "file" | "page"; deferredTools?: boolean };
+  } = {},
+) {
+  let active = [...(opts.initialActive ?? [])];
+  const setActiveCalls: string[][] = [];
+  const registered: RegisteredTool[] = [];
+  const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => Promise<unknown>>>();
+  const basePi = {
+    on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+    },
+    registerTool: (tool: RegisteredTool) => {
+      registered.push(tool);
+    },
+    registerCommand: () => undefined,
+    registerShortcut: () => undefined,
+    registerMessageRenderer: () => undefined,
+    registerMcpServer: () => undefined,
+    appendEntry: () => undefined,
+    getAllTools: () => opts.allTools ?? registered,
+    getActiveTools: () => [...active],
+    setActiveTools: (next: string[]) => {
+      active = [...next];
+      setActiveCalls.push([...next]);
+    },
+    sendUserMessage: () => undefined,
+    sendMessage: () => undefined,
+    events: { on: () => undefined, emit: () => undefined },
+  };
+  const api = opts.wrapExposure ? withToolExposure(basePi, opts.wrapExposure) : basePi;
+  return {
+    api,
+    registered,
+    handlers,
+    setActiveCalls,
+    getActive: () => active,
+    setActive: (next: string[]) => {
+      active = [...next];
+    },
+    emit: async (event: string, payload: unknown = {}, ctx: unknown = {}) => {
+      for (const h of handlers.get(event) ?? []) {
+        await h(payload, ctx);
+      }
+    },
+  };
+}
 
 afterEach(() => {
   setCapabilityProfile(null);
+  setGalaxyToolSource(null);
+  setRecordStore(null);
+  setNotebookPath(null);
+  setInstructionSource(null);
+  setConfigSource(null);
   resetLessonProposalArming();
 });
 
 describe("galaxy-tool-exposure", () => {
-  it("keeps every guard-referenced Galaxy op direct even when deferredTools is enabled", () => {
-    for (const opName of GUARD_REQUIRED_GALAXY_OPS) {
-      expect(toolExposure(opName, { notebookMode: "file", deferredTools: true }), opName).toBe(
-        "direct",
-      );
-      expect(toolExposure(opName, { notebookMode: "page", deferredTools: true }), opName).toBe(
-        "direct",
-      );
+  it("boots extensions/orbit/index.ts with authoritative exposures across deferred, direct, omitted, page, and read-only profiles", async () => {
+    const mod = await import("../extensions/orbit/index");
+    const bootWith = (profile: CapabilityProfile | Omit<CapabilityProfile, "deferredTools">) => {
+      setCapabilityProfile(profile as CapabilityProfile);
+      setGalaxyToolSource(null);
+      const mock = createMockPi();
+      mod.default(mock.api as never);
+      return {
+        byName: new Map(mock.registered.map((t) => [t.name, t])),
+        mock,
+      };
+    };
+
+    // 1. Desktop/CLI node default (deferredTools: true, file notebook): defers all 9 Orbit + 20 Galaxy ops, keeps guard tools direct.
+    const nodeBoot = bootWith({ ...profileFromEnv({}), ui: "desktop", deferredTools: true });
+    for (const name of DEFERRED_ORBIT_TOOLS) {
+      expect(nodeBoot.byName.get(name)?.exposure, name).toBe("deferred");
     }
+    for (const name of DEFERRED_GALAXY_OPS) {
+      expect(nodeBoot.byName.get(name)?.exposure, name).toBe("deferred");
+    }
+    expect(nodeBoot.byName.get("upload_file")?.exposure).toBe("hidden");
+    expect(nodeBoot.byName.get("lesson_propose")).toMatchObject({
+      exposure: "direct",
+      defaultActive: false,
+    });
+
+    // Cross-check real guard & trigger tool references (get_iwc_workflows is intentionally deferred while recommend/search/details stay direct).
+    const triggerTools = skillTriggers(GALAXY).flatMap((t) => (t.tools ? [...t.tools] : []));
+    const guardTools = new Set<string>([
+      "recommend_iwc_workflows", // required active by iwc-plan-check.ts
+      "get_iwc_workflow_details", // referenced in iwcCandidatesHint
+      ...[...iwcTools(GALAXY)].filter((n) => n !== "get_iwc_workflows"),
+      ...triggerTools,
+      ...Object.keys(SUBMISSION_TOOLS).filter((n) => n !== "upload_file"),
+      "get_tool_input_template",
+      "get_workflow_input_template",
+      "get_dataset_details",
+      "get_job_details",
+      "search_tools_by_name",
+      "galaxy_read_output",
+      "loom_propose",
+    ]);
+    for (const guardTool of guardTools) {
+      expect(nodeBoot.byName.get(guardTool)?.exposure, guardTool).toBe("direct");
+    }
+
+    // 2. Page notebook keeps get_page and update_page direct even with deferredTools: true.
+    const pageBoot = bootWith({
+      ...profileFromEnv({}),
+      notebook: "page",
+      files: false,
+      ui: "desktop",
+      deferredTools: true,
+    });
+    expect(pageBoot.byName.get("get_page")?.exposure).toBe("direct");
+    expect(pageBoot.byName.get("update_page")?.exposure).toBe("direct");
+    expect(pageBoot.byName.get("list_page_revisions")?.exposure).toBe("deferred");
+    expect(pageBoot.byName.get("create_page")?.exposure).toBe("deferred");
+
+    // 3. Explicit deferredTools: false AND omitted deferredTools (legacy worker profiles) keep non-hidden tools direct and leave lesson_propose active by default.
+    const workerExplicit = {
+      shell: false,
+      files: false,
+      notebook: "page" as const,
+      network: false,
+      mcpServers: false,
+      ui: "worker" as const,
+      galaxy: "write" as const,
+      deferredTools: false,
+    };
+    const { deferredTools: _omitted, ...workerOmitted } = workerExplicit;
+    for (const profile of [workerExplicit, workerOmitted]) {
+      const { byName } = bootWith(profile);
+      for (const [name, def] of byName) {
+        if (name === "upload_file") expect(def.exposure).toBe("hidden");
+        else expect(def.exposure ?? "direct", name).toBe("direct");
+      }
+      expect(byName.get("lesson_propose")?.defaultActive).toBeUndefined();
+    }
+
+    // 4. Security boundary: deferredTools: true + galaxy: "read" withholds all writers and never exposes them even if tool_search is absent.
+    const roBoot = bootWith({
+      ...profileFromEnv({}),
+      ui: "desktop",
+      galaxy: "read",
+      deferredTools: true,
+    });
+    const writes = new Set([
+      ...allOperations.filter((op) => op.readOnly === false).map((op) => op.name),
+      ...Object.keys(SUBMISSION_TOOLS),
+      ...ORBIT_WRITING_TOOLS,
+    ]);
+    for (const name of writes) {
+      expect(roBoot.byName.has(name), `writer ${name} withheld`).toBe(false);
+    }
+    const roTools = [...roBoot.byName.values()];
+    const activeFallback = reconcileDeferredActiveTools({
+      activeTools: ["read"],
+      allTools: roTools,
+    });
+    for (const name of activeFallback) {
+      expect(writes.has(name), `fallback active ${name}`).toBe(false);
+    }
+    // Deferred read-only tools ARE present in fallback, while lesson_propose stays unarmed until asked.
+    expect(activeFallback).toContain("lessons_search");
+    expect(activeFallback).toContain("dashboard_read");
+    await roBoot.mock.emit("before_agent_start", {}, {});
+    expect(roBoot.mock.getActive()).not.toContain("lesson_propose");
+    await roBoot.mock.emit("session_shutdown", {}, {});
   });
 
-  it("keeps upload_file hidden regardless of deferredTools or notebookMode", () => {
-    expect(toolExposure("upload_file", { notebookMode: "file", deferredTools: true })).toBe(
-      "hidden",
+  it("wires toolExposure through createGalaxyOpsToolSource and preserves upload_file/page semantics", () => {
+    const source = createGalaxyOpsToolSource({
+      notebookMode: "file",
+      deferredTools: true,
+    });
+    const byName = new Map(source.tools().map((t) => [t.name, t]));
+    expect(byName.get("upload_file")?.exposure).toBe("hidden");
+    expect(byName.get("recommend_iwc_workflows")?.exposure).toBe("direct");
+    expect(byName.get("run_tool")?.exposure).toBe("direct");
+    expect(byName.get("get_tool_citations")?.exposure).toBe("deferred");
+    expect(byName.get("update_page")?.exposure).toBe("deferred");
+
+    expect(toolExposure("get_page", { notebookMode: "page", deferredTools: true })).toBe("direct");
+    expect(toolExposure("update_page", { notebookMode: "page", deferredTools: true })).toBe(
+      "direct",
+    );
+    expect(toolExposure("list_page_revisions", { notebookMode: "page", deferredTools: true })).toBe(
+      "deferred",
     );
     expect(toolExposure("upload_file", { notebookMode: "page", deferredTools: false })).toBe(
       "hidden",
     );
   });
 
-  it("falls back every non-hidden Galaxy op to direct when deferredTools is false", () => {
-    for (const op of allOperations) {
-      const expected = op.name === "upload_file" ? "hidden" : "direct";
-      expect(toolExposure(op.name, { notebookMode: "file", deferredTools: false }), op.name).toBe(
-        expected,
-      );
-    }
-  });
-
-  it("defers page ops on file notebooks but keeps get_page and update_page direct on page notebooks", () => {
-    expect(toolExposure("get_page", { notebookMode: "file", deferredTools: true })).toBe(
-      "deferred",
-    );
-    expect(toolExposure("update_page", { notebookMode: "file", deferredTools: true })).toBe(
-      "deferred",
-    );
-    expect(toolExposure("get_page", { notebookMode: "page", deferredTools: true })).toBe("direct");
-    expect(toolExposure("update_page", { notebookMode: "page", deferredTools: true })).toBe(
-      "direct",
-    );
-    // Page revision/list tools remain deferred even on page notebooks.
-    expect(toolExposure("list_page_revisions", { notebookMode: "page", deferredTools: true })).toBe(
-      "deferred",
-    );
-  });
-
-  it("defers every declared long-tail Galaxy op, never overlaps GUARD_REQUIRED_GALAXY_OPS, and only names real galaxy-ops operations", () => {
+  it("validates DEFERRED_GALAXY_OPS against allOperations and activates/falls back via reconcileDeferredActiveTools", () => {
     const opNames = new Set(allOperations.map((op) => op.name));
-    for (const name of GUARD_REQUIRED_GALAXY_OPS) {
-      expect(opNames.has(name), `guard op exists: ${name}`).toBe(true);
-    }
     for (const name of DEFERRED_GALAXY_OPS) {
-      expect(opNames.has(name), `deferred op exists: ${name}`).toBe(true);
-      expect(GUARD_REQUIRED_GALAXY_OPS.has(name), name).toBe(false);
-      expect(toolExposure(name, { notebookMode: "file", deferredTools: true }), name).toBe(
-        "deferred",
-      );
+      expect(opNames.has(name), name).toBe(true);
     }
-  });
 
-  it("defers low-frequency Orbit tools only when deferredTools is true", () => {
-    for (const name of DEFERRED_ORBIT_TOOLS) {
-      expect(toolExposure(name, { deferredTools: true }), name).toBe("deferred");
-      expect(toolExposure(name, { deferredTools: false }), name).toBe("direct");
-    }
-    expect(toolExposure("loom_propose", { deferredTools: true })).toBe("direct");
-    expect(toolExposure("skills_fetch", { deferredTools: true })).toBe("direct");
-  });
-
-  it("wires toolExposure through createGalaxyOpsToolSource", () => {
-    const source = createGalaxyOpsToolSource({
-      notebookMode: "file",
-      deferredTools: true,
-    });
-    const tools = source.tools();
-    const byName = new Map(tools.map((t) => [t.name, t]));
-    expect(byName.get("upload_file")?.exposure).toBe("hidden");
-    expect(byName.get("recommend_iwc_workflows")?.exposure).toBe("direct");
-    expect(byName.get("run_tool")?.exposure).toBe("direct");
-    expect(byName.get("get_tool_citations")?.exposure).toBe("deferred");
-    expect(byName.get("update_page")?.exposure).toBe("deferred");
-  });
-
-  it("activates tool_search when present without clobbering active tools, and falls back to activating deferred tools when tool_search is absent", () => {
     const withSearch = reconcileDeferredActiveTools({
       activeTools: ["read", "run_tool", "custom_activated"],
       allTools: [
@@ -150,12 +279,16 @@ describe("galaxy-tool-exposure", () => {
     expect(withoutSearch).toEqual(["read", "run_tool", "get_tool_citations", "list_pages"]);
   });
 
-  it("classifies compact context windows accurately", () => {
-    expect(COMPACT_CONTEXT_WINDOW_MAX).toBe(48_000);
+  it("classifies compact context windows across boundaries and invalid inputs", () => {
     expect(isCompactContextWindow(32_000)).toBe(true);
     expect(isCompactContextWindow(48_000)).toBe(true);
+    expect(isCompactContextWindow(48_001)).toBe(false);
     expect(isCompactContextWindow(64_000)).toBe(false);
     expect(isCompactContextWindow(128_000)).toBe(false);
+    expect(isCompactContextWindow(0)).toBe(false);
+    expect(isCompactContextWindow(-1)).toBe(false);
+    expect(isCompactContextWindow(Number.NaN)).toBe(false);
+    expect(isCompactContextWindow(Number.POSITIVE_INFINITY)).toBe(false);
     expect(isCompactContextWindow(undefined)).toBe(false);
   });
 
@@ -408,12 +541,20 @@ describe("galaxy-tool-exposure", () => {
     }
   });
 
-  it("wires reconcileDeferredActiveTools into session_start and skips setActiveTools on worker profile", async () => {
+  it("wires reconcileDeferredActiveTools into session_start without stderr noise or leaked timers, and skips setActiveTools on worker profile", async () => {
     const runSessionStart = async (opts: {
       deferredTools: boolean;
       hasToolSearch: boolean;
       initialActive: string[];
     }) => {
+      const prevCwd = process.cwd();
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-session-start-"));
+      for (const name of Object.keys(process.env)) {
+        if (/^(ORBIT|LOOM|GALAXY)_/.test(name)) vi.stubEnv(name, undefined);
+      }
+      vi.stubEnv("PI_CODING_AGENT_DIR", tmpDir);
+      setConfigSource({ load: () => ({}) });
+      setInstructionSource({ files: () => [] });
       if (!opts.deferredTools) {
         setCapabilityProfile({
           shell: false,
@@ -424,30 +565,28 @@ describe("galaxy-tool-exposure", () => {
           ui: "worker",
           deferredTools: false,
         });
+      } else {
+        setCapabilityProfile(null);
       }
-      const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
-      let active = [...opts.initialActive];
-      const setActiveTools = vi.fn((next: string[]) => {
-        active = [...next];
-      });
-      const allTools = [
+      const allTools: RegisteredTool[] = [
         { name: "read", exposure: "direct" },
         { name: "get_tool_citations", exposure: "deferred" },
         { name: "upload_file", exposure: "hidden" },
         { name: "lesson_propose", exposure: "direct" },
         ...(opts.hasToolSearch ? [{ name: "tool_search", exposure: "model-only" }] : []),
       ];
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-session-start-"));
+      const mock = createMockPi({ initialActive: opts.initialActive, allTools });
+      const setActiveCallsSpy = vi.fn((next: string[]) => {
+        mock.setActive(next);
+      });
+      mock.api.setActiveTools = setActiveCallsSpy;
+
+      process.chdir(tmpDir);
+      setRecordStore(createFileRecordStore(path.join(tmpDir, "notebook.md")));
       try {
-        registerSessionLifecycle({
-          on: (event: string, h: (event: unknown, ctx: unknown) => Promise<unknown>) =>
-            handlers.set(event, h),
-          getActiveTools: () => [...active],
-          getAllTools: () => allTools,
-          setActiveTools,
-          sendUserMessage: () => {},
-        } as never);
-        await handlers.get("session_start")!(
+        registerSessionLifecycle(mock.api as never);
+        await mock.emit(
+          "session_start",
           {},
           {
             cwd: tmpDir,
@@ -460,8 +599,16 @@ describe("galaxy-tool-exposure", () => {
             },
           },
         );
-        return { active, setActiveTools };
+        return { active: mock.getActive(), setActiveTools: setActiveCallsSpy };
       } finally {
+        await mock.emit("session_shutdown", {}, {}).catch(() => {});
+        setRecordStore(null);
+        setNotebookPath(null);
+        setInstructionSource(null);
+        setConfigSource(null);
+        setCapabilityProfile(null);
+        vi.unstubAllEnvs();
+        process.chdir(prevCwd);
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     };
@@ -701,6 +848,7 @@ describe("galaxy-tool-exposure", () => {
       )) as { systemPrompt: string };
 
       expect(compact.systemPrompt.length).toBeLessThan(standard.systemPrompt.length * 0.45);
+      expect(compact.systemPrompt.length).toBeLessThan(20_000);
       for (const required of [
         "## Operating discipline",
         "Compaction (shrinking the",

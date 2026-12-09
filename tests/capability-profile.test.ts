@@ -72,6 +72,11 @@ describe("capabilityProfile", () => {
     expect(capabilityProfile()).toMatchObject({ python: false, galaxy: "write" });
     setCapabilityProfile({ ...older, python: true, galaxy: "read" });
     expect(capabilityProfile()).toMatchObject({ python: true, galaxy: "read" });
+
+    // Omitting deferredTools (as older worker shells may) stays falsy/undefined rather than defaulting to true.
+    const { deferredTools: _d, ...withoutDeferral } = profileFromEnv({});
+    setCapabilityProfile(withoutDeferral);
+    expect(capabilityProfile().deferredTools).toBeFalsy();
   });
 
   it("falls back to env once the profile is cleared", () => {
