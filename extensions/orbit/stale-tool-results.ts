@@ -236,23 +236,31 @@ export function extractCompactIdStubs(text: string): string[] {
   return out;
 }
 
-/**
- * Replace stale read-only tool results with deterministic, evidence-preserving
- * placeholders in fixed cumulative-byte batches.
- */
-export function clearStaleToolResults<T extends MessageLike>(
-  messages: readonly T[],
-  opts: ClearStaleToolResultsOptions = {},
-): ClearStaleToolResultsResult<T> {
-  const { triggerBytes, batchBytes, keepRecent } = staleResultThresholds(opts.contextWindowTokens);
-  const explicitActive = opts.activeOutputIds ?? new Set<string>();
+interface CandidateEntry {
+  index: number;
+  toolCallId: string;
+  toolName: string;
+  text: string;
+  bytes: number;
+  exempt: boolean;
+}
 
-  // Locate all toolResult indices and track outputId consumption + latest paging state
-  // chronologically (ignoring errored reader calls).
+interface CandidateScan {
+  candidates: CandidateEntry[];
+  totalCandidateBytes: number;
+  transitionIndices: number[];
+}
+
+function scanCandidates<T extends MessageLike>(
+  messages: readonly T[],
+  keepRecent: number,
+  explicitActive: ReadonlySet<string>,
+): CandidateScan {
   const toolResultIndices: number[] = [];
   const consumedOutputIds = new Set<string>();
   const latestPagingByOutputId = new Map<string, boolean>();
   const textByIndex = new Map<number, string>();
+  const readerIndices: Array<{ index: number; outputId: string }> = [];
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
@@ -263,6 +271,9 @@ export function clearStaleToolResults<T extends MessageLike>(
     if (isOutputReaderTool(msg.toolName) && msg.isError !== true) {
       const outputId = extractReaderOutputId(text);
       if (outputId) {
+        if (!consumedOutputIds.has(outputId)) {
+          readerIndices.push({ index: i, outputId });
+        }
         consumedOutputIds.add(outputId);
         latestPagingByOutputId.set(outputId, hasPendingNextOffset(text));
       }
@@ -271,17 +282,8 @@ export function clearStaleToolResults<T extends MessageLike>(
 
   const protectedStart = Math.max(0, toolResultIndices.length - keepRecent);
   const protectedIndices = new Set(toolResultIndices.slice(protectedStart));
-
-  interface CandidateEntry {
-    index: number;
-    toolCallId: string;
-    toolName: string;
-    text: string;
-    bytes: number;
-    exempt: boolean;
-  }
-
   const candidates: CandidateEntry[] = [];
+  const spillFirstIndex = new Map<string, number>();
   let totalCandidateBytes = 0;
 
   for (const index of toolResultIndices) {
@@ -294,13 +296,13 @@ export function clearStaleToolResults<T extends MessageLike>(
     const bytes = utf8ByteLength(text);
     if (bytes < MIN_CLEARABLE_BYTES) continue;
 
-    // Count spill/paging candidates in the cumulative byte budget even while exempt so
-    // an earlier spill becoming consumed on a later turn never shifts batch boundaries
-    // backward or un-clears a later message (strict monotonicity + cache prefix stability).
     let exempt = false;
     const spillId = extractSpillOutputId(text);
-    if (spillId && (explicitActive.has(spillId) || !consumedOutputIds.has(spillId))) {
-      exempt = true;
+    if (spillId) {
+      if (!spillFirstIndex.has(spillId)) spillFirstIndex.set(spillId, index);
+      if (explicitActive.has(spillId) || !consumedOutputIds.has(spillId)) {
+        exempt = true;
+      }
     }
 
     if (!exempt && isOutputReaderTool(msg.toolName)) {
@@ -324,20 +326,71 @@ export function clearStaleToolResults<T extends MessageLike>(
     totalCandidateBytes += bytes;
   }
 
-  if (totalCandidateBytes < triggerBytes) {
-    return {
-      messages: [...messages],
-      clearedToolCallIds: [],
-      bytesSaved: 0,
-    };
+  // Reader boundaries where an earlier spill first became consumed (may shift budget).
+  const transitionIndices = readerIndices
+    .filter(({ index, outputId }) => {
+      const firstSpill = spillFirstIndex.get(outputId);
+      return firstSpill !== undefined && firstSpill < index;
+    })
+    .map(({ index }) => index);
+
+  return { candidates, totalCandidateBytes, transitionIndices };
+}
+
+function selectClearedIds(
+  scan: CandidateScan,
+  triggerBytes: number,
+  batchBytes: number,
+  forced: ReadonlySet<string>,
+): Set<string> {
+  const selected = new Set<string>();
+  const { candidates, totalCandidateBytes } = scan;
+  if (totalCandidateBytes >= triggerBytes) {
+    // Deterministic step function of totalCandidateBytes: stays constant across an
+    // entire `batchBytes` window so previously cleared placeholders remain byte-identical
+    // for prompt-cache prefix stability until the next batch boundary crosses.
+    const keepBytes = Math.max(0, triggerBytes - batchBytes);
+    const targetClearBytes =
+      Math.floor((totalCandidateBytes - keepBytes) / batchBytes) * batchBytes;
+    if (targetClearBytes > 0) {
+      let clearedBudgetBytes = 0;
+      for (const item of candidates) {
+        if (clearedBudgetBytes >= targetClearBytes) break;
+        if (item.exempt) continue;
+        clearedBudgetBytes += item.bytes;
+        selected.add(item.toolCallId);
+      }
+    }
   }
 
-  // Deterministic step function of totalCandidateBytes: stays constant across an
-  // entire `batchBytes` window so previously cleared placeholders remain byte-identical
-  // for prompt-cache prefix stability until the next batch boundary crosses.
-  const keepBytes = Math.max(0, triggerBytes - batchBytes);
-  const targetClearBytes = Math.floor((totalCandidateBytes - keepBytes) / batchBytes) * batchBytes;
-  if (targetClearBytes <= 0) {
+  for (const item of candidates) {
+    if (!item.exempt && forced.has(item.toolCallId)) {
+      selected.add(item.toolCallId);
+    }
+  }
+  return selected;
+}
+
+/**
+ * Replace stale read-only tool results with deterministic, evidence-preserving
+ * placeholders in fixed cumulative-byte batches.
+ */
+export function clearStaleToolResults<T extends MessageLike>(
+  messages: readonly T[],
+  opts: ClearStaleToolResultsOptions = {},
+): ClearStaleToolResultsResult<T> {
+  const { triggerBytes, batchBytes, keepRecent } = staleResultThresholds(opts.contextWindowTokens);
+  const explicitActive = opts.activeOutputIds ?? new Set<string>();
+
+  const fullScan = scanCandidates(messages, keepRecent, explicitActive);
+  let forced = new Set<string>();
+  for (const boundary of fullScan.transitionIndices) {
+    const prefixScan = scanCandidates(messages.slice(0, boundary), keepRecent, explicitActive);
+    forced = selectClearedIds(prefixScan, triggerBytes, batchBytes, forced);
+  }
+
+  const selectedIds = selectClearedIds(fullScan, triggerBytes, batchBytes, forced);
+  if (selectedIds.size === 0) {
     return {
       messages: [...messages],
       clearedToolCallIds: [],
@@ -347,13 +400,10 @@ export function clearStaleToolResults<T extends MessageLike>(
 
   const nextMessages = [...messages];
   const clearedToolCallIds: string[] = [];
-  let scannedBytes = 0;
   let bytesSaved = 0;
 
-  for (const item of candidates) {
-    if (scannedBytes >= targetClearBytes) break;
-    scannedBytes += item.bytes;
-    if (item.exempt) continue;
+  for (const item of fullScan.candidates) {
+    if (!selectedIds.has(item.toolCallId)) continue;
     const stubs = extractCompactIdStubs(item.text);
     const idStub = stubs.length > 0 ? stubs.join(", ") : "none";
     const placeholder = `[Cleared stale ${item.toolName} result (${item.bytes} B; ids: ${idStub}) -- re-call ${item.toolName} if full contents are needed]`;

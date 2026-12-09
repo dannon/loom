@@ -239,6 +239,44 @@ describe("stale-tool-results", () => {
     expect(afterConsume.clearedToolCallIds).toContain("tc_e0");
   });
 
+  it("does not let a large unconsumed spill starve clearing of later eligible stale results", () => {
+    // 16KB unconsumed spill + two 5KB eligible results + 2 recent in 32K mode (trigger 14KB, batch 8KB).
+    const bigSpill = makeToolResult(
+      "tc_big_spill",
+      "get_tool_input_template",
+      `${"a".repeat(16_000)}\n${GALAXY_OUTPUT_MARKER}\nFor more detail, use galaxy_read_output with outputId "out_big_1".`,
+    );
+    const r1 = makeToolResult(
+      "tc_r1",
+      "get_history_contents",
+      paddedJson({ id: "a000000000000001" }, 5_000),
+    );
+    const r2 = makeToolResult(
+      "tc_r2",
+      "get_dataset_details",
+      paddedJson({ id: "a000000000000002" }, 5_000),
+    );
+    const rec1 = makeToolResult("tc_rec1", "get_histories", "z".repeat(700));
+    const rec2 = makeToolResult("tc_rec2", "get_histories", "z".repeat(700));
+
+    const beforeConsume = clearStaleToolResults([bigSpill, r1, r2, rec1, rec2], {
+      contextWindowTokens: 32_768,
+    });
+    expect(beforeConsume.messages[0]).toBe(bigSpill);
+    expect(beforeConsume.clearedToolCallIds).toEqual(["tc_r1", "tc_r2"]);
+    expect(beforeConsume.bytesSaved).toBeGreaterThan(8_000);
+
+    const consume = makeToolResult(
+      "tc_read_big",
+      "galaxy_read_output",
+      paddedJson({ outputId: "out_big_1", nextOffset: null, items: [] }, 700),
+    );
+    const afterConsume = clearStaleToolResults([bigSpill, r1, r2, rec1, rec2, consume], {
+      contextWindowTokens: 32_768,
+    });
+    expect(afterConsume.clearedToolCallIds).toEqual(["tc_big_spill", "tc_r1", "tc_r2"]);
+  });
+
   it("exempts errors, write tools, tiny results, unconsumed Galaxy/MCP spills, and active paging results", () => {
     const errRes = makeToolResult("tc_err", "get_history_contents", "e".repeat(9_000), {
       isError: true,
