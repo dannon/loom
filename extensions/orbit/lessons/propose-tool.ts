@@ -26,7 +26,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
-import { capabilityProfile } from "../../../shared/capability-profile.js";
 import {
   EVIDENCE_CAUSE,
   EVIDENCE_OUTCOME,
@@ -179,13 +178,11 @@ function uiOf(ctx: ExtensionContext): ProposeUiContext {
 }
 
 export function registerLessonProposeTool(pi: ExtensionAPI): void {
-  const deferredTools = capabilityProfile().deferredTools === true;
   pi.registerTool({
     name: LESSON_PROPOSE_TOOL_NAME,
     label: "Propose a Lesson",
     description: DESCRIPTION,
     parameters: PARAMETERS,
-    ...(deferredTools ? { defaultActive: false } : {}),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx: ExtensionContext) {
       // Never throw out of execute: the model always gets an answer it can act
       // on, and a thrown error would carry a stack instead.

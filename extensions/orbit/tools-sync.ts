@@ -8,8 +8,6 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { capabilityProfile } from "../../shared/capability-profile.js";
-import { orbitToolExposure } from "./galaxy-tool-exposure";
 import { Type } from "@sinclair/typebox";
 import {
   pushNotebookToGalaxy,
@@ -46,11 +44,9 @@ function errorContent(e: unknown) {
 }
 
 export function registerNotebookSyncTools(pi: ExtensionAPI, family: GalaxyToolFamily): void {
-  const deferredTools = capabilityProfile().deferredTools === true;
   pi.registerTool({
     name: "notebook_list_galaxy_pages",
     label: "List recent Galaxy pages",
-    exposure: orbitToolExposure("notebook_list_galaxy_pages", deferredTools),
     description: `List the user's Galaxy pages (history notebooks), most-recently-edited
 first, so you can find one to resume when the user asks to pick up Galaxy work
 but hasn't given a page id. Each entry has page_id, title, slug, update_time,
@@ -97,7 +93,6 @@ notebook_resume_from_galaxy with its page_id.`,
   pi.registerTool({
     name: "notebook_push_to_galaxy",
     label: "Push notebook to Galaxy page",
-    exposure: orbitToolExposure("notebook_push_to_galaxy", deferredTools),
     description: notebookPushToGalaxyDescription(family),
     parameters: Type.Object({
       history_id: Type.Optional(
@@ -157,7 +152,6 @@ notebook_resume_from_galaxy with its page_id.`,
   pi.registerTool({
     name: "notebook_pull_from_galaxy",
     label: "Pull notebook from Galaxy page",
-    exposure: orbitToolExposure("notebook_pull_from_galaxy", deferredTools),
     description: `Replace the local notebook.md with the body of the linked Galaxy page,
 then re-apply the loom-galaxy-page binding block on top. Requires the
 notebook to already have a binding (use notebook_link_galaxy_page or
@@ -193,7 +187,6 @@ that weren't pushed yet.`,
   pi.registerTool({
     name: "notebook_resume_from_galaxy",
     label: "Resume notebook from Galaxy page",
-    exposure: orbitToolExposure("notebook_resume_from_galaxy", deferredTools),
     description: `One-shot resume of a Galaxy page into the local notebook: writes the
 loom-galaxy-page binding block and replaces local content with the remote
 page body in a single locked operation. Use this when starting a fresh
@@ -243,7 +236,6 @@ to switch explicitly). Idempotent when re-resuming the same page.`,
   pi.registerTool({
     name: "notebook_link_galaxy_page",
     label: "Link notebook to existing Galaxy page",
-    exposure: orbitToolExposure("notebook_link_galaxy_page", deferredTools),
     description: `Bind the local notebook.md to an existing Galaxy page without pushing
 or pulling content. Inserts a loom-galaxy-page block with the page's id,
 slug, server URL, and latest revision id. Use this when an analysis was

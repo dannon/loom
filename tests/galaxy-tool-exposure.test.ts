@@ -8,10 +8,10 @@ import {
   DEFERRED_GALAXY_OPS,
   DEFERRED_ORBIT_TOOLS,
   GUARD_REQUIRED_GALAXY_OPS,
-  galaxyOpExposure,
   isCompactContextWindow,
-  orbitToolExposure,
   reconcileDeferredActiveTools,
+  toolExposure,
+  withToolExposure,
 } from "../extensions/orbit/galaxy-tool-exposure";
 import { createGalaxyOpsToolSource } from "../extensions/orbit/galaxy-ops-tools";
 import { buildDeferredToolsBlock, setupContextInjection } from "../extensions/orbit/context";
@@ -43,20 +43,20 @@ afterEach(() => {
 describe("galaxy-tool-exposure", () => {
   it("keeps every guard-referenced Galaxy op direct even when deferredTools is enabled", () => {
     for (const opName of GUARD_REQUIRED_GALAXY_OPS) {
-      expect(galaxyOpExposure(opName, { notebookMode: "file", deferredTools: true }), opName).toBe(
+      expect(toolExposure(opName, { notebookMode: "file", deferredTools: true }), opName).toBe(
         "direct",
       );
-      expect(galaxyOpExposure(opName, { notebookMode: "page", deferredTools: true }), opName).toBe(
+      expect(toolExposure(opName, { notebookMode: "page", deferredTools: true }), opName).toBe(
         "direct",
       );
     }
   });
 
   it("keeps upload_file hidden regardless of deferredTools or notebookMode", () => {
-    expect(galaxyOpExposure("upload_file", { notebookMode: "file", deferredTools: true })).toBe(
+    expect(toolExposure("upload_file", { notebookMode: "file", deferredTools: true })).toBe(
       "hidden",
     );
-    expect(galaxyOpExposure("upload_file", { notebookMode: "page", deferredTools: false })).toBe(
+    expect(toolExposure("upload_file", { notebookMode: "page", deferredTools: false })).toBe(
       "hidden",
     );
   });
@@ -64,30 +64,27 @@ describe("galaxy-tool-exposure", () => {
   it("falls back every non-hidden Galaxy op to direct when deferredTools is false", () => {
     for (const op of allOperations) {
       const expected = op.name === "upload_file" ? "hidden" : "direct";
-      expect(
-        galaxyOpExposure(op.name, { notebookMode: "file", deferredTools: false }),
-        op.name,
-      ).toBe(expected);
+      expect(toolExposure(op.name, { notebookMode: "file", deferredTools: false }), op.name).toBe(
+        expected,
+      );
     }
   });
 
   it("defers page ops on file notebooks but keeps get_page and update_page direct on page notebooks", () => {
-    expect(galaxyOpExposure("get_page", { notebookMode: "file", deferredTools: true })).toBe(
+    expect(toolExposure("get_page", { notebookMode: "file", deferredTools: true })).toBe(
       "deferred",
     );
-    expect(galaxyOpExposure("update_page", { notebookMode: "file", deferredTools: true })).toBe(
+    expect(toolExposure("update_page", { notebookMode: "file", deferredTools: true })).toBe(
       "deferred",
     );
-    expect(galaxyOpExposure("get_page", { notebookMode: "page", deferredTools: true })).toBe(
-      "direct",
-    );
-    expect(galaxyOpExposure("update_page", { notebookMode: "page", deferredTools: true })).toBe(
+    expect(toolExposure("get_page", { notebookMode: "page", deferredTools: true })).toBe("direct");
+    expect(toolExposure("update_page", { notebookMode: "page", deferredTools: true })).toBe(
       "direct",
     );
     // Page revision/list tools remain deferred even on page notebooks.
-    expect(
-      galaxyOpExposure("list_page_revisions", { notebookMode: "page", deferredTools: true }),
-    ).toBe("deferred");
+    expect(toolExposure("list_page_revisions", { notebookMode: "page", deferredTools: true })).toBe(
+      "deferred",
+    );
   });
 
   it("defers every declared long-tail Galaxy op, never overlaps GUARD_REQUIRED_GALAXY_OPS, and only names real galaxy-ops operations", () => {
@@ -98,7 +95,7 @@ describe("galaxy-tool-exposure", () => {
     for (const name of DEFERRED_GALAXY_OPS) {
       expect(opNames.has(name), `deferred op exists: ${name}`).toBe(true);
       expect(GUARD_REQUIRED_GALAXY_OPS.has(name), name).toBe(false);
-      expect(galaxyOpExposure(name, { notebookMode: "file", deferredTools: true }), name).toBe(
+      expect(toolExposure(name, { notebookMode: "file", deferredTools: true }), name).toBe(
         "deferred",
       );
     }
@@ -106,14 +103,14 @@ describe("galaxy-tool-exposure", () => {
 
   it("defers low-frequency Orbit tools only when deferredTools is true", () => {
     for (const name of DEFERRED_ORBIT_TOOLS) {
-      expect(orbitToolExposure(name, true), name).toBe("deferred");
-      expect(orbitToolExposure(name, false), name).toBe("direct");
+      expect(toolExposure(name, { deferredTools: true }), name).toBe("deferred");
+      expect(toolExposure(name, { deferredTools: false }), name).toBe("direct");
     }
-    expect(orbitToolExposure("loom_propose", true)).toBe("direct");
-    expect(orbitToolExposure("skills_fetch", true)).toBe("direct");
+    expect(toolExposure("loom_propose", { deferredTools: true })).toBe("direct");
+    expect(toolExposure("skills_fetch", { deferredTools: true })).toBe("direct");
   });
 
-  it("wires galaxyOpExposure through createGalaxyOpsToolSource", () => {
+  it("wires toolExposure through createGalaxyOpsToolSource", () => {
     const source = createGalaxyOpsToolSource({
       notebookMode: "file",
       deferredTools: true,
@@ -217,8 +214,9 @@ describe("galaxy-tool-exposure", () => {
         },
       };
 
-      registerLessonArmingLifecycle(pi as never);
-      registerLessonProposeTool(pi as never);
+      const exposedPi = withToolExposure(pi, { notebookMode: "file", deferredTools: true });
+      registerLessonArmingLifecycle(exposedPi as never);
+      registerLessonProposeTool(exposedPi as never);
       expect(registered[0]).toMatchObject({ name: "lesson_propose", defaultActive: false });
       expect(handlers.has("session_tree")).toBe(true);
       expect(handlers.has("before_agent_start")).toBe(true);

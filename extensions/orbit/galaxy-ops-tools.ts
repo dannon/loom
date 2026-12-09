@@ -31,7 +31,7 @@ import {
 import { listJobsBridge } from "./galaxy-job-ops";
 import { permanentHttpKind } from "./galaxy-failure";
 import { GALAXY_OP_POLICY, type GalaxyOpArgs, type GalaxyOpPolicy } from "./galaxy-op-policy";
-import { galaxyOpExposure, type OrbitToolExposure } from "./galaxy-tool-exposure";
+import { toolExposure, type OrbitToolExposure } from "./galaxy-tool-exposure";
 import { inspectOutput, type OutputQuery } from "./galaxy-output";
 import { galaxyOutputStore } from "./galaxy-output-store";
 import { updatePageBridge } from "./galaxy-page-ops";
@@ -410,7 +410,7 @@ export function createGalaxyOpsToolSource(
       }
       return [
         ...ops.map((op) => {
-          const exposure = galaxyOpExposure(op.name, {
+          const exposure = toolExposure(op.name, {
             notebookMode: options.notebookMode,
             deferredTools: options.deferredTools,
           });

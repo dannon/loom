@@ -20,7 +20,6 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { orbitToolExposure } from "./galaxy-tool-exposure";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
 import * as path from "node:path";
@@ -1022,11 +1021,9 @@ function toolFailure(error: string, problems?: DashboardProblem[]) {
 }
 
 export function registerDashboardTools(pi: ExtensionAPI): void {
-  const deferredTools = capabilityProfile().deferredTools === true;
   pi.registerTool({
     name: "dashboard_read",
     label: "Read Dashboard Layout",
-    exposure: orbitToolExposure("dashboard_read", deferredTools),
     description:
       "Read the analysis dashboard: the named dashboards, their panels, which one is on screen " +
       "and who put each panel there. Call this before dashboard_update so you change panels by " +
@@ -1080,7 +1077,6 @@ export function registerDashboardTools(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "dashboard_update",
     label: "Update Dashboard Layout",
-    exposure: orbitToolExposure("dashboard_update", deferredTools),
     description: UPDATE_DESCRIPTION,
     parameters: Type.Object({
       reason: Type.String({

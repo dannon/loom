@@ -95,23 +95,60 @@ export const DEFERRED_ORBIT_TOOLS: ReadonlySet<string> = new Set([
   "ena_runs",
 ]);
 
-export function galaxyOpExposure(
-  opName: string,
+/**
+ * Single canonical tool-exposure policy for Galaxy operations and Orbit-owned tools (#660).
+ * Keeps `upload_file` hidden, keeps guard-referenced Galaxy ops direct, keeps page ops direct on
+ * page notebooks, and defers DEFERRED_GALAXY_OPS + DEFERRED_ORBIT_TOOLS when `deferredTools: true`.
+ */
+export function toolExposure(
+  toolName: string,
   opts: { notebookMode?: "file" | "page"; deferredTools?: boolean } = {},
 ): OrbitToolExposure {
-  if (opName === "upload_file") return "hidden";
+  if (toolName === "upload_file") return "hidden";
   if (!opts.deferredTools) return "direct";
-  if (GUARD_REQUIRED_GALAXY_OPS.has(opName)) return "direct";
-  if (opts.notebookMode === "page" && (opName === "get_page" || opName === "update_page")) {
+  if (GUARD_REQUIRED_GALAXY_OPS.has(toolName)) return "direct";
+  if (opts.notebookMode === "page" && (toolName === "get_page" || toolName === "update_page")) {
     return "direct";
   }
-  if (DEFERRED_GALAXY_OPS.has(opName)) return "deferred";
+  if (DEFERRED_GALAXY_OPS.has(toolName) || DEFERRED_ORBIT_TOOLS.has(toolName)) {
+    return "deferred";
+  }
   return "direct";
 }
 
-export function orbitToolExposure(toolName: string, deferredTools: boolean): "direct" | "deferred" {
-  if (!deferredTools) return "direct";
-  return DEFERRED_ORBIT_TOOLS.has(toolName) ? "deferred" : "direct";
+/**
+ * Wrap `pi` at the extension entry boundary so tool registrars stay decoupled from deferral:
+ * deferred tools get `exposure: "deferred"` and `lesson_propose` gets `defaultActive: false`
+ * whenever `opts.deferredTools` is enabled.
+ */
+export function withToolExposure<T extends object>(
+  pi: T,
+  opts: { notebookMode?: "file" | "page"; deferredTools?: boolean },
+): T {
+  if (!opts.deferredTools) return pi;
+  return new Proxy(pi, {
+    get(target, prop) {
+      if (prop === "registerTool") {
+        const registerTool = Reflect.get(target, prop) as
+          | ((tool: { name: string; exposure?: string; defaultActive?: boolean }) => void)
+          | undefined;
+        return (tool: { name: string; exposure?: string; defaultActive?: boolean }) => {
+          const exposure =
+            tool.exposure === "hidden" || tool.exposure === "model-only"
+              ? tool.exposure
+              : toolExposure(tool.name, opts);
+          const defaultActive = tool.name === "lesson_propose" ? false : tool.defaultActive;
+          registerTool?.call(target, {
+            ...tool,
+            exposure,
+            ...(defaultActive !== undefined ? { defaultActive } : {}),
+          });
+        };
+      }
+      const value = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /**

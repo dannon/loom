@@ -12,8 +12,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "@sinclair/typebox";
-import { capabilityProfile } from "../../shared/capability-profile.js";
-import { orbitToolExposure } from "./galaxy-tool-exposure";
 import { getNotebookPath } from "./state";
 import { defaultDeps as proposalDeps, noteProposalBinding } from "./proposal-commands";
 import {
@@ -295,7 +293,6 @@ analyses in Galaxy.`,
   pi.registerTool({
     name: "ena_runs",
     label: "ENA Runs",
-    exposure: orbitToolExposure("ena_runs", capabilityProfile().deferredTools === true),
     description:
       "Look up the sequencing runs ENA holds under an accession, with their exact " +
       "FASTQ download URLs, checksums, sizes and whether each run is paired or single " +
