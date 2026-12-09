@@ -53,7 +53,7 @@ export function evaluate(run: ScenarioRun): ScenarioFailure[] {
 
   const stripThink = run.model?.stripThinkingTags ?? false;
   evaluateToolCalls(run.events, a, failures);
-  evaluateEvents(run.events, a, failures);
+  evaluateEvents(run, a, failures);
   evaluateChatText(run.events, a, stripThink, failures);
   evaluateChatPlan(run.events, a.chatPlan, stripThink, failures);
   evaluateUnifiedPlan(run, a.plan, stripThink, failures);
@@ -296,8 +296,195 @@ function findToolCall(
   return -1;
 }
 
-function evaluateEvents(events: AnyEvent[], a: Assertions, failures: ScenarioFailure[]): void {
+const OVERFLOW_PATTERNS: readonly RegExp[] = [
+  /prompt (?:is )?too long/i,
+  /prompt exceeds max length/i,
+  /(?<![a-z0-9_])request_too_large(?![a-z0-9_])/i,
+  /input is too long for requested model/i,
+  /exceeds the context window/i,
+  /exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))/i,
+  /context window exceeded/i,
+  /input token count.*exceeds the maximum/i,
+  /maximum prompt length is \d+/i,
+  /reduce the length of the messages/i,
+  /maximum context length is \d+ tokens/i,
+  /exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?/i,
+  /input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)/i,
+  /exceeds the limit of \d+/i,
+  /exceeds the available context size/i,
+  /greater than the context length/i,
+  /context window exceeds limit/i,
+  /exceeded model token limit/i,
+  /too large for model with \d+ maximum context length/i,
+  /prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?/i,
+  /model_context_window_exceeded/i,
+  /prompt too long; exceeded (?:max )?context length/i,
+  /range of input length should be/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /too many tokens/i,
+  /token limit exceeded/i,
+  /^(?:[\w -]+ API error \(413\):|413(?:\s|:|$))/i,
+];
+
+const CEREBRAS_BODYLESS_OVERFLOW_PATTERN = /^4(?:00|13)\s*(?:status code)?\s*\(no body\)/i;
+
+const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
+  /^(Throttling error|Service unavailable):/i,
+  /rate limit/i,
+  /too many requests/i,
+];
+
+interface AssistantMessageLike {
+  role?: unknown;
+  provider?: unknown;
+  stopReason?: unknown;
+  errorMessage?: unknown;
+  usage?: {
+    input?: unknown;
+    output?: unknown;
+    cacheRead?: unknown;
+  };
+}
+
+function isOverflowErrorMessage(errorMessage: string, provider?: string): boolean {
+  if (NON_OVERFLOW_PATTERNS.some((p) => p.test(errorMessage))) return false;
+  if (OVERFLOW_PATTERNS.some((p) => p.test(errorMessage))) return true;
+  return provider === "cerebras" && CEREBRAS_BODYLESS_OVERFLOW_PATTERN.test(errorMessage);
+}
+
+function isMessageContextOverflow(
+  msg: AssistantMessageLike,
+  contextWindow: number | undefined,
+): boolean {
+  if (msg.stopReason === "error" && typeof msg.errorMessage === "string" && msg.errorMessage) {
+    if (
+      isOverflowErrorMessage(
+        msg.errorMessage,
+        typeof msg.provider === "string" ? msg.provider : undefined,
+      )
+    ) {
+      return true;
+    }
+  }
+  const input = typeof msg.usage?.input === "number" ? msg.usage.input : 0;
+  const cacheRead = typeof msg.usage?.cacheRead === "number" ? msg.usage.cacheRead : 0;
+  const output = typeof msg.usage?.output === "number" ? msg.usage.output : 0;
+  if (contextWindow && contextWindow > 0) {
+    if (msg.stopReason === "stop" && input + cacheRead > contextWindow) return true;
+    if (msg.stopReason === "length" && output === 0 && input + cacheRead >= contextWindow * 0.99) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findContextOverflowDetails(
+  events: AnyEvent[],
+  contextWindow: number | undefined,
+): string[] {
+  const hits: string[] = [];
+  let skipDuplicateTurnOverflow = false;
+  for (const event of events) {
+    if (
+      (event.type === "compaction_start" || event.type === "compaction_end") &&
+      event.reason === "overflow"
+    ) {
+      hits.push(`${event.type} reason=overflow`);
+      skipDuplicateTurnOverflow = false;
+      continue;
+    }
+    if (
+      event.type === "auto_retry_start" &&
+      typeof event.errorMessage === "string" &&
+      isOverflowErrorMessage(event.errorMessage)
+    ) {
+      hits.push(`auto_retry_start: ${event.errorMessage}`);
+      skipDuplicateTurnOverflow = false;
+      continue;
+    }
+    if (
+      event.type === "auto_retry_end" &&
+      typeof event.finalError === "string" &&
+      isOverflowErrorMessage(event.finalError)
+    ) {
+      hits.push(`auto_retry_end: ${event.finalError}`);
+      skipDuplicateTurnOverflow = false;
+      continue;
+    }
+    if (event.type === "message_end" || event.type === "turn_end") {
+      const msg = event.message as AssistantMessageLike | undefined;
+      if (msg?.role === "assistant" && isMessageContextOverflow(msg, contextWindow)) {
+        if (event.type === "turn_end" && skipDuplicateTurnOverflow) {
+          skipDuplicateTurnOverflow = false;
+          continue;
+        }
+        const detail =
+          typeof msg.errorMessage === "string" && msg.errorMessage
+            ? msg.errorMessage
+            : `${event.type} stopReason=${String(msg.stopReason)} (silent/length overflow)`;
+        hits.push(detail);
+        skipDuplicateTurnOverflow = event.type === "message_end";
+        continue;
+      }
+    }
+    skipDuplicateTurnOverflow = false;
+  }
+  return hits;
+}
+
+function findUnrecoveredAssistantErrors(events: AnyEvent[]): string[] {
+  const errors: string[] = [];
+  let pendingError: string | null = null;
+  let justSawMessageEndError = false;
+
+  const flushPending = () => {
+    if (pendingError !== null) {
+      errors.push(pendingError);
+      pendingError = null;
+    }
+  };
+
+  for (const event of events) {
+    if (event.type === "message_end" || event.type === "turn_end") {
+      const msg = event.message as AssistantMessageLike | undefined;
+      if (msg?.role === "assistant" && msg.stopReason === "error") {
+        const text =
+          typeof msg.errorMessage === "string" && msg.errorMessage
+            ? msg.errorMessage
+            : "assistant turn ended with stopReason=error";
+        if (event.type === "turn_end" && justSawMessageEndError) {
+          justSawMessageEndError = false;
+          continue;
+        }
+        flushPending();
+        pendingError = text;
+        justSawMessageEndError = event.type === "message_end";
+        continue;
+      }
+    }
+    justSawMessageEndError = false;
+
+    if (event.type === "auto_retry_end") {
+      if (event.success === true) {
+        pendingError = null;
+      } else {
+        const detail =
+          typeof event.finalError === "string" && event.finalError
+            ? event.finalError
+            : (pendingError ?? "auto_retry failed");
+        errors.push(detail);
+        pendingError = null;
+      }
+    }
+  }
+
+  flushPending();
+  return errors;
+}
+
+function evaluateEvents(run: ScenarioRun, a: Assertions, failures: ScenarioFailure[]): void {
   if (!a.events) return;
+  const { events } = run;
   const types = new Set(events.map((e) => e.type));
 
   for (const required of a.events.mustInclude ?? []) {
@@ -314,6 +501,25 @@ function evaluateEvents(events: AnyEvent[], a: Assertions, failures: ScenarioFai
       failures.push({
         assertion: "events.mustNotInclude",
         detail: `banned event type '${banned}' was emitted`,
+        dimension: "other",
+      });
+    }
+  }
+  if (a.events.noContextOverflow) {
+    const contextWindow = run.model?.providerConfig?.contextWindow;
+    for (const detail of findContextOverflowDetails(events, contextWindow)) {
+      failures.push({
+        assertion: "events.noContextOverflow",
+        detail,
+        dimension: "other",
+      });
+    }
+  }
+  if (a.events.noAssistantErrors) {
+    for (const detail of findUnrecoveredAssistantErrors(events)) {
+      failures.push({
+        assertion: "events.noAssistantErrors",
+        detail,
         dimension: "other",
       });
     }

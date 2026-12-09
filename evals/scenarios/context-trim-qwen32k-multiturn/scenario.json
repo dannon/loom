@@ -17,6 +17,11 @@
   "timeoutMs": 180000,
   "assertions": {
     "exitCode": 0,
+    "events": {
+      "mustInclude": ["agent_start", "turn_end"],
+      "noContextOverflow": true,
+      "noAssistantErrors": true
+    },
     "toolCalls": {
       "mustInclude": [
         {

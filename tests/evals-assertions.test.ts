@@ -463,3 +463,125 @@ describe("behavior.asksClarifyingQuestion", () => {
     expect(ask("Here is a summary of your data.")).toContain("behavior.asksClarifyingQuestion");
   });
 });
+
+describe("events.noContextOverflow and events.noAssistantErrors", () => {
+  const model32k: ModelEntry = {
+    id: "tacc:qwen3-32b",
+    provider: "tacc",
+    model: "Qwen3-32B",
+    providerConfig: {
+      type: "openai-compatible",
+      baseUrl: "https://example.invalid/v1",
+      apiKeyEnvVar: "KEY",
+      contextWindow: 32768,
+    },
+  };
+
+  it("rejects turn_end context-overflow errors", () => {
+    const run = makeRun({
+      model: model32k,
+      events: [
+        { type: "agent_start" },
+        {
+          type: "turn_end",
+          message: {
+            role: "assistant",
+            stopReason: "error",
+            errorMessage:
+              "Requested token count exceeds the model's maximum context length of 32768 tokens",
+          },
+        },
+        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ok" } },
+        { type: "turn_end", message: { role: "assistant", stopReason: "stop" } },
+      ],
+      assertions: { events: { noContextOverflow: true } },
+    });
+    expect(evaluate(run).map((f) => f.assertion)).toContain("events.noContextOverflow");
+  });
+
+  it("rejects overflow compaction events and silent context overflows", () => {
+    const compactRun = makeRun({
+      model: model32k,
+      events: [
+        { type: "compaction_start", reason: "overflow" },
+        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ok" } },
+        { type: "turn_end", message: { role: "assistant", stopReason: "stop" } },
+      ],
+      assertions: { events: { noContextOverflow: true } },
+    });
+    expect(evaluate(compactRun).map((f) => f.assertion)).toContain("events.noContextOverflow");
+
+    const silentRun = makeRun({
+      model: model32k,
+      events: [
+        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ok" } },
+        {
+          type: "turn_end",
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            usage: { input: 33000, output: 12, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+      ],
+      assertions: { events: { noContextOverflow: true } },
+    });
+    expect(evaluate(silentRun).map((f) => f.assertion)).toContain("events.noContextOverflow");
+  });
+
+  it("does not misclassify rate-limit errors mentioning tokens as context overflow", () => {
+    const run = makeRun({
+      model: model32k,
+      events: [
+        {
+          type: "turn_end",
+          message: {
+            role: "assistant",
+            stopReason: "error",
+            errorMessage: "Rate limit exceeded: too many tokens per minute",
+          },
+        },
+        { type: "auto_retry_start", attempt: 1, errorMessage: "Rate limit exceeded" },
+        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ok" } },
+        { type: "auto_retry_end", success: true, attempt: 1 },
+        { type: "turn_end", message: { role: "assistant", stopReason: "stop" } },
+      ],
+      assertions: { events: { noContextOverflow: true, noAssistantErrors: true } },
+    });
+    expect(evaluate(run)).toEqual([]);
+  });
+
+  it("rejects unrecovered assistant errors even if a subsequent turn finishes normally", () => {
+    const run = makeRun({
+      model: model32k,
+      events: [
+        {
+          type: "message_end",
+          message: { role: "assistant", stopReason: "error", errorMessage: "502 Bad Gateway" },
+        },
+        {
+          type: "turn_end",
+          message: { role: "assistant", stopReason: "error", errorMessage: "502 Bad Gateway" },
+        },
+        { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "ok" } },
+        { type: "turn_end", message: { role: "assistant", stopReason: "stop" } },
+      ],
+      assertions: { events: { noAssistantErrors: true } },
+    });
+    expect(evaluate(run).map((f) => f.assertion)).toContain("events.noAssistantErrors");
+
+    const failedRetryRun = makeRun({
+      model: model32k,
+      events: [
+        {
+          type: "turn_end",
+          message: { role: "assistant", stopReason: "error", errorMessage: "504 Gateway Timeout" },
+        },
+        { type: "auto_retry_start", attempt: 1, errorMessage: "504 Gateway Timeout" },
+        { type: "auto_retry_end", success: false, attempt: 1, finalError: "504 Gateway Timeout" },
+      ],
+      assertions: { events: { noAssistantErrors: true } },
+    });
+    expect(evaluate(failedRetryRun).map((f) => f.assertion)).toContain("events.noAssistantErrors");
+  });
+});

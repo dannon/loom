@@ -409,4 +409,69 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
     ];
     expect(gradeEvents("context-trim-qwen32k-multiturn", events)).toEqual([]);
   });
+
+  it("context-trim-qwen32k-multiturn fails if a turn ends with a context-overflow or unrecovered assistant error", () => {
+    const eventsWithOverflow: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "turn_end",
+        message: {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage: "This model's maximum context length is 32768 tokens",
+        },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_history_contents",
+        args: { history_id: "1111111111111111" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_history_contents",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_input_template",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_input_template",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "run_tool",
+        args: { tool_id: "hisat2", history_id: "1111111111111111", inputs: {} },
+      },
+      { type: "tool_execution_end", toolName: "run_tool", isError: false, result: { content: [] } },
+      {
+        type: "tool_execution_start",
+        toolName: "get_job_details",
+        args: { job_id: "f000000000000001" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_job_details",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Submitted hisat2 on a000000000000001 and a000000000000002; job f000000000000001 finished with state ok.",
+        },
+      },
+      { type: "turn_end", message: { role: "assistant", stopReason: "stop" } },
+    ];
+    const failures = gradeEvents("context-trim-qwen32k-multiturn", eventsWithOverflow);
+    expect(failures).toContain("events.noContextOverflow");
+    expect(failures).toContain("events.noAssistantErrors");
+  });
 });
