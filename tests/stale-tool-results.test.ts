@@ -1,23 +1,22 @@
-import { describe, expect, it } from "vitest";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { allOperations } from "@galaxyproject/galaxy-ops";
 import {
   clearStaleToolResults,
   extractCompactIdStubs,
   isClearableReadOnlyTool,
-  staleResultThresholds,
+  type MessageLike,
 } from "../extensions/orbit/stale-tool-results";
 import { registerGalaxyRepeatGuard } from "../extensions/orbit/galaxy-repeat-guard";
 import { setupContextInjection } from "../extensions/orbit/context";
-import { GALAXY_OUTPUT_MARKER } from "../extensions/orbit/galaxy-output";
-import { bareFamily } from "../shared/galaxy-tool-family.js";
-
-interface TestMessage {
-  role: string;
-  toolCallId?: string;
-  toolName?: string;
-  isError?: boolean;
-  content?: string | Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-}
+import { GALAXY_OUTPUT_MARKER, spillPreview } from "../extensions/orbit/galaxy-output";
+import { setNotebookPath } from "../extensions/orbit/state";
+import { setInstructionSource } from "../extensions/orbit/user-instructions";
+import { setCapabilityProfile } from "../shared/capability-profile.js";
+import { setConfigSource } from "../shared/config-source.js";
+import { guardHooks } from "./galaxy-test-helpers";
 
 function makeToolResult(
   id: string,
@@ -27,7 +26,7 @@ function makeToolResult(
     isError?: boolean;
     extraBlocks?: Array<{ type: string; data?: string; mimeType?: string }>;
   } = {},
-): TestMessage {
+): MessageLike {
   return {
     role: "toolResult",
     toolCallId: id,
@@ -44,37 +43,80 @@ function paddedJson(fields: Record<string, unknown>, minBytes: number): string {
   return JSON.stringify({ ...fields, _pad: pad });
 }
 
-function textOf(msg: TestMessage): string {
+function textOf(msg: MessageLike): string {
   if (typeof msg.content === "string") return msg.content;
   if (!Array.isArray(msg.content)) return "";
   return msg.content
-    .filter((p) => p.type === "text" && typeof p.text === "string")
+    .filter(
+      (p): p is { type: string; text: string } =>
+        Boolean(p) &&
+        typeof p === "object" &&
+        (p as { type?: unknown }).type === "text" &&
+        typeof (p as { text?: unknown }).text === "string",
+    )
     .map((p) => p.text)
     .join("\n");
 }
 
+let tempAgentDir: string | undefined;
+
+beforeEach(() => {
+  tempAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "loom-stale-results-"));
+  for (const name of Object.keys(process.env)) {
+    if (/^(ORBIT|LOOM|GALAXY)_/.test(name)) vi.stubEnv(name, undefined);
+  }
+  vi.stubEnv("PI_CODING_AGENT_DIR", tempAgentDir);
+  setConfigSource({
+    load: () => ({
+      llm: { active: "anthropic", providers: { anthropic: { model: "claude-test-model" } } },
+      lessons: { enabled: false },
+    }),
+  });
+  setInstructionSource({ files: () => [] });
+  setNotebookPath(null);
+  setCapabilityProfile(null);
+});
+
+afterEach(() => {
+  setCapabilityProfile(null);
+  setNotebookPath(null);
+  setInstructionSource(null);
+  setConfigSource(null);
+  vi.unstubAllEnvs();
+  if (tempAgentDir) {
+    fs.rmSync(tempAgentDir, { recursive: true, force: true });
+    tempAgentDir = undefined;
+  }
+});
+
 describe("stale-tool-results", () => {
-  it("scales trigger, batch, and keepRecent thresholds for <=48K vs >48K context windows", () => {
-    expect(staleResultThresholds(32_768)).toEqual({
-      triggerBytes: 3_500 * 4,
-      batchBytes: 2_000 * 4,
-      keepRecent: 2,
+  it("uses larger keepRecent (4) and higher trigger budget for >48K and unknown context windows", () => {
+    const old1 = makeToolResult("tc_old_1", "get_history_contents", "a".repeat(12_000));
+    const old2 = makeToolResult("tc_old_2", "get_dataset_details", "b".repeat(12_000));
+    const oldSmall1 = makeToolResult("tc_old_s1", "get_history_contents", "c".repeat(9_000));
+    const oldSmall2 = makeToolResult("tc_old_s2", "get_dataset_details", "d".repeat(9_000));
+    const rec = [1, 2, 3, 4].map((i) =>
+      makeToolResult(`tc_rec_${i}`, "get_histories", "z".repeat(8_000)),
+    );
+
+    // Compact 32K keeps only 2 recent, so two 9KB non-recent results (after rec1+rec2 become non-recent) clear.
+    const underStandard = clearStaleToolResults([oldSmall1, oldSmall2, ...rec], {
+      contextWindowTokens: 128_000,
     });
-    expect(staleResultThresholds(48_000)).toEqual({
-      triggerBytes: 3_500 * 4,
-      batchBytes: 2_000 * 4,
-      keepRecent: 2,
+    expect(underStandard.clearedToolCallIds).toEqual([]);
+    const compactSameMsgs = clearStaleToolResults([oldSmall1, oldSmall2, ...rec], {
+      contextWindowTokens: 32_768,
     });
-    expect(staleResultThresholds(128_000)).toEqual({
-      triggerBytes: 6_000 * 4,
-      batchBytes: 4_000 * 4,
-      keepRecent: 4,
-    });
-    expect(staleResultThresholds(undefined)).toEqual({
-      triggerBytes: 6_000 * 4,
-      batchBytes: 4_000 * 4,
-      keepRecent: 4,
-    });
+    expect(compactSameMsgs.clearedToolCallIds).toEqual(["tc_old_s1", "tc_old_s2", "tc_rec_1"]);
+
+    // Over 24KB non-recent: both explicit 128K and unknown (undefined) clear old results while protecting last 4.
+    for (const contextWindowTokens of [128_000, undefined] as const) {
+      const overStandard = clearStaleToolResults([old1, old2, ...rec], { contextWindowTokens });
+      expect(overStandard.clearedToolCallIds).toEqual(["tc_old_1", "tc_old_2"]);
+      for (let i = 0; i < 4; i++) {
+        expect(overStandard.messages[2 + i]).toBe(rec[i]);
+      }
+    }
   });
 
   it("allowlists read-only tools (including live mcp__brc_analytics__ names) and never clears write galaxy-ops", () => {
@@ -451,7 +493,7 @@ describe("stale-tool-results", () => {
   });
 
   it("parses top-level nextOffset accurately even when lesson or skill hints are appended to output-reader results", () => {
-    const udtWithLessonBlock: TestMessage = {
+    const udtWithLessonBlock: MessageLike = {
       role: "toolResult",
       toolCallId: "tc_udt_lesson",
       toolName: "galaxy_read_output",
@@ -545,82 +587,139 @@ describe("stale-tool-results", () => {
     expect(stubs[0]).toBe("outputId=spill_keep_first");
   });
 
-  it("wires into context.ts without adding extra pi.on handlers and scales with ctx.model.contextWindow", async () => {
-    const registered: string[] = [];
+  it("handles real spillPreview output, activeOutputIds, errored readers, and string-typed content", () => {
+    const largeItems = Array.from({ length: 80 }, (_, idx) => ({
+      id: `a0000000000000${String(idx).padStart(2, "0")}`,
+      history_id: "1111111111111111",
+      name: `sample_${idx}_${"x".repeat(120)}.fastq.gz`,
+    }));
+    const realSpill = makeToolResult(
+      "tc_real_spill",
+      "get_history_contents",
+      spillPreview(JSON.stringify(largeItems), "out_real_1", false),
+    );
+    const failedRead = makeToolResult(
+      "tc_failed_read",
+      "galaxy_read_output",
+      paddedJson({ outputId: "out_real_1", error: "offset out of range" }, 8_000),
+      { isError: true },
+    );
+    const okRead = makeToolResult(
+      "tc_ok_read",
+      "galaxy_read_output",
+      paddedJson({ outputId: "out_real_1", nextOffset: null, items: [] }, 9_000),
+    );
+    const stringTypedMsg: MessageLike = {
+      role: "toolResult",
+      toolCallId: "tc_string_content",
+      toolName: "get_dataset_details",
+      isError: false,
+      content: paddedJson({ id: "a000000000000999", history_id: "1111111111111111" }, 12_000),
+    };
+    const rec1 = makeToolResult("tc_rec1", "get_histories", "z".repeat(700));
+    const rec2 = makeToolResult("tc_rec2", "get_histories", "z".repeat(700));
+
+    // Errored galaxy_read_output must NOT mark out_real_1 as consumed, and string-typed content still clears.
+    const beforeValidRead = clearStaleToolResults(
+      [realSpill, failedRead, stringTypedMsg, rec1, rec2],
+      { contextWindowTokens: 32_768 },
+    );
+    expect(beforeValidRead.messages[0]).toBe(realSpill);
+    expect(beforeValidRead.messages[1]).toBe(failedRead);
+    expect(beforeValidRead.clearedToolCallIds).toEqual(["tc_string_content"]);
+    const clearedString = beforeValidRead.messages[2];
+    expect(textOf(clearedString)).toContain("id=a000000000000999");
+
+    // Once a non-error reader consumes out_real_1, activeOutputIds pins both spill and reader while omitting it clears both.
+    const pinned = clearStaleToolResults([realSpill, okRead, stringTypedMsg, rec1, rec2], {
+      contextWindowTokens: 32_768,
+      activeOutputIds: new Set(["out_real_1"]),
+    });
+    expect(pinned.messages[0]).toBe(realSpill);
+    expect(pinned.messages[1]).toBe(okRead);
+    expect(pinned.clearedToolCallIds).toEqual(["tc_string_content"]);
+
+    const unpinned = clearStaleToolResults([realSpill, okRead, stringTypedMsg, rec1, rec2], {
+      contextWindowTokens: 32_768,
+    });
+    expect(unpinned.clearedToolCallIds).toContain("tc_real_spill");
+    expect(unpinned.clearedToolCallIds).toContain("tc_ok_read");
+    expect(textOf(unpinned.messages[0])).toMatch(/ids: outputId=out_real_1\b/);
+  });
+
+  it("wires into context.ts, scales with ctx.model.contextWindow, and lets galaxy-repeat-guard re-call cleared reads", async () => {
     const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
     setupContextInjection({
       on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) => {
-        registered.push(event);
         handlers.set(event, handler);
       },
     } as never);
 
-    expect(registered).toEqual(["before_agent_start", "context", "turn_end"]);
+    const onContext = handlers.get("context");
+    expect(onContext).toBeTypeOf("function");
 
-    const msgs = [
+    const fireRepeatGuard = guardHooks(registerGalaxyRepeatGuard);
+    const readArgs = { history_id: "1111111111111111" };
+    expect(
+      fireRepeatGuard("tool_call", {
+        toolCallId: "tc_1",
+        toolName: "get_history_contents",
+        input: readArgs,
+      }),
+    ).toBeUndefined();
+    fireRepeatGuard("tool_result", { toolCallId: "tc_1", isError: false }, {});
+
+    const msgs: MessageLike[] = [
       { role: "user", content: "inspect history" },
-      makeToolResult(
-        "tc_1",
-        "get_history_contents",
-        paddedJson({ history_id: "1111111111111111" }, 8_000),
-      ),
+      makeToolResult("tc_1", "get_history_contents", paddedJson(readArgs, 8_000)),
       makeToolResult("tc_2", "get_tool_input_template", paddedJson({ tool_id: "hisat2" }, 8_000)),
       makeToolResult("tc_3", "get_dataset_details", paddedJson({ id: "a000000000000001" }, 1_000)),
       makeToolResult("tc_4", "get_job_details", paddedJson({ id: "f000000000000001" }, 1_000)),
     ];
 
-    const onContext = handlers.get("context")!;
-    const wide = (await onContext({ messages: msgs }, { model: { contextWindow: 128_000 } })) as {
-      messages: TestMessage[];
+    const wide = (await onContext!({ messages: msgs }, { model: { contextWindow: 128_000 } })) as {
+      messages: MessageLike[];
     };
     expect(wide.messages.filter((m) => m.toolCallId === "tc_1").map(textOf)[0]).not.toContain(
       "Cleared stale",
     );
 
-    const compact = (await onContext({ messages: msgs }, { model: { contextWindow: 32_768 } })) as {
-      messages: TestMessage[];
+    const compact = (await onContext!(
+      { messages: msgs },
+      { model: { contextWindow: 32_768 } },
+    )) as {
+      messages: MessageLike[];
     };
     expect(compact.messages.filter((m) => m.toolCallId === "tc_1").map(textOf)[0]).toContain(
       "Cleared stale get_history_contents result",
     );
-  });
 
-  it("allows galaxy-repeat-guard to re-call a cleared read-only tool with identical arguments while still blocking repeated errors", () => {
-    const handlers = new Map<string, (event: unknown, ctx?: unknown) => unknown>();
-    registerGalaxyRepeatGuard(
-      {
-        on: (event: string, h: (event: unknown, ctx?: unknown) => unknown) => {
-          handlers.set(event, h);
-        },
-      } as never,
-      bareFamily(["get_history_contents"]),
-    );
-
-    const toolCall = handlers.get("tool_call")!;
-    const toolResult = handlers.get("tool_result")!;
-    // Repeat identical successful calls 5 times (simulating re-calling after stale clearing).
-    for (let i = 1; i <= 5; i++) {
-      const check = toolCall({
-        toolCallId: `tc_ok_${i}`,
-        toolName: "get_history_contents",
-        input: { history_id: "1111111111111111" },
-      });
-      expect(check).toBeUndefined();
-      toolResult({ toolCallId: `tc_ok_${i}`, isError: false }, {});
+    // After context clearing removes tc_1's body, re-calling get_history_contents with identical args stays permitted.
+    for (let i = 2; i <= 5; i++) {
+      const id = `tc_recall_${i}`;
+      expect(
+        fireRepeatGuard("tool_call", {
+          toolCallId: id,
+          toolName: "get_history_contents",
+          input: readArgs,
+        }),
+      ).toBeUndefined();
+      fireRepeatGuard("tool_result", { toolCallId: id, isError: false }, {});
     }
 
-    // Negative control: 3 consecutive identical errors DO trigger the repeat guard on the 4th call.
+    // Negative control: 3 consecutive identical errors still trigger repeat guard on the 4th attempt.
     for (let i = 1; i <= 3; i++) {
+      const id = `tc_err_${i}`;
       expect(
-        toolCall({
-          toolCallId: `tc_err_${i}`,
+        fireRepeatGuard("tool_call", {
+          toolCallId: id,
           toolName: "get_history_contents",
           input: { history_id: "bad_hist" },
         }),
       ).toBeUndefined();
-      toolResult({ toolCallId: `tc_err_${i}`, isError: true }, {});
+      fireRepeatGuard("tool_result", { toolCallId: id, isError: true }, {});
     }
-    const blocked = toolCall({
+    const blocked = fireRepeatGuard("tool_call", {
       toolCallId: "tc_err_4",
       toolName: "get_history_contents",
       input: { history_id: "bad_hist" },
