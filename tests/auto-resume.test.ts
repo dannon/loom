@@ -3,9 +3,11 @@ import {
   buildResumePrompt,
   createFollowUpDelivery,
   DOSSIER_PREAMBLE,
+  dossierPreambleForProfile,
   isAutoResumeEnabled,
   isResumableOutcome,
 } from "../extensions/orbit/auto-resume.js";
+import { profileFromEnv, setCapabilityProfile } from "../shared/capability-profile.js";
 import {
   DOSSIER_BATCH_MAX_BYTES,
   type WakeUpDossierBatch,
@@ -18,7 +20,10 @@ beforeEach(() => {
   vi.stubEnv("LOOM_AUTO_RESUME", undefined);
   vi.mocked(loadConfig).mockReturnValue({});
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  setCapabilityProfile(null);
+});
 
 describe("isAutoResumeEnabled", () => {
   it("follows up automatically without an experimental opt-in", () => {
@@ -131,6 +136,125 @@ describe("buildResumePrompt", () => {
     expect(Buffer.byteLength(prompt.slice(dossierStart), "utf8")).toBeLessThanOrEqual(
       DOSSIER_BATCH_MAX_BYTES,
     );
+  });
+  it("keeps DOSSIER_PREAMBLE outside DOSSIER_BATCH_MAX_BYTES even when the dossier overflows 4096 bytes", () => {
+    const outputs = Array.from({ length: 80 }, (_, i) => ({
+      id: `d0000000000000${String(i).padStart(2, "0")}`,
+      src: "hda" as const,
+      name: `cohort_sample_${String(i).padStart(2, "0")}_aligned_filtered_sorted_reads.bam`,
+      ext: "bam",
+      state: "ok",
+      fileSize: 123456 + i,
+      empty: false,
+    }));
+    const dossier: WakeUpDossierBatch = {
+      runs: [
+        {
+          kind: "invocation",
+          id: "a100000000000001",
+          label: "Large Cohort",
+          outcome: "completed",
+          sampledFailedJobs: 0,
+          failureGroups: [],
+          outputs,
+          emptyOutputIds: [],
+          nonOkOutputIds: [],
+          qcResults: [],
+          omissions: [],
+        },
+      ],
+      crossRunFailureGroups: [],
+      totalFailedAcrossBatch: 0,
+      sampledFailedAcrossBatch: 0,
+      omissions: [],
+    };
+    const prompt = buildResumePrompt(
+      [{ kind: "invocation", id: "a100000000000001", label: "Large Cohort", outcome: "completed" }],
+      dossier,
+    );
+    const dossierStart = prompt.indexOf("[Wake-Up Dossier]");
+    expect(dossierStart).toBeGreaterThan(0);
+    const renderedBytes = Buffer.byteLength(prompt.slice(dossierStart), "utf8");
+    const preambleBytes = Buffer.byteLength(DOSSIER_PREAMBLE, "utf8");
+    expect(renderedBytes).toBeLessThanOrEqual(DOSSIER_BATCH_MAX_BYTES);
+    expect(renderedBytes).toBeGreaterThan(DOSSIER_BATCH_MAX_BYTES - preambleBytes);
+  });
+
+  it("omits DOSSIER_PREAMBLE when dossier is absent or empty", () => {
+    const noDossier = buildResumePrompt([
+      { kind: "invocation", id: "a100000000000001", label: "Batch", outcome: "completed" },
+    ]);
+    expect(noDossier).not.toContain("Required actions for this Wake-Up Dossier:");
+
+    const emptyDossier: WakeUpDossierBatch = {
+      runs: [
+        {
+          kind: "invocation",
+          id: "a100000000000001",
+          label: "Batch",
+          outcome: "completed",
+          sampledFailedJobs: 0,
+          failureGroups: [],
+          outputs: [],
+          emptyOutputIds: [],
+          nonOkOutputIds: [],
+          qcResults: [],
+          omissions: [],
+        },
+      ],
+      crossRunFailureGroups: [],
+      totalFailedAcrossBatch: 0,
+      sampledFailedAcrossBatch: 0,
+      omissions: [],
+    };
+    const withEmpty = buildResumePrompt(
+      [{ kind: "invocation", id: "a100000000000001", label: "Batch", outcome: "completed" }],
+      emptyDossier,
+    );
+    expect(withEmpty).not.toContain("Required actions for this Wake-Up Dossier:");
+  });
+
+  it("adapts dossier preamble for page-backed browser worker and read-only profiles", () => {
+    const dossier: WakeUpDossierBatch = {
+      runs: [
+        {
+          kind: "invocation",
+          id: "a100000000000001",
+          label: "Batch",
+          outcome: "completed",
+          sampledFailedJobs: 0,
+          failureGroups: [],
+          outputs: [],
+          emptyOutputIds: [],
+          nonOkOutputIds: [],
+          qcResults: [],
+          omissions: [{ scope: "output", reason: "http_403", count: 3, sampleIds: ["c1"] }],
+        },
+      ],
+      crossRunFailureGroups: [],
+      totalFailedAcrossBatch: 0,
+      sampledFailedAcrossBatch: 0,
+      omissions: [{ scope: "output", reason: "http_403", count: 3, sampleIds: ["c1"] }],
+    };
+
+    setCapabilityProfile({ ...profileFromEnv({}), notebook: "page", files: false });
+    const pagePrompt = buildResumePrompt(
+      [{ kind: "invocation", id: "a100000000000001", label: "Batch", outcome: "completed" }],
+      dossier,
+    );
+    expect(pagePrompt).toContain("update_page");
+    expect(pagePrompt).toContain("the notebook page");
+    expect(pagePrompt).not.toContain("notebook.md");
+    expect(pagePrompt).not.toContain("`edit` or `write`");
+
+    const readOnlyPreamble = dossierPreambleForProfile(
+      { ...profileFromEnv({}), notebook: "page", files: false, galaxy: "read" },
+      true,
+    );
+    expect(readOnlyPreamble).not.toContain("notebook.md");
+    expect(readOnlyPreamble).not.toContain("update_page");
+    expect(readOnlyPreamble).not.toContain("`edit` or `write`");
+    expect(readOnlyPreamble).toContain("Omissions (not inspected)");
   });
 });
 
