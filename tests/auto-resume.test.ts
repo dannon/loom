@@ -121,6 +121,8 @@ describe("buildResumePrompt", () => {
     expect(prompt).toContain(DOSSIER_PREAMBLE);
     expect(prompt).toContain("read and update `notebook.md`");
     expect(prompt).toContain("instead of re-fetching already-reported jobs or datasets");
+    expect(prompt).toContain("Do NOT mark the step `- [x]` in `notebook.md`");
+    expect(prompt).toContain("EVERY bullet listed under `Omissions (not inspected)`");
     expect(prompt).toContain("BOTH your `notebook.md` update and your reply to the user");
     expect(prompt).toContain("sampled-of-total");
     expect(prompt).toContain("Omissions (not inspected)");
