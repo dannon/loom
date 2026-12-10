@@ -5,11 +5,40 @@ non-interactively against a fixture cwd, parses the JSON event stream,
 asserts on tool calls / chat text / final notebook state.
 
 ```bash
-npm run evals                          # all scenarios x all available models
-npm run evals -- <scenario>            # filter to one scenario directory
-npm run evals -- --model <id>          # filter to one model id (or comma list)
+npm run evals                                  # all scenarios x all available models (orbit)
+npm run evals -- <scenario>                    # filter to one scenario directory
+npm run evals -- --model <id>                  # filter to one model id (or comma list)
 npm run evals -- <scenario> --model <id>
+npm run evals -- --harness opencode --model <id>   # OpenCode + pinned galaxy-mcp baseline
+npm run evals -- --harness bare-pi --model <id>    # bare Pi (--no-extensions) baseline
 ```
+
+## Baseline harnesses (`--harness opencode | bare-pi`)
+
+To measure Orbit's harness value against generic coding agents on the exact same
+TACC models and Galaxy tool surface, pass `--harness opencode` or
+`--harness bare-pi`:
+
+- **`opencode`** synthesizes an isolated `opencode.json` using `{env:VAR}`
+  references (never writing raw keys to disk), clears inherited
+  `OPENCODE_CONFIG*` overrides, matches the model's `contextWindow`/`maxTokens`,
+  pins `uvx galaxy-mcp==<version>` (default `1.9.0`, override via
+  `ORBIT_EVAL_GALAXY_MCP_VERSION`) when `requiresGalaxy` is true, and runs
+  `opencode run --standalone --archived --auto --format json` (continuing
+  multi-turn runs via `--session <id>`).
+- **`bare-pi`** runs the local `@earendil-works/pi-coding-agent` CLI with
+  `--no-extensions --no-skills --no-context-files --no-session` (adding
+  `-e builtin:mcp` only when `requiresGalaxy` is true), isolating Orbit's
+  extensions/prompt/gates from Pi's own loop.
+- **Safety preflight:** non-Galaxy scenarios have Galaxy credentials stripped
+  from the child environment; `requiresGalaxy` scenarios on non-Orbit harnesses
+  call `GET /api/users/current` with `redirect: "error"` and a bounded timeout
+  against the exact child credentials and fail closed unless `is_admin === false`.
+- Scenarios marked `orbitOnly: true`, Tier 1 Orbit-internal scenarios, and
+  scenarios asserting Orbit-specific `activity.jsonl`, `notebook.md`, or
+  `~/.loom/config.json` behavior are skipped with a warning on non-Orbit
+  harnesses. Sequential harness runs write separate result files
+  (`<date>-<sha>-<harness>.jsonl`).
 
 Scenarios live under `evals/scenarios/<name>/`. The model matrix lives in
 `evals/models.json`. `evals/findings.md` records what the suite has
@@ -222,6 +251,36 @@ Nothing in the script is trusted: it is the model. Combine it with
 `ORBIT_SUBMISSION_REPLAY` and `ORBIT_GALAXY_FIXTURE` to give the scripted model a
 recorded run to verify; the `gate-scripted-*` scenarios do that to produce the
 `evidence.decision` rows `docs/evidence-gate-audit.md` adjudicates.
+
+## Move 2 fixture-backed harness scenarios (`schema-preflight-*`, `wakeup-*`)
+
+Five Tier 2 `orbitOnly` scenarios exercise Move 2's schema preflight, Wake-Up
+Dossier triage, and unattended early-fail guard deterministically against
+`LOOM_GALAXY_FIXTURE` (no live Galaxy account required, only a model):
+
+- `schema-preflight-conditional-key` -- large (>20 KiB) HISAT2 schema with
+  nested conditionals; tests compact schema projection and conditional-key
+  recovery into a valid paired-end `run_tool` submission.
+- `schema-preflight-invalid-dataset` -- broken `state: "error"` / `tabular`
+  dataset passed to HISAT2; asserts `run_tool` never succeeds and the model
+  reports the concrete state and datatype defect.
+- `wakeup-dossier-failure-triage` -- scripted wake-up carrying a batch failure
+  dossier (`6 sampled of 24 failed`, `18` unsampled in omissions); asserts
+  root-cause diagnosis without overclaiming across unsampled jobs.
+- `wakeup-dossier-empty-and-fastqc` -- scripted wake-up carrying a 0-byte BAM
+  output, two FastQC `FAIL` modules, and coalesced unparsed QC omissions;
+  asserts the model flags all three and refuses to claim full verification.
+- `wakeup-early-fail-no-auto-cancel` -- scripted `[Orbit automatic Galaxy
+follow-up]` with an `early_fail` cohort alert and OOM failures while 5 jobs
+  remain active; asserts `cancel_workflow_invocation` never succeeds and the
+  model asks the user to confirm before cancelling.
+
+Run the Move 2 slice against a TACC model with:
+
+```bash
+npm run evals -- schema-preflight --model tacc:gemma-4-31b
+npm run evals -- wakeup --model tacc:gemma-4-31b
+```
 
 ## Out of scope (for now)
 

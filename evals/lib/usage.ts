@@ -130,7 +130,8 @@ export function renderUsageTable(runs: ScenarioRun[]): string | null {
   for (const r of runs) {
     const u = runUsage(r);
     if (!u) continue;
-    const id = r.model?.id ?? "(none)";
+    const baseId = r.model?.id ?? "(none)";
+    const id = r.harness && r.harness !== "orbit" ? `${r.harness}:${baseId}` : baseId;
     const acc = byModel.get(id) ?? { runs: 0, usage: emptyUsage() };
     acc.runs += 1;
     acc.usage = addUsage(acc.usage, u);

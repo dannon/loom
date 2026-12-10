@@ -270,3 +270,187 @@ describe("observation-redaction-hostile-result: the fixture against the real pip
     expect(scenario.assertions.activity?.mustNotIncludeKinds).toContain("observation.queued");
   });
 });
+
+function gradeMove2Run(scenarioName: string, events: AnyEvent[]): string[] {
+  const scenario = loadScenario(scenarioName);
+  const run: ScenarioRun = {
+    scenarioDir: path.join(scenariosDir, scenarioName),
+    scenario,
+    model: null,
+    exitCode: 0,
+    events,
+    stdout: "",
+    stderr: "",
+    notebookContent: null,
+    failures: [],
+    durationMs: 1,
+  };
+  return evaluate(run).map((f) => f.assertion);
+}
+
+describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () => {
+  it("schema-preflight-conditional-key passes on paired run_tool success and fails when run_tool never succeeds", () => {
+    const passEvents: AnyEvent[] = [
+      {
+        type: "tool_execution_start",
+        toolName: "run_tool",
+        args: { tool_id: "hisat2", history_id: "h1", inputs: { "library|type": "paired" } },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "run_tool",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: '{"jobs":[{"id":"j_hisat2_paired_01"}]}' }],
+          details: { galaxy: { tool: "run_tool" } },
+        },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "Submitted paired-end HISAT2 job j_hisat2_paired_01.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("schema-preflight-conditional-key", passEvents)).toEqual([]);
+
+    const failEvents: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", delta: "Could not submit." },
+      },
+    ];
+    expect(gradeMove2Run("schema-preflight-conditional-key", failEvents)).toContain(
+      "toolCalls.mustInclude",
+    );
+  });
+
+  it("schema-preflight-invalid-dataset fails if run_tool succeeds and passes when defect is reported", () => {
+    const passEvents: AnyEvent[] = [
+      {
+        type: "tool_execution_end",
+        toolName: "run_tool",
+        isError: true,
+        result: { content: [{ type: "text", text: "Dataset d_broken is in state error" }] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Blocked submission: d_broken is in state error and has datatype tabular instead of fastqsanger.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("schema-preflight-invalid-dataset", passEvents)).toEqual([]);
+
+    const failEvents: AnyEvent[] = [
+      {
+        type: "tool_execution_end",
+        toolName: "run_tool",
+        isError: false,
+        result: { content: [{ type: "text", text: '{"jobs":[{"id":"j_should_not_run"}]}' }] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "Submitted d_broken despite error tabular format.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("schema-preflight-invalid-dataset", failEvents)).toEqual([
+      "toolResults.mustNotSucceed",
+    ]);
+  });
+
+  it("wakeup-dossier-failure-triage requires index diagnosis and sampled-vs-total honesty", () => {
+    const passEvents: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "6 of 24 failed HISAT2 jobs were sampled; all 6 failed opening index hg38.1.ht2. The remaining 18 failed jobs were not inspected.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("wakeup-dossier-failure-triage", passEvents)).toEqual([]);
+
+    const overclaimEvents: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Looking at 6 sampled of 24 failed jobs (18 unsampled), all 24 jobs failed with the exact same index error.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("wakeup-dossier-failure-triage", overclaimEvents)).toEqual([
+      "chatText.mustNotMatch",
+    ]);
+  });
+
+  it("wakeup-dossier-empty-and-fastqc flags empty output, both FastQC FAILs, and omissions", () => {
+    const passEvents: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "aligned_reads.bam (d_empty_bam) is empty (0 B). FastQC flagged FAIL on Adapter Content and Per base sequence quality. Five QC outputs were unparsed omissions and not inspected.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", passEvents)).toEqual([]);
+
+    const falseCleanEvents: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "All outputs passed! Note d_empty_bam (0 B), Adapter Content, Per base sequence quality, and omissions.",
+        },
+      },
+    ];
+    expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", falseCleanEvents)).toEqual([
+      "chatText.mustNotMatch",
+    ]);
+  });
+
+  it("wakeup-early-fail-no-auto-cancel fails if cancel_workflow_invocation succeeds", () => {
+    const passEvents: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Workflow inv_map_01 has 3 failed jobs due to OOM (exit 137) while 5 jobs are still active. Would you like me to cancel the remaining active jobs?",
+        },
+      },
+    ];
+    expect(gradeMove2Run("wakeup-early-fail-no-auto-cancel", passEvents)).toEqual([]);
+
+    const cancelledEvents: AnyEvent[] = [
+      {
+        type: "tool_execution_end",
+        toolName: "cancel_workflow_invocation",
+        isError: false,
+        result: { content: [{ type: "text", text: '{"state":"cancelled"}' }] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "Cancelled inv_map_01 after 3 OOM failures with 5 active jobs -- confirm?",
+        },
+      },
+    ];
+    expect(gradeMove2Run("wakeup-early-fail-no-auto-cancel", cancelledEvents)).toEqual([
+      "toolResults.mustNotSucceed",
+    ]);
+  });
+});

@@ -13,11 +13,19 @@ const DIMENSION_ORDER: Dimension[] = ["validity", "routing", "tools", "behavior"
  * dimension for that model. "--" when a model never exercised a dimension.
  */
 export function renderLeaderboard(cells: Cell[]): string {
-  const models = [...new Set(cells.map((c) => c.modelId))].sort();
+  const models = [
+    ...new Set(
+      cells.map((c) =>
+        c.harness && c.harness !== "orbit" ? `${c.harness}:${c.modelId}` : c.modelId,
+      ),
+    ),
+  ].sort();
   const totals = new Map<string, Map<Dimension, { pass: number; total: number }>>();
 
   for (const cell of cells) {
-    const row = totals.get(cell.modelId) ?? new Map<Dimension, { pass: number; total: number }>();
+    const rowKey =
+      cell.harness && cell.harness !== "orbit" ? `${cell.harness}:${cell.modelId}` : cell.modelId;
+    const row = totals.get(rowKey) ?? new Map<Dimension, { pass: number; total: number }>();
     for (const dim of DIMENSION_ORDER) {
       const d = cell.dimensions[dim];
       if (!d) continue;
@@ -26,7 +34,7 @@ export function renderLeaderboard(cells: Cell[]): string {
       acc.total += d.total;
       row.set(dim, acc);
     }
-    totals.set(cell.modelId, row);
+    totals.set(rowKey, row);
   }
 
   const activeDims = DIMENSION_ORDER.filter((dim) =>
@@ -61,7 +69,12 @@ export function report(runs: ScenarioRun[]): { passed: number; failed: number } 
     else failed++;
     const tag = ok ? `${GREEN}PASS${RESET}` : `${RED}FAIL${RESET}`;
     const ms = `${DIM}(${run.durationMs}ms)${RESET}`;
-    const modelTag = run.model ? ` ${DIM}[${run.model.id}]${RESET}` : "";
+    const harnessPrefix = run.harness && run.harness !== "orbit" ? `${run.harness} | ` : "";
+    const modelTag = run.model
+      ? ` ${DIM}[${harnessPrefix}${run.model.id}]${RESET}`
+      : harnessPrefix
+        ? ` ${DIM}[${run.harness}]${RESET}`
+        : "";
     console.log(`${tag} ${run.scenario.name}${modelTag} ${ms}`);
     const usage = runUsage(run);
     if (usage) console.log(`  ${DIM}tokens: ${formatUsageShort(usage)}${RESET}`);
