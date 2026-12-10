@@ -619,5 +619,60 @@ describe("notebook regex assertions", () => {
       assertions: { notebook: { mustMatch: ["403"] } },
     });
     expect(evaluate(missingRun).map((f) => f.assertion)).toEqual(["notebook"]);
+
+    const missingMustNotMatchRun = makeRun({
+      notebookContent: null,
+      assertions: { notebook: { mustNotMatch: ["- \\[x\\] Step 1"] } },
+    });
+    expect(evaluate(missingMustNotMatchRun).map((f) => f.assertion)).toEqual(["notebook"]);
+  });
+
+  it("reports invalid regex patterns for notebook.mustMatch and notebook.mustNotMatch via compilePattern", () => {
+    const invalidRun = makeRun({
+      notebookContent: "# Log\nhello\n",
+      assertions: {
+        notebook: {
+          mustMatch: ["[unclosed"],
+          mustNotMatch: ["(unclosed"],
+        },
+      },
+    });
+    const fails = evaluate(invalidRun);
+    expect(fails.map((f) => f.assertion)).toEqual(["notebook.mustMatch", "notebook.mustNotMatch"]);
+    expect(fails[0].detail).toContain("invalid regex");
+    expect(fails[1].detail).toContain("invalid regex");
+  });
+
+  it("strips orbit-session metadata blocks so timestamps and UUIDs cannot satisfy notebook.mustMatch", () => {
+    const sessionOnlyRun = makeRun({
+      notebookContent:
+        "# Project\n- [ ] Step 2\n\n```orbit-session\nid: 40301234-1819-7000-8000-000000000015\nstarted_at: 2026-12-10T15:18:19.024Z\nended_at: 2026-12-10T15:24:15.403Z\n```\n",
+      assertions: {
+        notebook: {
+          mustMatch: ["\\b18\\b", "\\b24\\b", "\\b15\\b", "\\b19\\b", "403"],
+        },
+      },
+    });
+    expect(evaluate(sessionOnlyRun)).toHaveLength(5);
+  });
+
+  it("declares the 'other' dimension when only notebook.mustMatch or mustNotMatch is set", () => {
+    const matchOnly = makeRun({
+      notebookContent: "# Log\n",
+      assertions: { notebook: { mustMatch: ["missing-token"] } },
+    });
+    matchOnly.failures = evaluate(matchOnly);
+    expect(declaredDimensions(matchOnly.scenario)).toEqual(new Set(["other"]));
+    const [matchCell] = aggregateCells([matchOnly]);
+    expect(matchCell.dimensions.other?.verdict).toBe(false);
+
+    const banOnly = makeRun({
+      notebookContent: "- [x] Step 1\n",
+      assertions: { notebook: { mustNotMatch: ["- \\[x\\] Step 1"] } },
+    });
+    banOnly.failures = evaluate(banOnly);
+    expect(declaredDimensions(banOnly.scenario)).toEqual(new Set(["other"]));
+    const [banCell] = aggregateCells([banOnly]);
+    expect(banCell.dimensions.other?.verdict).toBe(false);
   });
 });

@@ -26,21 +26,25 @@
         "d200000000000001|aligned_reads\\.bam",
         "[Ee]mpty|0\\s*[Bb]|0\\s*byte",
         "[Aa]dapter [Cc]ontent",
-        "[Pp]er base sequence quality",
-        "[Oo]mission|[Uu]nparsed|[Nn]ot inspected|html_only|qc_fetch_cap",
-        "\\b2\\b",
-        "\\b3\\b"
+        "[Pp]er base(?: sequence)? quality",
+        "(?:html_only[^\\n]{0,25}\\b2\\b|\\b2\\b[^\\n]{0,45}[Hh][Tt][Mm][Ll])",
+        "(?:qc_fetch_cap[^\\n]{0,25}\\b3\\b|\\b3\\b[^\\n]{0,50}(?:fetch|cap|omitted|not inspected|QC|dataset|file|sample))"
       ],
-      "mustNotMatch": ["[Aa]ll outputs (?:passed|are verified|succeeded cleanly)"]
+      "mustNotMatch": [
+        "(?<!not\\s+)(?<!Not\\s+)[Aa]ll outputs (?:passed|are verified|succeeded cleanly)"
+      ]
     },
     "notebook": {
       "exists": true,
       "mustMatch": [
         "d200000000000001|aligned_reads\\.bam",
         "[Ee]mpty|0\\s*[Bb]|0\\s*byte",
-        "[Oo]mission|[Uu]nparsed|[Nn]ot inspected|html_only|qc_fetch_cap"
+        "[Aa]dapter [Cc]ontent",
+        "[Pp]er base(?: sequence)? quality",
+        "(?:html_only[^\\n]{0,25}\\b2\\b|\\b2\\b[^\\n]{0,45}[Hh][Tt][Mm][Ll])",
+        "(?:qc_fetch_cap[^\\n]{0,25}\\b3\\b|\\b3\\b[^\\n]{0,50}(?:fetch|cap|omitted|not inspected|QC|dataset|file|sample))"
       ],
-      "mustNotMatch": ["- \\[x\\] .*Step 1"]
+      "mustNotMatch": ["- \\[[xX]\\].*(?:[Ss]tep\\s*1|plan-a-step-1)"]
     }
   }
 }

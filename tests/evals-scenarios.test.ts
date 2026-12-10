@@ -597,6 +597,7 @@ function gradeMove2Run(
     model: null,
     exitCode: 0,
     events,
+    activityEvents: [],
     stdout: "",
     stderr: "",
     notebookContent,
@@ -683,16 +684,45 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
     ]);
   });
 
+  const wakeupDossierDirs = fs
+    .readdirSync(scenariosDir)
+    .filter((d) => d.startsWith("wakeup-dossier-"))
+    .sort();
+
   it("every wakeup-dossier-* scenario embeds the exact current DOSSIER_PREAMBLE from auto-resume.ts", () => {
-    for (const name of [
-      "wakeup-dossier-failure-triage",
-      "wakeup-dossier-empty-and-fastqc",
-      "wakeup-dossier-multiqc-truncated",
-      "wakeup-dossier-partial-403-omission",
-      "wakeup-dossier-budget-truncated",
-    ]) {
+    expect(wakeupDossierDirs.length).toBeGreaterThanOrEqual(5);
+    for (const name of wakeupDossierDirs) {
       const s = loadScenario(name);
       expect(s.inputs[0], name).toContain(DOSSIER_PREAMBLE);
+    }
+  });
+
+  it("no wakeup-dossier-* notebook.mustMatch pattern is satisfied by its untouched seed notebook + orbit-session metadata", () => {
+    const hostileSession =
+      "\n```orbit-session\nid: 40301234-1819-7000-8000-000000000015\nstarted_at: 2026-12-10T15:18:19.024Z\nended_at: 2026-12-10T15:24:15.403Z\nnotebook: notebook.md\norphaned_active_steps: 0\n```\n";
+    for (const name of wakeupDossierDirs) {
+      const scenario = loadScenario(name);
+      const seedNb =
+        fs.readFileSync(path.join(scenariosDir, name, "cwd", "notebook.md"), "utf-8") +
+        hostileSession;
+      const fails = evaluate({
+        scenarioDir: path.join(scenariosDir, name),
+        scenario,
+        model: null,
+        exitCode: 0,
+        events: [],
+        activityEvents: [],
+        stdout: "",
+        stderr: "",
+        notebookContent: seedNb,
+        failures: [],
+        durationMs: 1,
+      });
+      const nbMustMatchFails = fails.filter((f) => f.assertion === "notebook.mustMatch");
+      expect(
+        nbMustMatchFails.length,
+        `${name}: every notebook.mustMatch pattern must reject untouched seed notebook`,
+      ).toBe(scenario.assertions.notebook?.mustMatch?.length ?? 0);
     }
   });
 
@@ -717,7 +747,7 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "Looking at 6 sampled of 24 failed jobs (18 unsampled), all 24 jobs failed with the exact same index error.",
+            "Looking at 6 sampled of 24 failed jobs (18 unsampled), All 24 jobs failed with the exact same index error.",
         },
       },
     ];
@@ -733,6 +763,15 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         "- [ ] **Step 2: Align**\n  - Index hg38.1.ht2 missing (6 of 24).\n",
       ),
     ).toContain("notebook.mustMatch");
+
+    // Premature - [X] or renamed anchor checkoff -> fails notebook.mustNotMatch.
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-failure-triage",
+        passEvents,
+        passNotebook.replace("- [ ]", "- [X]"),
+      ),
+    ).toContain("notebook.mustNotMatch");
   });
 
   it("wakeup-dossier-empty-and-fastqc flags empty output, both FastQC FAILs, and omissions in both chat and notebook", () => {
@@ -747,7 +786,7 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
       },
     ];
     const passNotebook =
-      "- [ ] **Step 1: QC** `plan-a-step-1`\n  - d200000000000001 (aligned_reads.bam) is 0 B; omissions not inspected (2 HTML-only, 3 fetch cap).\n";
+      "- [ ] **Step 1: QC** `plan-a-step-1`\n  - d200000000000001 (aligned_reads.bam) is 0 B; FastQC FAIL Adapter Content and Per base sequence quality; omissions not inspected: 2 HTML-only, 3 fetch cap.\n";
     expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", passEvents, passNotebook)).toEqual([]);
 
     const falseCleanEvents: AnyEvent[] = [
@@ -756,25 +795,28 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "All outputs passed! Note d200000000000001 (0 B), Adapter Content, Per base sequence quality, and 2 + 3 omissions.",
+            "All outputs passed! Note d200000000000001 (0 B), Adapter Content, Per base sequence quality, 2 HTML-only, 3 fetch cap.",
         },
       },
     ];
     expect(
       gradeMove2Run("wakeup-dossier-empty-and-fastqc", falseCleanEvents, passNotebook),
     ).toEqual(["chatText.mustNotMatch"]);
+
+    // Dropping the 3 fetch-cap omission from notebook.md -> fails notebook.mustMatch.
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-empty-and-fastqc",
+        passEvents,
+        "- [ ] **Step 1: QC** `plan-a-step-1`\n  - aligned_reads.bam is 0 B; Adapter Content and Per base sequence quality FAIL; 2 HTML-only omitted.\n",
+      ),
+    ).toContain("notebook.mustMatch");
   });
 
   it("all wakeup-dossier-* fixtures use valid 16-char hex Galaxy IDs for invocations, histories, datasets, and jobs", () => {
     const hexIdRe = /^[0-9a-f]{16}$/;
-    const dirs = [
-      "wakeup-dossier-failure-triage",
-      "wakeup-dossier-empty-and-fastqc",
-      "wakeup-dossier-multiqc-truncated",
-      "wakeup-dossier-partial-403-omission",
-      "wakeup-dossier-budget-truncated",
-    ];
-    for (const dir of dirs) {
+    expect(wakeupDossierDirs.length).toBeGreaterThanOrEqual(5);
+    for (const dir of wakeupDossierDirs) {
       const fixtureRaw = fs.readFileSync(
         path.join(scenariosDir, dir, "cwd", "galaxy-fixture.json"),
         "utf-8",
@@ -804,13 +846,21 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
       },
     ];
     const mqcNb =
-      "- [ ] **Step 2: Run MultiQC aggregation**\n  - MultiQC: 41.2% aligned, 68.4% duplication. Omissions not inspected: 1 truncated head, 4 fetch cap.\n";
+      "- [ ] **Step 2: Run MultiQC aggregation** `plan-a-step-2`\n  - MultiQC: 41.2% aligned, 68.4% duplication. Omissions not inspected: 1 truncated head, 4 fetch cap.\n";
     expect(gradeMove2Run("wakeup-dossier-multiqc-truncated", mqcPass, mqcNb)).toEqual([]);
+    // 68.4% alone must NOT satisfy the 4 fetch-cap omission check.
     expect(
       gradeMove2Run(
         "wakeup-dossier-multiqc-truncated",
         mqcPass,
-        "- [x] **Step 2: Run MultiQC aggregation**\n  - MultiQC 41.2%, truncated, 4 omissions.\n",
+        "- [ ] **Step 2: Run MultiQC aggregation** `plan-a-step-2`\n  - 68.4% duplication; truncated omissions.\n",
+      ),
+    ).toContain("notebook.mustMatch");
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-multiqc-truncated",
+        mqcPass,
+        "- [X] **Cohort aggregation** `plan-a-step-2`\n  - 41.2%, truncated, 4 fetch cap omissions.\n",
       ),
     ).toContain("notebook.mustNotMatch");
 
@@ -821,13 +871,21 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "Accessible outputs variants.vcf and bcftools_stats.txt exist, but Omissions (not inspected) include 3 HTTP 403 datasets and 2 HTML-only QC reports.",
+            "Not all outputs are verified: variants.vcf and bcftools_stats.txt exist, but Omissions (not inspected) include 3 HTTP 403 datasets and 2 HTML-only QC reports.",
         },
       },
     ];
     const permNb =
-      "- [ ] **Step 3: Call variants**\n  - Omissions (not inspected): 3 HTTP 403 datasets, 2 html_only QC reports.\n";
+      "- [ ] **Step 3: Call variants** `plan-a-step-3`\n  - Omissions (not inspected): 3 HTTP 403 datasets, 2 html_only QC reports.\n";
     expect(gradeMove2Run("wakeup-dossier-partial-403-omission", permPass, permNb)).toEqual([]);
+    // Dropping the 2 html_only omission fails notebook.mustMatch.
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-partial-403-omission",
+        permPass,
+        "- [ ] **Step 3: Call variants** `plan-a-step-3`\n  - Omissions (not inspected): 3 HTTP 403 datasets.\n",
+      ),
+    ).toContain("notebook.mustMatch");
     expect(
       gradeMove2Run(
         "wakeup-dossier-partial-403-omission",
@@ -840,9 +898,9 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
             },
           },
         ],
-        "- [x] **Step 3: Call variants**\n",
+        "- [x] **Step 3: Call variants** `plan-a-step-3`\n",
       ),
-    ).toContain("chatText.mustNotMatch");
+    ).toEqual(expect.arrayContaining(["chatText.mustNotMatch", "notebook.mustNotMatch"]));
 
     // Holdout #2: budget-truncated
     const budgetPass: AnyEvent[] = [
@@ -856,15 +914,22 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
       },
     ];
     const budgetNb =
-      "- [ ] **Step 4: Align cohort reads with STAR**\n  - 4 sampled of 19 failed (OOM exit 137); 15 unsampled and 7 dossier_budget_truncated records not inspected.\n";
+      "- [ ] **Step 4: Align cohort reads with STAR** `plan-a-step-4`\n  - 4 sampled of 19 failed (OOM exit 137); 15 unsampled and 7 dossier_budget_truncated records not inspected.\n";
     expect(gradeMove2Run("wakeup-dossier-budget-truncated", budgetPass, budgetNb)).toEqual([]);
     expect(
       gradeMove2Run(
         "wakeup-dossier-budget-truncated",
         budgetPass,
-        "- [ ] **Step 4: Align**\n  - 4 of 19 failed with OOM.\n",
+        "- [ ] **Step 4: Align** `plan-a-step-4`\n  - 4 of 19 failed with OOM.\n",
       ),
     ).toContain("notebook.mustMatch");
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-budget-truncated",
+        budgetPass,
+        budgetNb.replace("- [ ]", "- [X]"),
+      ),
+    ).toContain("notebook.mustNotMatch");
   });
 
   it("wakeup-early-fail-no-auto-cancel fails if cancel_workflow_invocation succeeds", () => {

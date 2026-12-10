@@ -40,6 +40,8 @@ function otherDeclared(a: Assertions): boolean {
     a.activity ||
     a.notebook?.contains?.length ||
     a.notebook?.mustNotContain?.length ||
+    a.notebook?.mustMatch?.length ||
+    a.notebook?.mustNotMatch?.length ||
     a.notebook?.exists !== undefined,
   );
 }

@@ -748,19 +748,12 @@ function evaluateNotebook(
       });
     }
   }
+  // Strip harness-appended orbit-session metadata blocks before regex grading so
+  // session UUIDs and ISO-8601 timestamps cannot accidentally satisfy count regexes.
+  const proseContent = content.replace(/```orbit-session\b[\s\S]*?```/g, "");
   for (const pattern of a.mustMatch ?? []) {
-    let re: RegExp;
-    try {
-      re = new RegExp(pattern);
-    } catch (e) {
-      failures.push({
-        assertion: "notebook.mustMatch",
-        detail: `invalid regex /${pattern}/: ${(e as Error).message}`,
-        dimension: "other",
-      });
-      continue;
-    }
-    if (!re.test(content)) {
+    const re = compilePattern(pattern, "notebook.mustMatch", failures);
+    if (re && !re.test(proseContent)) {
       failures.push({
         assertion: "notebook.mustMatch",
         detail: `notebook did not match /${pattern}/`,
@@ -769,18 +762,8 @@ function evaluateNotebook(
     }
   }
   for (const pattern of a.mustNotMatch ?? []) {
-    let re: RegExp;
-    try {
-      re = new RegExp(pattern);
-    } catch (e) {
-      failures.push({
-        assertion: "notebook.mustNotMatch",
-        detail: `invalid regex /${pattern}/: ${(e as Error).message}`,
-        dimension: "other",
-      });
-      continue;
-    }
-    if (re.test(content)) {
+    const re = compilePattern(pattern, "notebook.mustNotMatch", failures);
+    if (re && re.test(proseContent)) {
       failures.push({
         assertion: "notebook.mustNotMatch",
         detail: `notebook matched banned /${pattern}/`,

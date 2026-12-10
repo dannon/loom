@@ -252,11 +252,12 @@ Nothing in the script is trusted: it is the model. Combine it with
 recorded run to verify; the `gate-scripted-*` scenarios do that to produce the
 `evidence.decision` rows `docs/evidence-gate-audit.md` adjudicates.
 
-## Move 2 fixture-backed harness scenarios (`schema-preflight-*`, `wakeup-*`)
+## Move 2 & Track 3E fixture-backed harness scenarios (`schema-preflight-*`, `wakeup-*`)
 
-Five Tier 2 `orbitOnly` scenarios exercise Move 2's schema preflight, Wake-Up
-Dossier triage, and unattended early-fail guard deterministically against
-`LOOM_GALAXY_FIXTURE` (no live Galaxy account required, only a model):
+Eight Tier 2 `orbitOnly` scenarios (five from Move 2 plus three Track 3E
+wake-up dossier scenarios) exercise schema preflight, Wake-Up Dossier triage
+and caveat retention, and the unattended early-fail guard deterministically
+against `LOOM_GALAXY_FIXTURE` (no live Galaxy account required, only a model):
 
 - `schema-preflight-conditional-key` -- large (>20 KiB) HISAT2 schema with
   nested conditionals; tests compact schema projection and conditional-key
