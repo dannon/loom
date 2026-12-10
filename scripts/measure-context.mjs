@@ -8,6 +8,7 @@
 //   npm run measure:context                 # without and with Galaxy
 //   npm run measure:context -- --no-galaxy  # skip the Galaxy run
 //   npm run measure:context -- --galaxy-only
+//   npm run measure:context -- --context-window 32000
 //   npm run measure:context -- --json       # machine-readable
 //   npm run measure:context -- --save DIR   # also keep the raw request bodies
 //
@@ -36,6 +37,17 @@ const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const saveIdx = args.indexOf("--save");
 const saveDir = saveIdx >= 0 ? args[saveIdx + 1] : null;
+const cwIdx = args.indexOf("--context-window");
+const contextWindowArg = cwIdx >= 0 ? Number(args[cwIdx + 1]) : undefined;
+if (
+  cwIdx >= 0 &&
+  (!Number.isFinite(contextWindowArg) ||
+    !Number.isInteger(contextWindowArg) ||
+    contextWindowArg <= 0)
+) {
+  console.error(`--context-window requires a positive integer, got: ${args[cwIdx + 1]}`);
+  process.exit(1);
+}
 const json = flag("--json");
 
 const runs = [];
@@ -52,7 +64,7 @@ const GALAXY_OPS_NAMES = new Set([...allOperations.map((op) => op.name), "galaxy
 const TOOL_GROUPS = [
   ["pi builtins", (n) => /^(read|write|edit|bash|grep|find|ls)$/.test(n)],
   ["mcp gateway", (n) => /^mcp($|_)|^mcpScript$/.test(n)],
-  ["brc-analytics", (n) => n.startsWith("brc-analytics_")],
+  ["brc-analytics", (n) => n.startsWith("mcp__brc_analytics__") || n.startsWith("brc-analytics_")],
   [
     "web + gtn",
     (n) => /^(web_search|fetch_content|get_search_content|source_check|code_search)$|^gtn_/.test(n),
@@ -113,6 +125,7 @@ async function measure(run) {
           api: "anthropic-messages",
           model: "mock-model",
           apiKey: "x",
+          ...(contextWindowArg ? { contextWindow: contextWindowArg } : {}),
         },
       },
     },

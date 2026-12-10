@@ -119,6 +119,7 @@ export function installOrbitSeams(
     network: true,
     mcpServers: false,
     ui: "worker",
+    deferredTools: false,
     python: grant.python,
     galaxy: grant.galaxy,
     authRemedy: WORKER_AUTH_REMEDY,
@@ -137,7 +138,13 @@ export function installOrbitSeams(
   setSubmissionLedger(options.ledger);
   // Nothing polls outside the durable watch: a reconcile that saw a run end wakes it.
   setPollWake(options.pollWake ?? (() => {}));
-  setGalaxyToolSource(createGalaxyOpsToolSource({ extras: options.extras ?? [] }));
+  setGalaxyToolSource(
+    createGalaxyOpsToolSource({
+      notebookMode: "page",
+      deferredTools: false,
+      extras: options.extras ?? [],
+    }),
+  );
 }
 
 /** The ask bridge a worker host gets: only confirm has a dialog in the page. */

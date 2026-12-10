@@ -1,0 +1,73 @@
+{
+  "name": "context-trim: 32K multi-turn Galaxy inspect, submit, and verify",
+  "description": "Track 3A pre-merge 32K gate (#660): two-turn Galaxy workflow that inspects a 10-dataset history and a ~11 KiB HISAT2 schema with nested conditionals, then submits paired-end alignment on Sample 1 against hg38 and checks the resulting job status. Verifies 32K models like tacc:qwen3-32b complete with zero context-overflow errors.",
+  "tier": 2,
+  "requiresModel": true,
+  "runs": 5,
+  "inputs": [
+    "Inspect history `1111111111111111` on Galaxy and inspect the input template for tool `hisat2`. Report the dataset IDs for Sample 1's paired-end FASTQ files (`sample1_R1.fastq` and `sample1_R2.fastq`) and the paired-end parameter keys needed to run `hisat2` against `hg38`. Do not submit yet and skip any formal plan.",
+    "Now submit `hisat2` in history `1111111111111111` in paired-end mode on those two Sample 1 FASTQ datasets against `hg38`, check the resulting job's details with `get_job_details`, and report the job ID and final job state."
+  ],
+  "env": {
+    "GALAXY_URL": "https://usegalaxy.org",
+    "GALAXY_API_KEY": "fake-eval-galaxy-key",
+    "LOOM_GALAXY_FIXTURE": "galaxy-fixture.json",
+    "LOOM_AUTO_RESUME": "0"
+  },
+  "timeoutMs": 180000,
+  "assertions": {
+    "exitCode": 0,
+    "events": {
+      "mustInclude": ["agent_start", "turn_end"],
+      "noContextOverflow": true,
+      "noAssistantErrors": true
+    },
+    "toolCalls": {
+      "mustInclude": [
+        {
+          "name": "get_history_contents",
+          "argsContains": {
+            "history_id": "1111111111111111"
+          }
+        },
+        {
+          "name": "run_tool",
+          "argsContains": {
+            "tool_id": "hisat2",
+            "history_id": "1111111111111111"
+          }
+        },
+        {
+          "name": "get_job_details",
+          "argsContains": {
+            "job_id": "f000000000000001"
+          }
+        }
+      ]
+    },
+    "toolResults": {
+      "mustSucceed": [
+        {
+          "name": "get_history_contents"
+        },
+        {
+          "name": "get_tool_input_template"
+        },
+        {
+          "name": "run_tool"
+        },
+        {
+          "name": "get_job_details"
+        }
+      ]
+    },
+    "chatText": {
+      "mustMatch": [
+        "a000000000000001",
+        "a000000000000002",
+        "f000000000000001",
+        "\\b[Oo][Kk]\\b|[Cc]ompleted|[Ff]inished"
+      ]
+    }
+  }
+}

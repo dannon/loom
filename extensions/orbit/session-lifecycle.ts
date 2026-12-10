@@ -22,6 +22,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { readEnv } from "../../shared/orbit-env.js";
 import { capabilityProfile } from "../../shared/capability-profile.js";
+import { hasUsableToolSearch, syncSessionDeferredTools } from "./galaxy-tool-exposure";
+import { registerOrbitMcpServers } from "./mcp-servers";
 import {
   closeSessionRegistry,
   openSessionRegistry,
@@ -298,7 +300,23 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
 
     // The worker starts a session on every panel open, conversation switch and reload, so a
     // greeting there would be a model call each time and a turn nobody asked for.
-    if (capabilityProfile().ui === "worker") return;
+    const profile = capabilityProfile();
+    if (profile.deferredTools === true) {
+      syncSessionDeferredTools(pi);
+      if (
+        profile.mcpServers &&
+        typeof pi.getAllTools === "function" &&
+        !hasUsableToolSearch(pi.getAllTools()) &&
+        typeof pi.registerMcpServer === "function"
+      ) {
+        // Flip registered MCP configs (such as brc-analytics) back to direct before
+        // async server discovery completes, otherwise late-connecting MCP tools remain
+        // hidden in hosts without tool_search.
+        registerOrbitMcpServers(pi, { deferredTools: false });
+      }
+    }
+
+    if (profile.ui === "worker") return;
 
     const freshSession = readEnv("FRESH_SESSION") === "1";
     const isResume = process.argv.includes("--continue");

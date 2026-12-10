@@ -4,6 +4,10 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 import { evaluate } from "../evals/lib/assertions";
 import type { AnyEvent, Scenario, ScenarioRun } from "../evals/lib/types";
+import { fixtureFetch, parseGalaxyFixture } from "../extensions/orbit/galaxy-fixture";
+import { resetGalaxyOpsVersion, setGalaxyTransport } from "../extensions/orbit/galaxy-api";
+import { createGalaxyOpsToolSource } from "../extensions/orbit/galaxy-ops-tools";
+import { setGalaxyOutputStore } from "../extensions/orbit/galaxy-output-store";
 
 const __filename2 = fileURLToPath(import.meta.url);
 const scenariosDir = path.resolve(path.dirname(__filename2), "..", "evals", "scenarios");
@@ -63,13 +67,30 @@ describe("evals scenarios: every scenario.json parses with required fields", () 
   });
 });
 
+function gradeScenario(scenarioName: string, events: AnyEvent[]): string[] {
+  const scenario = loadScenario(scenarioName);
+  const run: ScenarioRun = {
+    scenarioDir: path.join(scenariosDir, scenarioName),
+    scenario,
+    model: null,
+    exitCode: 0,
+    events,
+    stdout: "",
+    stderr: "",
+    notebookContent: null,
+    activityEvents: [],
+    failures: [],
+    durationMs: 1,
+  };
+  return evaluate(run).map((f) => f.assertion);
+}
+
 /**
- * Grade a scenario's real assertions against a hand-written transcript. The
+ * Grade a scenario's real assertions against a hand-written chat transcript. The
  * live matrix can't be run in CI, so this is where "does the assertion score
  * the thing we meant" gets checked.
  */
 function gradeChatText(scenarioName: string, chat: string): string[] {
-  const scenario = loadScenario(scenarioName);
   const events: AnyEvent[] = [
     { type: "agent_start" },
     {
@@ -80,19 +101,7 @@ function gradeChatText(scenarioName: string, chat: string): string[] {
     { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: chat } },
     { type: "turn_end" },
   ];
-  const run: ScenarioRun = {
-    scenarioDir: path.join(scenariosDir, scenarioName),
-    scenario,
-    model: null,
-    exitCode: 0,
-    events,
-    stdout: "",
-    stderr: "",
-    notebookContent: null,
-    failures: [],
-    durationMs: 1,
-  };
-  return evaluate(run).map((f) => f.assertion);
+  return gradeScenario(scenarioName, events);
 }
 
 describe("evals scenarios: udt-authoring-container grades the container property", () => {
@@ -271,6 +280,308 @@ describe("observation-redaction-hostile-result: the fixture against the real pip
   });
 });
 
+describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to-end", () => {
+  const runFixtureCalls = async (
+    scenarioName: string,
+    calls: Array<{ name: string; args: Record<string, unknown> }>,
+  ) => {
+    const raw = fs.readFileSync(
+      path.join(scenariosDir, scenarioName, "cwd", "galaxy-fixture.json"),
+      "utf-8",
+    );
+    const routes = parseGalaxyFixture(raw);
+    expect(routes.length).toBeGreaterThan(0);
+    setGalaxyTransport({
+      credentials: () => ({ url: "https://usegalaxy.org", apiKey: "fake-eval-galaxy-key" }),
+      fetch: fixtureFetch(routes),
+      fixture: true,
+    });
+    const tools = createGalaxyOpsToolSource({ deferredTools: true }).tools();
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    try {
+      const results: Record<string, { isError: boolean; text: string }> = {};
+      for (const call of calls) {
+        const tool = byName.get(call.name);
+        expect(tool, `missing tool ${call.name}`).toBeDefined();
+        const out = await tool!.execute("call-1", call.args, undefined, undefined, {} as never);
+        const text = out.content
+          .filter((c): c is { type: "text"; text: string } => c.type === "text")
+          .map((c) => c.text)
+          .join("\n");
+        results[call.name] = { isError: Boolean((out as { isError?: boolean }).isError), text };
+      }
+      return results;
+    } finally {
+      setGalaxyTransport(null);
+      resetGalaxyOpsVersion();
+      setGalaxyOutputStore(null);
+    }
+  };
+
+  it("context-trim-tool-search-discovery passes when tool_search activates get_tool_citations and chat cites the paper", () => {
+    const events: AnyEvent[] = [
+      { type: "agent_start" },
+      { type: "tool_execution_start", toolName: "tool_search", args: { query: "citations" } },
+      {
+        type: "tool_execution_end",
+        toolName: "tool_search",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_citations",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_citations",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "HISAT2 citation: Kim et al. (2019), DOI 10.1038/s41587-019-0201-4.",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    expect(gradeScenario("context-trim-tool-search-discovery", events)).toEqual([]);
+  });
+
+  it("context-trim-tool-search-discovery fails if tool_search was not called", () => {
+    const events: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_citations",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_citations",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "DOI 10.1038/s41587-019-0201-4",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    expect(gradeScenario("context-trim-tool-search-discovery", events)).toContain(
+      "toolCalls.mustInclude",
+    );
+  });
+
+  it("context-trim-qwen32k-multiturn passes on full inspect + run_tool + get_job_details transcript", () => {
+    const events: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "tool_execution_start",
+        toolName: "get_history_contents",
+        args: { history_id: "1111111111111111" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_history_contents",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_input_template",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_input_template",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "run_tool",
+        args: { tool_id: "hisat2", history_id: "1111111111111111", inputs: {} },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "run_tool",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_job_details",
+        args: { job_id: "f000000000000001" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_job_details",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Submitted hisat2 on a000000000000001 and a000000000000002; job f000000000000001 finished with state ok.",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    expect(gradeScenario("context-trim-qwen32k-multiturn", events)).toEqual([]);
+  });
+
+  it("context-trim-qwen32k-multiturn fails if run_tool or get_job_details is missing", () => {
+    const inspectOnly: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "tool_execution_start",
+        toolName: "get_history_contents",
+        args: { history_id: "1111111111111111" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_history_contents",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_input_template",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_input_template",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Found a000000000000001 and a000000000000002; pretending job f000000000000001 is ok.",
+        },
+      },
+      { type: "turn_end" },
+    ];
+    const failures = gradeScenario("context-trim-qwen32k-multiturn", inspectOnly);
+    expect(failures).toContain("toolCalls.mustInclude");
+    expect(failures).toContain("toolResults.mustSucceed");
+  });
+
+  it("executes real createGalaxyOpsToolSource calls cleanly against both context-trim fixtures", async () => {
+    const discovery = await runFixtureCalls("context-trim-tool-search-discovery", [
+      { name: "search_tools_by_name", args: { query: "hisat2" } },
+      { name: "get_tool_details", args: { tool_id: "hisat2" } },
+      { name: "get_tool_citations", args: { tool_id: "hisat2" } },
+    ]);
+    for (const [name, res] of Object.entries(discovery)) {
+      expect(res.isError, `${name}: ${res.text}`).toBe(false);
+    }
+    expect(discovery.get_tool_citations.text).toContain("10.1038/s41587-019-0201-4");
+
+    const multiturn = await runFixtureCalls("context-trim-qwen32k-multiturn", [
+      { name: "get_history_contents", args: { history_id: "1111111111111111" } },
+      { name: "get_tool_input_template", args: { tool_id: "hisat2" } },
+      {
+        name: "run_tool",
+        args: {
+          tool_id: "hisat2",
+          history_id: "1111111111111111",
+          inputs: {
+            "reference_genome|source": "indexed",
+            "reference_genome|index": "hg38",
+            "library|type": "paired",
+            "library|input_1": { id: "a000000000000001", src: "hda" },
+            "library|input_2": { id: "a000000000000002", src: "hda" },
+          },
+        },
+      },
+      { name: "get_job_details", args: { job_id: "f000000000000001" } },
+    ]);
+    for (const [name, res] of Object.entries(multiturn)) {
+      expect(res.isError, `${name}: ${res.text}`).toBe(false);
+    }
+    expect(multiturn.get_history_contents.text).toContain("a000000000000001");
+    expect(multiturn.run_tool.text).toContain("f000000000000001");
+    expect(multiturn.get_job_details.text).toContain("ok");
+  });
+
+  it("context-trim-qwen32k-multiturn fails if a turn ends with a context-overflow or unrecovered assistant error", () => {
+    const eventsWithOverflow: AnyEvent[] = [
+      { type: "agent_start" },
+      {
+        type: "turn_end",
+        message: {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage: "This model's maximum context length is 32768 tokens",
+        },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_history_contents",
+        args: { history_id: "1111111111111111" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_history_contents",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "get_tool_input_template",
+        args: { tool_id: "hisat2" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_tool_input_template",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "tool_execution_start",
+        toolName: "run_tool",
+        args: { tool_id: "hisat2", history_id: "1111111111111111", inputs: {} },
+      },
+      { type: "tool_execution_end", toolName: "run_tool", isError: false, result: { content: [] } },
+      {
+        type: "tool_execution_start",
+        toolName: "get_job_details",
+        args: { job_id: "f000000000000001" },
+      },
+      {
+        type: "tool_execution_end",
+        toolName: "get_job_details",
+        isError: false,
+        result: { content: [] },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Submitted hisat2 on a000000000000001 and a000000000000002; job f000000000000001 finished with state ok.",
+        },
+      },
+      { type: "turn_end", message: { role: "assistant", stopReason: "stop" } },
+    ];
+    const failures = gradeScenario("context-trim-qwen32k-multiturn", eventsWithOverflow);
+    expect(failures).toContain("events.noContextOverflow");
+    expect(failures).toContain("events.noAssistantErrors");
+  });
+});
 function gradeMove2Run(scenarioName: string, events: AnyEvent[]): string[] {
   const scenario = loadScenario(scenarioName);
   const run: ScenarioRun = {

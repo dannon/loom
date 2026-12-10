@@ -8,11 +8,17 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { CATALOG_NEXT_STEPS, catalogHeadline, inspectOutput, record } from "./galaxy-output";
+import {
+  CATALOG_NEXT_STEPS,
+  MCP_OUTPUT_MARKER,
+  catalogHeadline,
+  inspectOutput,
+  record,
+} from "./galaxy-output";
 import type { GalaxyToolFamily } from "../../shared/galaxy-tool-family.js";
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
-const MARKER = "[loom MCP output recovery]";
+const MARKER = MCP_OUTPUT_MARKER;
 
 /** Whether `path` (parent already resolved) is a file pi's MCP support saved its full output to. */
 function isMcpOutputFile(root: string, parent: string, name: string): boolean {

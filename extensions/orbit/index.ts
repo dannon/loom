@@ -63,6 +63,7 @@ import { registerMcpOutputRecovery } from "./mcp-output";
 import { registerOrbitMcpServers } from "./mcp-servers";
 import { registerGalaxyVersionCapture } from "./galaxy-version-capture";
 import { registerGalaxyTools } from "./galaxy-tool-source";
+import { withToolExposure } from "./galaxy-tool-exposure";
 import { registerGalaxyDestructiveGate } from "./galaxy-destructive-gate";
 import { registerGalaxyOpPolicy } from "./galaxy-op-policy";
 import { registerGalaxyRecovery } from "./galaxy-recovery";
@@ -90,6 +91,12 @@ export default function galaxyAnalystExtension(pi: ExtensionAPI): void {
   // input for the automatic follow-up cap.
   registerCommandsAsUserInput(pi);
   const profile = capabilityProfile();
+  // Apply tool-exposure and defaultActive rules once at the extension boundary so individual
+  // tool registrars stay agnostic of deferredTools vs direct mode.
+  pi = withToolExposure(pi, {
+    notebookMode: profile.notebook,
+    deferredTools: profile.deferredTools === true,
+  });
   // The shell's Galaxy tools go in first, so every guard below is handed their names.
   const family = registerGalaxyTools(pi);
   // Local-execution safety gate + opt-in bash sandbox. Both only make sense

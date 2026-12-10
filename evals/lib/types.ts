@@ -16,6 +16,10 @@ export interface Assertions {
   events?: {
     mustInclude?: string[];
     mustNotInclude?: string[];
+    /** Reject any context-overflow assistant error, silent overflow, or overflow compaction. */
+    noContextOverflow?: boolean;
+    /** Reject assistant `stopReason: "error"` turns unless recovered by `auto_retry_end { success: true }`. */
+    noAssistantErrors?: boolean;
   };
   chatText?: {
     mustInclude?: string[];

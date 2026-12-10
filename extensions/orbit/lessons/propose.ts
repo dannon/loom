@@ -27,6 +27,8 @@ import * as fs from "fs";
 import { isLessonsEnabled, LESSONS_OFF_POINTER } from "./enabled";
 import * as path from "path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { capabilityProfile } from "../../../shared/capability-profile.js";
+import { activateTool, deactivateTool } from "../galaxy-tool-exposure";
 import { appendActivityEvent } from "../activity";
 import { readOrbitVersion } from "../feedback";
 import { getNotebookPath } from "../state";
@@ -106,7 +108,10 @@ export interface Arming {
   armedAt: number;
 }
 
+const LESSON_PROPOSE_TOOL = "lesson_propose";
+
 let armed: Arming | null = null;
+let armingHostPi: ExtensionAPI | null = null;
 
 /**
  * How long a /lesson arming may wait for its run to start. pi swallows a
@@ -114,6 +119,12 @@ let armed: Arming | null = null;
  * would go live in the user's NEXT, unrelated run instead.
  */
 export const EXPLICIT_ARMING_START_MS = 30_000;
+
+function expireStaleExplicitArming(): void {
+  if (armed?.reason === "explicit" && Date.now() - armed.armedAt > EXPLICIT_ARMING_START_MS) {
+    armed = null;
+  }
+}
 
 /** Returns the arming so a caller can later disarm exactly that one. */
 export function armLessonProposal(reason: ProposalReason, opts: { live?: boolean } = {}): Arming {
@@ -124,12 +135,20 @@ export function armLessonProposal(reason: ProposalReason, opts: { live?: boolean
     retriesLeft: 1,
     armedAt: Date.now(),
   };
+  if (armingHostPi) activateTool(armingHostPi, LESSON_PROPOSE_TOOL);
   return armed;
+}
+
+function clearArmed(): void {
+  armed = null;
 }
 
 /** Disarm only if `arming` is still the current one -- never someone else's. */
 export function disarmLessonProposal(arming: Arming): void {
-  if (armed === arming) armed = null;
+  if (armed !== arming) return;
+  const wasLive = armed.live;
+  armed = null;
+  if (!wasLive && armingHostPi) deactivateTool(armingHostPi, LESSON_PROPOSE_TOOL);
 }
 
 export function peekLessonProposalArming(): ProposalReason | null {
@@ -138,37 +157,62 @@ export function peekLessonProposalArming(): ProposalReason | null {
 
 /** Consume the arming outright. */
 export function takeLessonProposalArming(): ProposalReason | null {
-  const reason = armed?.reason ?? null;
+  const current = armed;
   armed = null;
-  return reason;
+  if (current && !current.live && armingHostPi) {
+    deactivateTool(armingHostPi, LESSON_PROPOSE_TOOL);
+  }
+  return current?.reason ?? null;
 }
 
 export function resetLessonProposalArming(): void {
-  armed = null;
+  clearArmed();
 }
 
 export function lessonArmingRunStarted(): void {
   if (!armed || armed.live) return;
   // The nudge's arming waits for the user's next prompt, however long that
   // takes; an explicit one is for the run /lesson itself starts.
-  if (armed.reason === "explicit" && Date.now() - armed.armedAt > EXPLICIT_ARMING_START_MS) {
-    armed = null;
-    return;
-  }
+  expireStaleExplicitArming();
+  if (!armed) return;
   armed.live = true;
 }
 
 export function lessonArmingRunEnded(): void {
-  if (!armed || !armed.live) return;
-  armed.live = false;
-  armed.runsLeft -= 1;
-  if (armed.runsLeft <= 0) armed = null;
+  if (armed && armed.live) {
+    armed.live = false;
+    armed.runsLeft -= 1;
+    if (armed.runsLeft <= 0) {
+      clearArmed();
+    }
+  }
+  // Deactivate at turn boundary rather than mid-run inside proposeLesson so the
+  // closing reply keeps its cached system prompt and active tool prefix intact.
+  if (!armed && armingHostPi) {
+    deactivateTool(armingHostPi, LESSON_PROPOSE_TOOL);
+  }
 }
 
 export function registerLessonArmingLifecycle(pi: ExtensionAPI): void {
+  const deferredTools = capabilityProfile().deferredTools === true;
+  armingHostPi = deferredTools ? pi : null;
   pi.on("session_start", async () => resetLessonProposalArming());
   pi.on("agent_start", async () => lessonArmingRunStarted());
   pi.on("agent_end", async () => lessonArmingRunEnded());
+  if (deferredTools) {
+    // Only reset armed state on session_tree (do not call setActiveTools inside
+    // session_start/session_tree so async restored MCP tools stay pending until the turn).
+    pi.on("session_tree", async () => resetLessonProposalArming());
+    pi.on("before_agent_start", async () => {
+      expireStaleExplicitArming();
+      if (!armed) deactivateTool(pi, LESSON_PROPOSE_TOOL);
+      else activateTool(pi, LESSON_PROPOSE_TOOL);
+    });
+    pi.on("session_shutdown", async () => {
+      resetLessonProposalArming();
+      if (armingHostPi === pi) armingHostPi = null;
+    });
+  }
 }
 
 function sessionDir(): string | null {
@@ -326,7 +370,7 @@ export async function proposeLesson(
   const failValidation = (errors: string[]): ProposeOutcome => {
     const retry = arming.retriesLeft > 0;
     if (retry) arming.retriesLeft -= 1;
-    else armed = null;
+    else clearArmed();
     return rejectInvalid(id, errors, retry);
   };
 
@@ -345,7 +389,7 @@ export async function proposeLesson(
   const validation = validateLessonMarkdown(markdown, { namespace: namespace as string });
   if (!validation.ok) return failValidation(validation.errors);
 
-  armed = null;
+  clearArmed();
   const ns = namespace as string;
   const sl = slug as string;
   record("lesson.proposed", {

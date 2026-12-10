@@ -315,6 +315,7 @@ export function inspectOutput(text: string, args: OutputQuery): Recordish {
 }
 
 export const GALAXY_OUTPUT_MARKER = "[loom Galaxy output]";
+export const MCP_OUTPUT_MARKER = "[loom MCP output recovery]";
 
 // Keeps headline + overview + pointer text under the 20 KiB spill threshold when the preview
 // cannot be built and the raw text is cut instead.

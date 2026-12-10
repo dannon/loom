@@ -16,6 +16,8 @@ export interface CapabilityProfile {
    * retry until they have." Defaults to /connect.
    */
   authRemedy?: string;
+  /** Whether the host supports pi's `deferred` tool exposure and `setActiveTools()` (`tool_search`). */
+  deferredTools?: boolean;
 }
 
 export const DEFAULT_AUTH_REMEDY: string;

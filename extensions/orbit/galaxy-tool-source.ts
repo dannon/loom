@@ -4,6 +4,7 @@
  * those names to every guard as the tool family.
  */
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { capabilityProfile } from "../../shared/capability-profile.js";
 import { bareFamily, type GalaxyToolFamily } from "../../shared/galaxy-tool-family.js";
 import { galaxyReadOnly } from "./galaxy-grant";
 import { LOCAL_GALAXY_OP_POLICY } from "./galaxy-op-policy-local";
@@ -55,7 +56,14 @@ export const readsOnly = (tool: GalaxyTool): boolean => tool.annotations?.readOn
  * is theirs. Called once, from index.ts.
  */
 export function registerGalaxyTools(pi: ExtensionAPI): GalaxyToolFamily {
-  const source = installed ?? createGalaxyOpsToolSource({ policies: LOCAL_GALAXY_OP_POLICY });
+  const profile = capabilityProfile();
+  const source =
+    installed ??
+    createGalaxyOpsToolSource({
+      policies: LOCAL_GALAXY_OP_POLICY,
+      notebookMode: profile.notebook,
+      deferredTools: profile.deferredTools === true,
+    });
   const keep = galaxyReadOnly() ? readsOnly : () => true;
   const tools = source.tools().filter(keep);
   const companions = (source.companions?.() ?? []).filter(keep);
