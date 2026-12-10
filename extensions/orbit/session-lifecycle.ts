@@ -300,7 +300,6 @@ export function registerSessionLifecycle(pi: ExtensionAPI): void {
 
     // The worker starts a session on every panel open, conversation switch and reload, so a
     // greeting there would be a model call each time and a turn nobody asked for.
-    const profile = capabilityProfile();
     if (profile.deferredTools === true) {
       syncSessionDeferredTools(pi);
       if (

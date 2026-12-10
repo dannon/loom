@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildResumePrompt,
   createFollowUpDelivery,
+  DOSSIER_PREAMBLE,
   isAutoResumeEnabled,
   isResumableOutcome,
 } from "../extensions/orbit/auto-resume.js";
+import {
+  DOSSIER_BATCH_MAX_BYTES,
+  type WakeUpDossierBatch,
+} from "../extensions/orbit/galaxy-dossier";
 import { loadConfig } from "../extensions/orbit/config";
 
 vi.mock("../extensions/orbit/config", () => ({ loadConfig: vi.fn(() => ({})) }));
@@ -82,6 +87,46 @@ describe("buildResumePrompt", () => {
     expect(p).toContain("do not blindly retry");
     expect(p).toContain("does not authorize a new analysis");
     expect(p).not.toContain("Report what you found and STOP");
+  });
+
+  it("prepends explicit caveat reporting instructions for both chat and notebook.md without consuming dossier budget", () => {
+    const dossier: WakeUpDossierBatch = {
+      runs: [
+        {
+          kind: "invocation",
+          id: "inv-1",
+          label: "Batch",
+          outcome: "failed",
+          totalFailedJobs: 24,
+          sampledFailedJobs: 6,
+          failureGroups: [],
+          outputs: [],
+          emptyOutputIds: [],
+          nonOkOutputIds: [],
+          qcResults: [],
+          omissions: [
+            { scope: "job", reason: "failed_job_sample_cap", count: 18, sampleIds: ["j7"] },
+          ],
+        },
+      ],
+      crossRunFailureGroups: [],
+      totalFailedAcrossBatch: 24,
+      sampledFailedAcrossBatch: 6,
+      omissions: [{ scope: "job", reason: "failed_job_sample_cap", count: 18, sampleIds: ["j7"] }],
+    };
+    const prompt = buildResumePrompt(
+      [{ kind: "invocation", id: "inv-1", label: "Batch", outcome: "failed" }],
+      dossier,
+    );
+    expect(prompt).toContain(DOSSIER_PREAMBLE);
+    expect(prompt).toContain("both your reply to the user and your notebook.md update");
+    expect(prompt).toContain("sampled-of-total");
+    expect(prompt).toContain("Omissions (not inspected)");
+    const dossierStart = prompt.indexOf("[Wake-Up Dossier]");
+    expect(dossierStart).toBeGreaterThan(0);
+    expect(Buffer.byteLength(prompt.slice(dossierStart), "utf8")).toBeLessThanOrEqual(
+      DOSSIER_BATCH_MAX_BYTES,
+    );
   });
 });
 
