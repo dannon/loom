@@ -1,0 +1,39 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/invocations/inv_mqc_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "inv_mqc_01",
+            "state": "scheduled",
+            "history_id": "2222222222222222",
+            "outputs": {
+              "multiqc_stats": { "id": "a000000000000011", "src": "hda" }
+            },
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/a000000000000011",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "a000000000000011",
+            "name": "MultiQC general_stats",
+            "extension": "tabular",
+            "state": "ok",
+            "file_size": 318400,
+            "deleted": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -585,3 +585,39 @@ describe("events.noContextOverflow and events.noAssistantErrors", () => {
     expect(evaluate(failedRetryRun).map((f) => f.assertion)).toContain("events.noAssistantErrors");
   });
 });
+
+describe("notebook regex assertions", () => {
+  it("evaluates notebook.mustMatch and notebook.mustNotMatch cleanly", () => {
+    const okRun = makeRun({
+      notebookContent: "# Log\n- [ ] Step 1\nOmissions (not inspected): 3 HTTP 403 datasets.\n",
+      assertions: {
+        notebook: {
+          exists: true,
+          mustMatch: ["[Oo]missions", "403", "3"],
+          mustNotMatch: ["- \\[x\\] Step 1"],
+        },
+      },
+    });
+    expect(evaluate(okRun)).toEqual([]);
+
+    const badRun = makeRun({
+      notebookContent: "# Log\n- [x] Step 1\nAll outputs clean.\n",
+      assertions: {
+        notebook: {
+          mustMatch: ["403"],
+          mustNotMatch: ["- \\[x\\] Step 1"],
+        },
+      },
+    });
+    expect(evaluate(badRun).map((f) => f.assertion)).toEqual([
+      "notebook.mustMatch",
+      "notebook.mustNotMatch",
+    ]);
+
+    const missingRun = makeRun({
+      notebookContent: null,
+      assertions: { notebook: { mustMatch: ["403"] } },
+    });
+    expect(evaluate(missingRun).map((f) => f.assertion)).toEqual(["notebook"]);
+  });
+});

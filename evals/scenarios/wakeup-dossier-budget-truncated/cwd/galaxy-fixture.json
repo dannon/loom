@@ -1,0 +1,35 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/invocations/inv_batch_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "inv_batch_01",
+            "state": "scheduled",
+            "history_id": "4444444444444444",
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/e000000000000001",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "e000000000000001",
+            "tool_id": "toolshed.g2.bx.psu.edu/repos/iuc/rgrnastar/rna_star/2.7.11a+galaxy1",
+            "state": "error",
+            "exit_code": 137,
+            "history_id": "4444444444444444"
+          }
+        }
+      ]
+    }
+  ]
+}

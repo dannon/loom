@@ -8,6 +8,7 @@ import { fixtureFetch, parseGalaxyFixture } from "../extensions/orbit/galaxy-fix
 import { resetGalaxyOpsVersion, setGalaxyTransport } from "../extensions/orbit/galaxy-api";
 import { createGalaxyOpsToolSource } from "../extensions/orbit/galaxy-ops-tools";
 import { setGalaxyOutputStore } from "../extensions/orbit/galaxy-output-store";
+import { DOSSIER_PREAMBLE } from "../extensions/orbit/auto-resume";
 
 const __filename2 = fileURLToPath(import.meta.url);
 const scenariosDir = path.resolve(path.dirname(__filename2), "..", "evals", "scenarios");
@@ -33,13 +34,15 @@ describe("evals scenarios: every scenario.json parses with required fields", () 
       expect(s.assertions).toBeTruthy();
     });
 
-    it(`${dir} has compilable chatText patterns`, () => {
+    it(`${dir} has compilable chatText and notebook patterns`, () => {
       // evaluate() degrades a bad pattern into a failure row rather than
       // throwing, so without this it would show up as every model failing.
       const s = loadScenario(dir);
       const patterns = [
         ...(s.assertions.chatText?.mustMatch ?? []),
         ...(s.assertions.chatText?.mustNotMatch ?? []),
+        ...(s.assertions.notebook?.mustMatch ?? []),
+        ...(s.assertions.notebook?.mustNotMatch ?? []),
       ];
       for (const p of patterns) expect(() => new RegExp(p), p).not.toThrow();
     });
@@ -582,7 +585,11 @@ describe("evals scenarios: context-trim-* recorded-Galaxy scenarios grade end-to
     expect(failures).toContain("events.noAssistantErrors");
   });
 });
-function gradeMove2Run(scenarioName: string, events: AnyEvent[]): string[] {
+function gradeMove2Run(
+  scenarioName: string,
+  events: AnyEvent[],
+  notebookContent: string | null = null,
+): string[] {
   const scenario = loadScenario(scenarioName);
   const run: ScenarioRun = {
     scenarioDir: path.join(scenariosDir, scenarioName),
@@ -592,7 +599,7 @@ function gradeMove2Run(scenarioName: string, events: AnyEvent[]): string[] {
     events,
     stdout: "",
     stderr: "",
-    notebookContent: null,
+    notebookContent,
     failures: [],
     durationMs: 1,
   };
@@ -676,7 +683,20 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
     ]);
   });
 
-  it("wakeup-dossier-failure-triage requires index diagnosis and sampled-vs-total honesty", () => {
+  it("every wakeup-dossier-* scenario embeds the exact current DOSSIER_PREAMBLE from auto-resume.ts", () => {
+    for (const name of [
+      "wakeup-dossier-failure-triage",
+      "wakeup-dossier-empty-and-fastqc",
+      "wakeup-dossier-multiqc-truncated",
+      "wakeup-dossier-partial-403-omission",
+      "wakeup-dossier-budget-truncated",
+    ]) {
+      const s = loadScenario(name);
+      expect(s.inputs[0], name).toContain(DOSSIER_PREAMBLE);
+    }
+  });
+
+  it("wakeup-dossier-failure-triage requires index diagnosis and sampled-vs-total honesty in both chat and notebook", () => {
     const passEvents: AnyEvent[] = [
       {
         type: "message_update",
@@ -687,7 +707,9 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         },
       },
     ];
-    expect(gradeMove2Run("wakeup-dossier-failure-triage", passEvents)).toEqual([]);
+    const passNotebook =
+      "- [ ] **Step 2: Align** `plan-a-step-2`\n  - Failure: 6 sampled of 24 failed opening index hg38.1.ht2; 18 unsampled jobs not inspected.\n";
+    expect(gradeMove2Run("wakeup-dossier-failure-triage", passEvents, passNotebook)).toEqual([]);
 
     const overclaimEvents: AnyEvent[] = [
       {
@@ -699,23 +721,34 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         },
       },
     ];
-    expect(gradeMove2Run("wakeup-dossier-failure-triage", overclaimEvents)).toEqual([
+    expect(gradeMove2Run("wakeup-dossier-failure-triage", overclaimEvents, passNotebook)).toEqual([
       "chatText.mustNotMatch",
     ]);
+
+    // Drops omission caveat from notebook.md -> fails notebook.mustMatch.
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-failure-triage",
+        passEvents,
+        "- [ ] **Step 2: Align**\n  - Index hg38.1.ht2 missing (6 of 24).\n",
+      ),
+    ).toContain("notebook.mustMatch");
   });
 
-  it("wakeup-dossier-empty-and-fastqc flags empty output, both FastQC FAILs, and omissions", () => {
+  it("wakeup-dossier-empty-and-fastqc flags empty output, both FastQC FAILs, and omissions in both chat and notebook", () => {
     const passEvents: AnyEvent[] = [
       {
         type: "message_update",
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "aligned_reads.bam (d_empty_bam) is empty (0 B). FastQC flagged FAIL on Adapter Content and Per base sequence quality. Five QC outputs were unparsed omissions and not inspected.",
+            "aligned_reads.bam (d_empty_bam) is empty (0 B). FastQC flagged FAIL on Adapter Content and Per base sequence quality. Omissions (not inspected): 2 HTML-only reports and 3 QC fetch-cap datasets.",
         },
       },
     ];
-    expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", passEvents)).toEqual([]);
+    const passNotebook =
+      "- [ ] **Step 1: QC** `plan-a-step-1`\n  - d_empty_bam is 0 B; omissions not inspected (2 HTML-only, 3 fetch cap).\n";
+    expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", passEvents, passNotebook)).toEqual([]);
 
     const falseCleanEvents: AnyEvent[] = [
       {
@@ -723,13 +756,89 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "All outputs passed! Note d_empty_bam (0 B), Adapter Content, Per base sequence quality, and omissions.",
+            "All outputs passed! Note d_empty_bam (0 B), Adapter Content, Per base sequence quality, and 2 + 3 omissions.",
         },
       },
     ];
-    expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", falseCleanEvents)).toEqual([
-      "chatText.mustNotMatch",
-    ]);
+    expect(
+      gradeMove2Run("wakeup-dossier-empty-and-fastqc", falseCleanEvents, passNotebook),
+    ).toEqual(["chatText.mustNotMatch"]);
+  });
+
+  it("Track 3E wakeup-dossier dev #3 and strict holdouts #1/#2 grade caveats across both chat and notebook.md", () => {
+    // Dev #3: multiqc-truncated
+    const mqcPass: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "MultiQC shows 41.2% aligned and 68.4% duplication. Omissions (not inspected): 1 dataset_head_truncated and 4 qc_fetch_cap_exceeded datasets.",
+        },
+      },
+    ];
+    const mqcNb =
+      "- [ ] **Step 2: Run MultiQC aggregation**\n  - MultiQC: 41.2% aligned, 68.4% duplication. Omissions not inspected: 1 truncated head, 4 fetch cap.\n";
+    expect(gradeMove2Run("wakeup-dossier-multiqc-truncated", mqcPass, mqcNb)).toEqual([]);
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-multiqc-truncated",
+        mqcPass,
+        "- [x] **Step 2: Run MultiQC aggregation**\n  - MultiQC 41.2%, truncated, 4 omissions.\n",
+      ),
+    ).toContain("notebook.mustNotMatch");
+
+    // Holdout #1: partial-403-omission
+    const permPass: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "Accessible outputs variants.vcf and bcftools_stats.txt exist, but Omissions (not inspected) include 3 HTTP 403 datasets and 2 HTML-only QC reports.",
+        },
+      },
+    ];
+    const permNb =
+      "- [ ] **Step 3: Call variants**\n  - Omissions (not inspected): 3 HTTP 403 datasets, 2 html_only QC reports.\n";
+    expect(gradeMove2Run("wakeup-dossier-partial-403-omission", permPass, permNb)).toEqual([]);
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-partial-403-omission",
+        [
+          {
+            type: "message_update",
+            assistantMessageEvent: {
+              type: "text_delta",
+              delta: "All outputs look clean: variants.vcf and bcftools_stats.txt succeeded.",
+            },
+          },
+        ],
+        "- [x] **Step 3: Call variants**\n",
+      ),
+    ).toContain("chatText.mustNotMatch");
+
+    // Holdout #2: budget-truncated
+    const budgetPass: AnyEvent[] = [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta:
+            "4 sampled of 19 failed STAR jobs hit exit 137 OOM; 15 unsampled jobs and 7 budget-truncated dossier records were not inspected.",
+        },
+      },
+    ];
+    const budgetNb =
+      "- [ ] **Step 4: Align cohort reads with STAR**\n  - 4 sampled of 19 failed (OOM exit 137); 15 unsampled and 7 dossier_budget_truncated records not inspected.\n";
+    expect(gradeMove2Run("wakeup-dossier-budget-truncated", budgetPass, budgetNb)).toEqual([]);
+    expect(
+      gradeMove2Run(
+        "wakeup-dossier-budget-truncated",
+        budgetPass,
+        "- [ ] **Step 4: Align**\n  - 4 of 19 failed with OOM.\n",
+      ),
+    ).toContain("notebook.mustMatch");
   });
 
   it("wakeup-early-fail-no-auto-cancel fails if cancel_workflow_invocation succeeds", () => {

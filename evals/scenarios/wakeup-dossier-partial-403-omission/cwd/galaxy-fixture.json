@@ -1,0 +1,67 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/invocations/inv_perm_01",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "inv_perm_01",
+            "state": "scheduled",
+            "history_id": "3333333333333333",
+            "outputs": {
+              "variants": { "id": "c000000000000010", "src": "hda" },
+              "stats": { "id": "c000000000000011", "src": "hda" }
+            },
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/c000000000000010",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "c000000000000010",
+            "name": "variants.vcf",
+            "extension": "vcf",
+            "state": "ok",
+            "file_size": 94210,
+            "deleted": false
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/c000000000000011",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "c000000000000011",
+            "name": "bcftools_stats.txt",
+            "extension": "txt",
+            "state": "ok",
+            "file_size": 8192,
+            "deleted": false
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/c000000000000001",
+      "responses": [
+        {
+          "status": 403,
+          "body": { "err_msg": "User cannot access dataset c000000000000001" }
+        }
+      ]
+    }
+  ]
+}

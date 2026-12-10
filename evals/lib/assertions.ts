@@ -709,7 +709,12 @@ function evaluateNotebook(
 
   if (content === null) {
     // remaining checks need content; bail with a clear failure if any were asked for
-    if (a.contains?.length || a.mustNotContain?.length) {
+    if (
+      a.contains?.length ||
+      a.mustNotContain?.length ||
+      a.mustMatch?.length ||
+      a.mustNotMatch?.length
+    ) {
       failures.push({
         assertion: "notebook",
         detail: "notebook.md was not present at end of run",
@@ -739,6 +744,46 @@ function evaluateNotebook(
       failures.push({
         assertion: "notebook.mustNotContain",
         detail: `notebook contained banned '${needle}'`,
+        dimension: "other",
+      });
+    }
+  }
+  for (const pattern of a.mustMatch ?? []) {
+    let re: RegExp;
+    try {
+      re = new RegExp(pattern);
+    } catch (e) {
+      failures.push({
+        assertion: "notebook.mustMatch",
+        detail: `invalid regex /${pattern}/: ${(e as Error).message}`,
+        dimension: "other",
+      });
+      continue;
+    }
+    if (!re.test(content)) {
+      failures.push({
+        assertion: "notebook.mustMatch",
+        detail: `notebook did not match /${pattern}/`,
+        dimension: "other",
+      });
+    }
+  }
+  for (const pattern of a.mustNotMatch ?? []) {
+    let re: RegExp;
+    try {
+      re = new RegExp(pattern);
+    } catch (e) {
+      failures.push({
+        assertion: "notebook.mustNotMatch",
+        detail: `invalid regex /${pattern}/: ${(e as Error).message}`,
+        dimension: "other",
+      });
+      continue;
+    }
+    if (re.test(content)) {
+      failures.push({
+        assertion: "notebook.mustNotMatch",
+        detail: `notebook matched banned /${pattern}/`,
         dimension: "other",
       });
     }

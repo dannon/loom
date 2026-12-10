@@ -137,6 +137,10 @@ export interface NotebookAssertions {
   contains?: string[];
   /** none of these strings may appear */
   mustNotContain?: string[];
+  /** every regex pattern (compiled as `new RegExp(p)`) must match the notebook content */
+  mustMatch?: string[];
+  /** none of these regex patterns may match the notebook content */
+  mustNotMatch?: string[];
   /** structural checks on the latest plan section */
   plan?: PlanAssertions;
 }
