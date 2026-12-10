@@ -2,12 +2,59 @@
   "routes": [
     {
       "method": "GET",
-      "path": "/api/invocations/inv_perm_01",
+      "path": "/api/histories",
+      "responses": [
+        {
+          "status": 200,
+          "body": [{ "id": "3333333333333333", "name": "Cohort Variant Calling" }]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/3333333333333333",
+      "responses": [
+        {
+          "status": 200,
+          "body": { "id": "3333333333333333", "name": "Cohort Variant Calling", "state": "ok" }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/3333333333333333/contents",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "c000000000000010",
+              "name": "variants.vcf",
+              "extension": "vcf",
+              "state": "ok",
+              "file_size": 94210,
+              "deleted": false
+            },
+            {
+              "id": "c000000000000011",
+              "name": "bcftools_stats.txt",
+              "extension": "txt",
+              "state": "ok",
+              "file_size": 8192,
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/invocations/a400000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "inv_perm_01",
+            "id": "a400000000000001",
             "state": "scheduled",
             "history_id": "3333333333333333",
             "outputs": {

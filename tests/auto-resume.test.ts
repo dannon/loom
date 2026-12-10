@@ -119,7 +119,9 @@ describe("buildResumePrompt", () => {
       dossier,
     );
     expect(prompt).toContain(DOSSIER_PREAMBLE);
-    expect(prompt).toContain("both your reply to the user and your notebook.md update");
+    expect(prompt).toContain("read and update `notebook.md`");
+    expect(prompt).toContain("instead of re-fetching already-reported jobs or datasets");
+    expect(prompt).toContain("BOTH your `notebook.md` update and your reply to the user");
     expect(prompt).toContain("sampled-of-total");
     expect(prompt).toContain("Omissions (not inspected)");
     const dossierStart = prompt.indexOf("[Wake-Up Dossier]");

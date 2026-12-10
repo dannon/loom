@@ -2,12 +2,51 @@
   "routes": [
     {
       "method": "GET",
-      "path": "/api/invocations/inv_mqc_01",
+      "path": "/api/histories",
+      "responses": [
+        {
+          "status": 200,
+          "body": [{ "id": "2222222222222222", "name": "Cohort QC" }]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/2222222222222222",
+      "responses": [
+        {
+          "status": 200,
+          "body": { "id": "2222222222222222", "name": "Cohort QC", "state": "ok" }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/2222222222222222/contents",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "a000000000000011",
+              "name": "MultiQC general_stats",
+              "extension": "tabular",
+              "state": "ok",
+              "file_size": 318400,
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/invocations/a300000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "inv_mqc_01",
+            "id": "a300000000000001",
             "state": "scheduled",
             "history_id": "2222222222222222",
             "outputs": {
@@ -31,6 +70,19 @@
             "state": "ok",
             "file_size": 318400,
             "deleted": false
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/datasets/a000000000000011/get_content_as_text",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "item_data": "Sample\taligned_pct\tduplication_pct\nS1\t41.2\t68.4\n",
+            "truncated": true
           }
         }
       ]

@@ -2,14 +2,52 @@
   "routes": [
     {
       "method": "GET",
-      "path": "/api/invocations/inv_align_24",
+      "path": "/api/histories",
+      "responses": [
+        {
+          "status": 200,
+          "body": [{ "id": "1100000000000001", "name": "RNA-seq Alignment" }]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/1100000000000001",
+      "responses": [
+        {
+          "status": 200,
+          "body": { "id": "1100000000000001", "name": "RNA-seq Alignment", "state": "error" }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/1100000000000001/contents",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "d100000000000001",
+              "name": "sample1_R1.fastqsanger",
+              "extension": "fastqsanger",
+              "state": "ok",
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/invocations/a100000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "inv_align_24",
+            "id": "a100000000000001",
             "state": "scheduled",
-            "history_id": "h1",
+            "history_id": "1100000000000001",
             "steps": [],
             "messages": []
           }
@@ -18,12 +56,12 @@
     },
     {
       "method": "GET",
-      "path": "/api/invocations/inv_align_24/jobs_summary",
+      "path": "/api/invocations/a100000000000001/jobs_summary",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "inv_align_24",
+            "id": "a100000000000001",
             "model": "WorkflowInvocation",
             "states": { "error": 24 }
           }
@@ -32,12 +70,12 @@
     },
     {
       "method": "GET",
-      "path": "/api/jobs/j_fail_01",
+      "path": "/api/jobs/b100000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "j_fail_01",
+            "id": "b100000000000001",
             "tool_id": "toolshed.g2.bx.psu.edu/repos/iuc/hisat2/hisat2/2.2.1+galaxy1",
             "state": "error",
             "exit_code": 1,

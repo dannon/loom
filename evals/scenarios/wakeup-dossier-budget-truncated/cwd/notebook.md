@@ -5,8 +5,8 @@
 - [ ] **Step 4: Align cohort reads with STAR** `plan-a-step-4`
 
 ```orbit-invocation
-invocation_id: inv_batch_01
-workflow_id: wf_star_cohort
+invocation_id: a500000000000001
+workflow_id: f500000000000001
 label: STAR cohort RNA-seq alignment
 history_id: 4444444444444444
 galaxy_server_url: https://usegalaxy.org

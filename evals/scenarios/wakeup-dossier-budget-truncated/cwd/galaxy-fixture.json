@@ -2,15 +2,68 @@
   "routes": [
     {
       "method": "GET",
-      "path": "/api/invocations/inv_batch_01",
+      "path": "/api/histories",
+      "responses": [
+        {
+          "status": 200,
+          "body": [{ "id": "4444444444444444", "name": "STAR Cohort Alignment" }]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/4444444444444444",
+      "responses": [
+        {
+          "status": 200,
+          "body": { "id": "4444444444444444", "name": "STAR Cohort Alignment", "state": "error" }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/histories/4444444444444444/contents",
+      "responses": [
+        {
+          "status": 200,
+          "body": [
+            {
+              "id": "e000000000000010",
+              "name": "cohort_R1.fastqsanger.gz",
+              "extension": "fastqsanger.gz",
+              "state": "ok",
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/invocations/a500000000000001",
       "responses": [
         {
           "status": 200,
           "body": {
-            "id": "inv_batch_01",
+            "id": "a500000000000001",
             "state": "scheduled",
             "history_id": "4444444444444444",
-            "steps": []
+            "steps": [],
+            "messages": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/invocations/a500000000000001/jobs_summary",
+      "responses": [
+        {
+          "status": 200,
+          "body": {
+            "id": "a500000000000001",
+            "model": "WorkflowInvocation",
+            "states": { "error": 19 }
           }
         }
       ]
@@ -26,7 +79,8 @@
             "tool_id": "toolshed.g2.bx.psu.edu/repos/iuc/rgrnastar/rna_star/2.7.11a+galaxy1",
             "state": "error",
             "exit_code": 137,
-            "history_id": "4444444444444444"
+            "history_id": "4444444444444444",
+            "tool_stderr": "Killed (exit code 137 -- out of memory loading STAR genome index)\n"
           }
         }
       ]

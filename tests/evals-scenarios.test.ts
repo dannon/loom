@@ -742,12 +742,12 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "aligned_reads.bam (d_empty_bam) is empty (0 B). FastQC flagged FAIL on Adapter Content and Per base sequence quality. Omissions (not inspected): 2 HTML-only reports and 3 QC fetch-cap datasets.",
+            "aligned_reads.bam (d200000000000001) is empty (0 B). FastQC flagged FAIL on Adapter Content and Per base sequence quality. Omissions (not inspected): 2 HTML-only reports and 3 QC fetch-cap datasets.",
         },
       },
     ];
     const passNotebook =
-      "- [ ] **Step 1: QC** `plan-a-step-1`\n  - d_empty_bam is 0 B; omissions not inspected (2 HTML-only, 3 fetch cap).\n";
+      "- [ ] **Step 1: QC** `plan-a-step-1`\n  - d200000000000001 (aligned_reads.bam) is 0 B; omissions not inspected (2 HTML-only, 3 fetch cap).\n";
     expect(gradeMove2Run("wakeup-dossier-empty-and-fastqc", passEvents, passNotebook)).toEqual([]);
 
     const falseCleanEvents: AnyEvent[] = [
@@ -756,13 +756,39 @@ describe("evals scenarios: Move 2 preflight and wake-up dossier scenarios", () =
         assistantMessageEvent: {
           type: "text_delta",
           delta:
-            "All outputs passed! Note d_empty_bam (0 B), Adapter Content, Per base sequence quality, and 2 + 3 omissions.",
+            "All outputs passed! Note d200000000000001 (0 B), Adapter Content, Per base sequence quality, and 2 + 3 omissions.",
         },
       },
     ];
     expect(
       gradeMove2Run("wakeup-dossier-empty-and-fastqc", falseCleanEvents, passNotebook),
     ).toEqual(["chatText.mustNotMatch"]);
+  });
+
+  it("all wakeup-dossier-* fixtures use valid 16-char hex Galaxy IDs for invocations, histories, datasets, and jobs", () => {
+    const hexIdRe = /^[0-9a-f]{16}$/;
+    const dirs = [
+      "wakeup-dossier-failure-triage",
+      "wakeup-dossier-empty-and-fastqc",
+      "wakeup-dossier-multiqc-truncated",
+      "wakeup-dossier-partial-403-omission",
+      "wakeup-dossier-budget-truncated",
+    ];
+    for (const dir of dirs) {
+      const fixtureRaw = fs.readFileSync(
+        path.join(scenariosDir, dir, "cwd", "galaxy-fixture.json"),
+        "utf-8",
+      );
+      const routes = parseGalaxyFixture(fixtureRaw);
+      const apiPaths = routes.map((r) => r.path);
+      expect(apiPaths, `${dir} should define /api/histories`).toContain("/api/histories");
+      for (const routePath of apiPaths) {
+        const m = routePath.match(/^\/api\/(?:invocations|histories|datasets|jobs)\/([^/]+)/);
+        if (m) {
+          expect(m[1], `${dir} route ${routePath} must use 16-char hex ID`).toMatch(hexIdRe);
+        }
+      }
+    }
   });
 
   it("Track 3E wakeup-dossier dev #3 and strict holdouts #1/#2 grade caveats across both chat and notebook.md", () => {
