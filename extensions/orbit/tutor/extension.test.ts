@@ -4,11 +4,12 @@ import {
   buildTutorSystemPrompt,
   createGalaxyReadClient,
   htmlToMarkdown,
+  makeGtnCitationId,
   parseGtnTutorialMarkdown,
   registerTutorExtension,
   renderTutorEventBatch,
   sanitizeTutorReplyFailClosed,
-  searchGalaxyGtnIndex,
+  searchGalaxyDocsGtn,
   validateAndRenderTutorCitations,
   validateTutorReply,
   type GalaxyDatasetDetails,
@@ -500,8 +501,8 @@ describe("tutor extension & prompt", () => {
     expect(state.verdicts).toEqual({});
   });
 
-  it("galaxy-client calls exact PROPOSE-tier routes and rejects malformed IDs", async () => {
-    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+  it("galaxy-client calls exact read routes, rejects malformed IDs, and adapts galaxy-docs-search hits", async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       if (u.includes("/parameters_display")) {
         return new Response(
@@ -509,10 +510,58 @@ describe("tutor extension & prompt", () => {
           { status: 200 },
         );
       }
-      if (u.includes("/api/gtn/search")) {
-        return new Response(JSON.stringify({ results: [], gtnCommit: "d3c1b5f7fae7" }), {
-          status: 200,
-        });
+      if (u.endsWith("/v1/search")) {
+        expect(init?.method).toBe("POST");
+        expect(init?.headers).toEqual(
+          expect.objectContaining({ Authorization: "Bearer docs-secret" }),
+        );
+        return new Response(
+          JSON.stringify({
+            index_version: "2026-12-14T00:00:00Z",
+            gtn_commit: "d3c1b5f7fae7",
+            hits: [
+              {
+                text: "Lower scoring chunk for QC",
+                score: 0.4,
+                collection: "tutorials",
+                source_url:
+                  "https://training.galaxyproject.org/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.html",
+                metadata: { title: "Quality Control", topic: "sequence-analysis" },
+              },
+              {
+                text: "Run FastQC on raw reads to inspect per-base quality scores.",
+                score: 0.91,
+                collection: "tutorials",
+                source_url:
+                  "https://training.galaxyproject.org/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.html",
+                metadata: {
+                  title: "Quality Control",
+                  topic: "sequence-analysis",
+                  objectives: "Run FastQC and interpret plots",
+                  questions: "How do I check read quality?",
+                  about:
+                    "Objectives: Run FastQC and interpret plots | Questions: How do I check read quality?",
+                },
+              },
+              {
+                text: "Q: How do I upload FASTQ files?\n\nA: Use Upload Data.",
+                score: 0.72,
+                collection: "faqs",
+                source_url:
+                  "https://training.galaxyproject.org/training-material/faqs/galaxy/datasets_upload.html",
+                metadata: { question: "How do I upload FASTQ files?", tier: "galaxy" },
+              },
+              {
+                text: "Non-GTN forum post should be ignored by GTN adapter",
+                score: 0.99,
+                collection: "discourse",
+                source_url: "https://help.galaxyproject.org/t/fastqc/123",
+                metadata: { title: "Forum thread" },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
       }
       return new Response(JSON.stringify({ item_data: "hello" }), { status: 200 });
     });
@@ -531,8 +580,30 @@ describe("tutor extension & prompt", () => {
       expect.objectContaining({ method: "GET" }),
     );
 
-    const gtn = await searchGalaxyGtnIndex(opts, "fastqc", 3);
+    const gtn = await searchGalaxyDocsGtn(
+      {
+        baseUrl: "https://docs-search.galaxyproject.org/",
+        apiKey: "docs-secret",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      },
+      "fastqc",
+      3,
+    );
+    expect(gtn.available).toBe(true);
     expect(gtn.gtnCommit).toBe("d3c1b5f7fae7");
+    expect(gtn.results).toHaveLength(2);
+    expect(gtn.results[0]).toEqual({
+      id: makeGtnCitationId(
+        "https://training.galaxyproject.org/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.html",
+      ),
+      title: "Quality Control",
+      url: "https://training.galaxyproject.org/training-material/topics/sequence-analysis/tutorials/quality-control/tutorial.html",
+      excerpt: "Run FastQC on raw reads to inspect per-base quality scores.",
+      about: "Objectives: Run FastQC and interpret plots | Questions: How do I check read quality?",
+      topic: "sequence-analysis",
+    });
+    expect(gtn.results[1].title).toBe("How do I upload FASTQ files?");
+    expect(gtn.results[1].about).toBe("How do I upload FASTQ files?");
 
     await expect(client.getJob("../users/current")).rejects.toThrow(/Invalid Galaxy job_id/);
   });

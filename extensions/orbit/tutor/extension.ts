@@ -41,7 +41,7 @@ export interface VerifiedVerdictsSnapshot {
 export interface TutorExtensionConfig {
   /** Read-only Galaxy client (backed by tutor-scoped read-only turn token in server-side turns). */
   galaxyClient: GalaxyReadClient;
-  /** Optional commit-pinned GTN search implementation (calls Galaxy `GET /api/gtn/search`). */
+  /** Optional GTN search implementation (e.g. `searchGalaxyDocsGtn` against `galaxy-docs-search`). */
   searchGtn?: (
     query: string,
     limit: number,
