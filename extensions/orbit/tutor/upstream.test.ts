@@ -134,6 +134,85 @@ describe("upstream steps from tutorial prose", () => {
   });
 });
 
+describe("origins that are wrapped or not in bold", () => {
+  const tool = (name: string, id: string) => `{% tool [${name}](${TS}/x/${id}/${id}/1.0) %}`;
+  const CALMD = tool("CalMD", "samtools_calmd");
+  const VIEW = tool("Samtools view", "samtools_view");
+  const OBITAB = tool("obitab", "obi_tab");
+  const CUT = "{% tool [Cut](Cut1) %}";
+  const FILTER = "{% tool [Filter data on any column](Filter1) %}";
+  const SETTING = '   - *"Input"*:';
+
+  it("reads an origin that wrapped onto the next lines", () => {
+    const steps = lesson(
+      [`1. ${CUTADAPT} on the reads`],
+      [
+        `1. ${KRAKEN2} with:`,
+        `   - ${FILE} *"Input sequences"*: the trimmed`,
+        "     forward reads of the **normal tissue** sample; output of",
+        `     **Cutadapt** ${ICON}`,
+        '   - *"Confidence"*: `0.1`',
+      ],
+    );
+    expect(steps[1].upstreamStepIds).toEqual([steps[0].id]);
+    expect(steps[1].settings.map((s) => s.expectedValue)).toEqual(["0.1"]);
+  });
+
+  it("does not take a later paragraph for part of the input", () => {
+    expect(
+      upstreamOfLast(
+        [`1. ${CUTADAPT} on the reads`],
+        [
+          `1. ${KRAKEN2} with:`,
+          `   - ${FILE} *"Input sequences"*: your reads`,
+          "",
+          "     Compare this with the output of **Cutadapt**.",
+        ],
+      ),
+    ).toEqual([]);
+  });
+
+  it("does not skip a step when an output was processed first", () => {
+    const input = (text: string) => [`1. ${VIEW} with:`, `   - ${FILE} *"BAM"*: ${text}`];
+    const calmd = [`1. ${CALMD} on the reads`];
+    expect(
+      upstreamOfLast(calmd, input("one of the outputs of filtering the **CalMD** outputs")),
+    ).toEqual([]);
+    expect(upstreamOfLast(calmd, input("the output of running **CalMD**"))).toEqual([1]);
+  });
+
+  it("follows a tool named in backticks, in quotes or by the number-free part of its ID", () => {
+    const input = (text: string) => [`1. ${MULTIQC} with:`, `   - ${FILE} *"Data"*: ${text}`];
+    const runs = [[`1. ${VIEW} on the reads`], [`1. ${FILTER} on the table`]];
+    expect(upstreamOfLast(...runs, input("the result of `Samtools view`."))).toEqual([1]);
+    expect(upstreamOfLast(...runs, input('the output from "Samtools view"'))).toEqual([1]);
+    expect(upstreamOfLast(...runs, input("the output dataset of the last filter."))).toEqual([2]);
+  });
+
+  it("follows output names on lines without a dataset icon", () => {
+    const runs = [[`1. ${FASTP} on the reads`], [`1. ${CUT} on the table`]];
+    const input = (text: string) => [`1. ${MULTIQC} with:`, `${SETTING} ${text}`];
+    expect(upstreamOfLast(...runs, input("`fastp on X: Paired-end output`"))).toEqual([1]);
+    expect(upstreamOfLast(...runs, input("`fastp on collection 12 reads`"))).toEqual([1]);
+    expect(upstreamOfLast(...runs, input("`Cut output file`"))).toEqual([2]);
+    // Plain settings, a shortened name, and a dataset some other tool derived from fastp's.
+    for (const text of ["`Cut`", "`Paired-end output`", "`fastp on data 61 with matched ID`"]) {
+      expect(upstreamOfLast(...runs, input(text))).toEqual([]);
+    }
+  });
+
+  it("picks the run that was given the data the output name mentions", () => {
+    const obitab = (input: string) => [`1. ${OBITAB} with:`, `${SETTING} \`${input}\``];
+    const runs = [obitab("db_v05 with matched ID"), obitab("obiclean on data 61 with matched ID")];
+    const join = (input: string) => [`1. ${CUT} with:`, `${SETTING} \`${input}\``];
+    expect(upstreamOfLast(...runs, join("obitab on db_v05 with matched ID output file"))).toEqual([
+      1,
+    ]);
+    expect(upstreamOfLast(...runs, join("obitab on obiclean output file"))).toEqual([2]);
+    expect(upstreamOfLast(...runs, join("obitab on wolf_F output file"))).toEqual([]);
+  });
+});
+
 describe("parseRenameTargets", () => {
   it("returns only the new names", () => {
     expect(parseRenameTargets("2. Rename the collection `A` as `B`")).toEqual(["B"]);

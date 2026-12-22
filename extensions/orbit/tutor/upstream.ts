@@ -44,6 +44,9 @@ const MENTION = new RegExp(`${TOOL_TAG.source}|\\*\\*([^*]+)\\*\\*|__([^_]+(?:_[
 
 const OUTPUT_BEFORE =
   /\b(?:(?:outputs?|results?|files?|datasets?|collections?)\b[^.;]*\b(?:of|from|by)|(?:produced|generated|created|computed)\s+(?:by|with|from|using))\b[^.;]*$/i;
+/** "the output of filtering the **CalMD** outputs" comes from the filter, not from CalMD. */
+const PROCESSED_BEFORE =
+  /\b(?:of|from|by)\s+(?!(?:running|using|launching|executing)\b)\w+ing\s+(?:the\s+)?$/i;
 const OUTPUT_AFTER = /^\s*(?:tool\s+)?(?:outputs?|results?)\b/i;
 
 function key(name: string): string {
@@ -102,6 +105,9 @@ function stepsForTool(
   // "Kraken" for Kraken2: the bare name of a tool whose title carries its major version.
   const versioned = earlier.filter((s) => key(s.toolName).replace(/\d+$/, "") === wanted);
   if (versioned.length > 0) return versioned;
+  // "Filter" for Filter1: Galaxy's oldest tools carry a number in their ID.
+  const numberedId = earlier.filter((s) => key(s.tool).replace(/\d+$/, "") === wanted);
+  if (numberedId.length > 0) return numberedId;
   if (!options.allowPartial) return [];
 
   const wantedWords = words(name);
@@ -138,6 +144,38 @@ function pickRun(
   return runs[runs.length - 1];
 }
 
+/**
+ * The run behind a value that is itself the name of a tool's output: Galaxy's default
+ * "Snippy on collection 12 snps vcf file", or "Cut output file". Only an exact tool name
+ * counts, because the value may as well be an ordinary setting.
+ */
+function runNamedByValue(
+  text: string,
+  earlier: UpstreamCandidate[],
+  uploadNames: Set<string>,
+): UpstreamCandidate | undefined {
+  const value = text
+    .replace(/^[\s:]+|[`*]/g, "")
+    .replace(/^(?:select\s+)?(?:the\s+|your\s+)?/i, "")
+    .replace(/[\s.]+$/, "");
+  if (uploadNames.has(key(value))) return undefined;
+  const renamed = earlier.filter((s) => s.outputNames.some((n) => key(n) === key(value)));
+
+  // "X on data 61 with matched ID" was made from X's output by some other tool.
+  const defaultName = value.match(
+    /^(?:[^:]+: )?(.+?) on (?:(?:data|dataset|collection)\s*(?:\d+\b|[XYZN]+\b|\.{3}|…|$)|X+:)(?!\s+with\b)/,
+  );
+  const output = value.match(/^(.+?)\s+outputs?(?:\s+(?:files?|data|datasets?|collections?))?$/i);
+  // "obitab on obiclean output file": the obitab run that was given obiclean's data.
+  const [name, madeFrom] = defaultName ? [defaultName[1]] : (output?.[1].split(/\s+on\s+/) ?? []);
+  if (!name) return undefined;
+  if (renamed.length > 0) return renamed[renamed.length - 1];
+  const runs = stepsForTool(name, earlier, { allowPartial: false });
+  if (!madeFrom || runs.length < 2) return runs[runs.length - 1];
+  const fed = runs.filter((s) => key(s.inputText).includes(key(madeFrom)));
+  return fed[fed.length - 1];
+}
+
 function resolveSource(
   source: InputSource,
   earlier: UpstreamCandidate[],
@@ -156,6 +194,7 @@ function resolveSource(
     const after = text.slice(m.index + m[0].length);
     cursor = m.index + m[0].length;
     if (/^\s*workflow\b/i.test(after)) continue;
+    if (PROCESSED_BEFORE.test(before)) continue;
     const saysOutput = OUTPUT_BEFORE.test(before) || OUTPUT_AFTER.test(after);
     // "`250` (from the **Show image info** result)" is a number read off a report, not an input.
     if (!source.isDataset && !(saysOutput && /\boutputs?\b/i.test(before + after))) continue;
@@ -170,16 +209,19 @@ function resolveSource(
 
   // The same phrase without bold: "output of last Cut".
   const plain = text.match(
-    /\boutputs?\s+(?:of|from)\s+(?:the\s+)?((?:first|second|third|fourth|last|latest|previous)\s+)?([^`*_{}().,;]+)/i,
+    /\boutputs?\s+(?:(?:datasets?|files?|collections?)\s+)?(?:of|from)\s+(?:the\s+)?((?:first|second|third|fourth|last|latest|previous)\s+)?(?:"([^"]+)"|([^`*_{}().,;]+))/i,
   );
   if (plain) {
-    const phrase = plain[2].trim().split(" ");
+    const phrase = (plain[2] ?? plain[3]).trim().split(" ");
     for (let n = phrase.length; n > 0; n--) {
       const runs = stepsForTool(phrase.slice(0, n).join(" "), earlier, { allowPartial: false });
       const run = pickRun(runs, plain[1] ?? "", names);
       if (run) return [run.id];
     }
   }
+  const namedRun = runNamedByValue(text, earlier, uploadNames);
+  if (namedRun) return [namedRun.id];
+
   const fromPrevious =
     /\b(?:of|from|by)\s+(?:the\s+|our\s+)?previous\s+(?:step|tool|job|task)\b/i.test(text);
   const isDataset = source.isDataset || fromPrevious || /\boutputs?\s+(?:of|from)\b/i.test(text);
@@ -199,7 +241,11 @@ function resolveSource(
     if (defaultName) {
       const run = pickRun(stepsForTool(defaultName[1], earlier, { allowPartial: false }), "", []);
       if (run) found.push(run.id);
+      continue;
     }
+    // "output of `Samtools view`": a dataset called exactly like a tool that was run.
+    const run = stepsForTool(name, earlier, { allowPartial: false }).pop();
+    if (run) found.push(run.id);
   }
   if (found.length > 0) return found;
 

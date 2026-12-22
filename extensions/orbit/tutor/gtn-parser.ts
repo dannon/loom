@@ -465,6 +465,8 @@ function parseHandsOnBlock(lines: string[]): {
   let currentTool: ParsedToolCall | null = null;
   let paramStack: { indent: number; label: string }[] = [];
   const looseNames: string[] = [];
+  // The input text a wrapped line would continue.
+  let openSource: InputSource | null = null;
 
   for (const rawLine of bodyLines) {
     const ran = toolCalls.filter((c) => !c.isReference).pop();
@@ -499,6 +501,7 @@ function parseHandsOnBlock(lines: string[]): {
       };
       toolCalls.push(currentTool);
       paramStack = [];
+      openSource = null;
       continue;
     }
 
@@ -508,11 +511,20 @@ function parseHandsOnBlock(lines: string[]): {
     if (/^\s*\d+\.\s+/.test(rawLine)) {
       currentTool = null;
       paramStack = [];
+      openSource = null;
       continue;
     }
 
     const bulletMatch = rawLine.match(/^(\s*)[-*]\s+(.*)$/);
-    if (!bulletMatch) continue;
+    if (!bulletMatch) {
+      // Authors wrap long lines, often right before the tool an input comes from.
+      const isText =
+        /^\s*[^\s>]/.test(rawLine) && !/^\s*(?:\{:|\{%\s*snippet|!\[|<|```)/.test(rawLine);
+      if (openSource && isText) openSource.text += ` ${rawLine.trim()}`;
+      else openSource = null;
+      continue;
+    }
+    openSource = null;
 
     const indent = bulletMatch[1].length;
     const content = bulletMatch[2].trim();
@@ -526,10 +538,11 @@ function parseHandsOnBlock(lines: string[]): {
     const datasetIcon = content.match(/^\{%\s*icon\s+param-(?:files?|collection)\s*%\}(.*)$/);
     // Everything after the label, so a bold label is not read as a tool name.
     const valueStart = content.search(/\*\s*:|:\*\*/);
-    currentTool.sources.push({
+    openSource = {
       text: valueStart === -1 ? (datasetIcon?.[1] ?? content) : content.slice(valueStart + 1),
       isDataset: datasetIcon !== null,
-    });
+    };
+    currentTool.sources.push(openSource);
 
     // Section / repeat container: `In *"Read 1 Adapters"*:` or `*"1: 3' (End) Adapters"*:`
     const sectionMatch = content.match(
