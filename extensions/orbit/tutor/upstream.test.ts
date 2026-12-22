@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseGtnTutorialMarkdown } from "./gtn-parser";
-import { parseRenameTargets } from "./upstream";
+import { parseRenames } from "./upstream";
 
 const TS = "toolshed.g2.bx.psu.edu/repos";
 const CUTADAPT = `{% tool [Cutadapt](${TS}/lparsons/cutadapt/cutadapt/4.9+galaxy1) %}`;
@@ -213,14 +213,112 @@ describe("origins that are wrapped or not in bold", () => {
   });
 });
 
-describe("parseRenameTargets", () => {
+describe("upstream steps named by method, number or file", () => {
+  const SNAP = (n: string) =>
+    `{% tool [SnapATAC2 ${n}](${TS}/iuc/snapatac2_${n}/snapatac2_${n}/2.6.4+galaxy1) %}`;
+  const method = (value: string) => [
+    `1. ${SNAP("preprocessing")} with:`,
+    `   - *"Method used for preprocessing"*: \`${value}\``,
+  ];
+  const input = (value: string) => [`1. ${MULTIQC} with:`, `   - ${FILE} *"Data"*: ${value}`];
+
+  it("follows a suite's step cited by the method it ran", () => {
+    const runs = [
+      method("Compute a neighborhood graph of observations, using 'pp.knn'"),
+      method("Logarithmize the data matrix, using 'pp.log1p'"),
+      method("Compute centrality scores (gr.centrality_scores)"),
+    ];
+    const cite = (name: string) =>
+      upstreamOfLast(...runs, input(`\`Anndata\` (output of **${name}** ${ICON})`));
+    expect(cite("pp.knn")).toEqual([1]);
+    expect(cite("log1p")).toEqual([2]);
+    expect(cite("gr.centrality_scores")).toEqual([3]);
+    expect(cite("pp.harmony")).toEqual([]);
+    expect(upstreamOfLast(...runs, input("output of `pp.knn`"))).toEqual([1]);
+    // Two modules have a "umap", so the short name alone does not settle it.
+    const umaps = [method("Compute Umap, using 'tl.umap'"), method("Plot, using 'pl.umap'")];
+    const citeUmap = (name: string) => upstreamOfLast(...umaps, input(`output of **${name}**`));
+    expect(citeUmap("umap")).toEqual([]);
+    expect(citeUmap("tl.umap")).toEqual([1]);
+  });
+
+  it("follows a step number within the same box", () => {
+    const box = (numbers: number[], text: string) => [
+      `${numbers[0]}. ${FASTP} on the reads`,
+      `${numbers[1]}. Rename the output to \`trimmed\``,
+      `${numbers[2]}. ${KRAKEN2} on the reads`,
+      `${numbers[3]}. ${MULTIQC} with:`,
+      `   - ${FILE} *"Data"*: ${text}`,
+    ];
+    expect(upstreamOfLast(box([1, 2, 3, 4], "the report generated in step 1"))).toEqual([1]);
+    expect(upstreamOfLast(box([1, 1, 1, 1], "`output from step 3` (no header)"))).toEqual([2]);
+    expect(upstreamOfLast(box([1, 2, 3, 4], "output of the first step"))).toEqual([1]);
+    // Not a tool, the step itself, and numbers that do not match what the reader sees.
+    expect(upstreamOfLast(box([1, 2, 3, 4], "the file from step 2"))).toEqual([]);
+    expect(upstreamOfLast(box([1, 2, 3, 4], "the file from step 4"))).toEqual([]);
+    expect(upstreamOfLast(box([1, 2, 2, 3], "the file from step 3"))).toEqual([]);
+    // Another box has its own numbers.
+    expect(upstreamOfLast([`1. ${FASTP} on the reads`], input("output of step 1"))).toEqual([]);
+  });
+
+  it("reads tool tags that have no link, or a stray parenthesis", () => {
+    const run = [`1. ${FASTP} on the reads`];
+    expect(upstreamOfLast(run, input("output of {% tool fastp %} (red arrow)"))).toEqual([1]);
+    const stray = FASTP.replace(") %}", ")) %}");
+    expect(upstreamOfLast(run, input(`output of ${stray}`))).toEqual([1]);
+  });
+
+  it("reads a dataset that is said to come from a tool, or is quoted as a file", () => {
+    const run = [`1. ${FASTP} on the reads`, "2. Rename the output to `trimmed_reads`"];
+    for (const text of [
+      "`mapping.sqlite` from fastp",
+      "`Report from fastp tool`",
+      "The outpot of `tool fastp`.",
+      "`trimmed_reads.fastq.gz` file",
+      "`fastp on sample_A` (the output)",
+    ]) {
+      expect(upstreamOfLast(run, input(text)), text).toEqual([1]);
+    }
+    expect(upstreamOfLast(run, input("`mapping.sqlite` from your history"))).toEqual([]);
+  });
+
+  it("tells runs apart by the dataset in the output's name", () => {
+    const filter = (data: string) => [
+      `1. ${GENERIC_FILTER} with:`,
+      `   - ${FILE} *"Data"*: \`${data}\``,
+    ];
+    const runs = [filter("MQ_Evidence"), filter("MQ_MSMS")];
+    const cite = (data: string) => upstreamOfLast(...runs, input(`\`Generic Filter on ${data}\``));
+    expect(cite("MQ_Evidence")).toEqual([1]);
+    expect(cite("MQ_MSMS")).toEqual([2]);
+    expect(cite("iRT")).toEqual([]);
+    // A tool whose own name reads like "X on Y".
+    const compute = [`1. {% tool [Compute on rows](Add_a_column1) %} on the table`];
+    expect(upstreamOfLast(compute, input("output of `Compute on rows`"))).toEqual([1]);
+  });
+
+  it("credits a rename to the dataset that was renamed, not to the last tool", () => {
+    const upload = ["1. Import the image", "2. Rename the dataset to `image`"];
+    const smooth = [`1. ${FASTP} with:`, "2. Rename the output to `smooth`"];
+    const run = (rename: string) => [`1. ${KRAKEN2} with:`, `2. ${rename}`];
+    const upstream = (rename: string) =>
+      upstreamOfLast(upload, smooth, run(rename), input("`channel`"));
+    expect(upstream("Rename the `image` file to `channel`")).toEqual([]);
+    expect(upstream("Rename `smooth` to `channel`")).toEqual([1]);
+    expect(upstream("Rename `out_file1` to `channel`")).toEqual([2]);
+  });
+});
+
+describe("parseRenames", () => {
+  const targets = (line: string) => parseRenames(line).map((r) => r.to);
+
   it("returns only the new names", () => {
-    expect(parseRenameTargets("2. Rename the collection `A` as `B`")).toEqual(["B"]);
-    expect(parseRenameTargets("2. Rename the output `mask`")).toEqual(["mask"]);
-    expect(
-      parseRenameTargets('   {% snippet faqs/galaxy/datasets_rename.md name="Gaps" %}'),
-    ).toEqual(["Gaps"]);
-    expect(parseRenameTargets("1. **Rename** your history as `My analysis`")).toEqual([]);
-    expect(parseRenameTargets("   {% snippet faqs/galaxy/datasets_rename.md %}")).toEqual([]);
+    expect(targets("2. Rename the collection `A` as `B`")).toEqual(["B"]);
+    expect(targets("2. Rename the output `mask`")).toEqual(["mask"]);
+    expect(targets('   {% snippet faqs/galaxy/datasets_rename.md name="Gaps" %}')).toEqual([
+      "Gaps",
+    ]);
+    expect(targets("1. **Rename** your history as `My analysis`")).toEqual([]);
+    expect(targets("   {% snippet faqs/galaxy/datasets_rename.md %}")).toEqual([]);
   });
 });

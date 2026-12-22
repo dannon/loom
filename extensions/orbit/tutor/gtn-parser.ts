@@ -17,9 +17,11 @@ import type {
 } from "./types";
 import {
   outputNameKey,
-  parseRenameTargets,
+  parseMethods,
+  parseRenames,
   resolveUpstreamSteps,
   type InputSource,
+  type Rename,
   type UpstreamCandidate,
 } from "./upstream";
 
@@ -391,7 +393,9 @@ interface ParsedToolCall {
   settings: LessonSetting[];
   /** Raw value text that may say which earlier step an input came from. */
   sources: InputSource[];
-  outputNames: string[];
+  renames: Rename[];
+  /** The number a reader sees on this item of the box. */
+  itemNumber?: number;
   /** Opened by a tool tag in another tool's parameter, so nothing was run here. */
   isReference: boolean;
 }
@@ -465,12 +469,21 @@ function parseHandsOnBlock(lines: string[]): {
   let currentTool: ParsedToolCall | null = null;
   let paramStack: { indent: number; label: string }[] = [];
   const looseNames: string[] = [];
+  const numbered = bodyLines.flatMap((l) => l.match(/^(\s*)\d+\.\s/)?.[1].length ?? []);
+  const itemIndent = Math.min(...numbered);
+  let itemCount = 0;
   // The input text a wrapped line would continue.
   let openSource: InputSource | null = null;
 
   for (const rawLine of bodyLines) {
     const ran = toolCalls.filter((c) => !c.isReference).pop();
-    (ran?.outputNames ?? looseNames).push(...parseRenameTargets(rawLine));
+    const renames = parseRenames(rawLine);
+    if (ran) ran.renames.push(...renames);
+    else looseNames.push(...renames.map((r) => r.to));
+
+    const item = rawLine.match(/^(\s*)(\d+)\.\s/);
+    const isItem = item !== null && item[1].length === itemIndent;
+    if (isItem) itemCount++;
 
     // A tag may lack its closing `%}`. On a numbered line it is still the tool to run; in a
     // parameter it only says where an input comes from.
@@ -496,7 +509,10 @@ function parseHandsOnBlock(lines: string[]): {
         inputs: [],
         settings: [],
         sources: [],
-        outputNames: [],
+        renames: [],
+        // Markdown numbers a list by position. Where the source disagrees (other than by
+        // writing "1." throughout), "step 3" could mean either item.
+        itemNumber: isItem && [1, itemCount].includes(Number(item[2])) ? itemCount : undefined,
         isReference,
       };
       toolCalls.push(currentTool);
@@ -650,6 +666,7 @@ export function parseGtnTutorialMarkdown(
       continue;
     }
 
+    const boxSteps = new Map<number, string>();
     for (let t = 0; t < toolCalls.length; t++) {
       const call = toolCalls[t];
       const parsed = parseToolId(call.toolId);
@@ -665,15 +682,31 @@ export function parseGtnTutorialMarkdown(
         call.sources,
         toolSteps,
         uploadNames,
+        boxSteps,
         parseToolId,
       );
       if (!call.isReference) {
+        if (call.itemNumber !== undefined) boxSteps.set(call.itemNumber, id);
+        const outputNames: string[] = [];
+        for (const { from, to } of call.renames) {
+          // "Rename `image` to `raw image`" may be about a dataset from before this step.
+          const old = from === undefined ? "" : outputNameKey(from);
+          const isOld = (name: string) => old !== "" && outputNameKey(name) === old;
+          const owner = outputNames.some(isOld)
+            ? undefined
+            : toolSteps.filter((s) => s.outputNames.some(isOld)).pop();
+          if (owner) owner.outputNames.push(to);
+          else if (old && uploadNames.has(old) && !outputNames.some(isOld)) {
+            uploadNames.add(outputNameKey(to));
+          } else outputNames.push(to);
+        }
         toolSteps.push({
           id,
           toolName: call.toolName,
           repo: parsed.repo,
           tool: parsed.tool,
-          outputNames: call.outputNames,
+          outputNames,
+          methods: call.settings.flatMap((s) => parseMethods(s.expectedValue)),
           inputText: call.sources.map((s) => s.text).join("\n"),
         });
       }
