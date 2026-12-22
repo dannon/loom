@@ -20,6 +20,7 @@ import type {
   GalaxyJobParametersDisplay,
   GalaxyJobSummary,
   GalaxyReadClient,
+  GalaxyToolInput,
   LessonSpec,
   StepLink,
 } from "./types";
@@ -144,14 +145,100 @@ const SAMPLE_KRAKEN2_REPORT = [
   "  6.20\t6200\t6200\tS\t303\t            Pseudomonas putida",
 ].join("\n");
 
+const CUTADAPT_FORM: GalaxyToolInput[] = [
+  {
+    type: "conditional",
+    name: "library",
+    test_param: {
+      type: "select",
+      name: "type",
+      label: "Single-end or Paired-end reads?",
+      options: [
+        ["Single-end", "single", true],
+        ["Paired-end", "paired", false],
+      ],
+    },
+    cases: [
+      {
+        value: "single",
+        inputs: [
+          { type: "data", name: "input_1", label: "FASTQ/A file" },
+          {
+            type: "section",
+            name: "r1",
+            title: "Read 1 Adapters",
+            inputs: [
+              {
+                type: "repeat",
+                name: "adapters",
+                title: "3' (End) Adapters",
+                inputs: [
+                  {
+                    type: "conditional",
+                    name: "adapter_source",
+                    test_param: {
+                      type: "select",
+                      name: "adapter_source_list",
+                      label: "Source",
+                      options: [
+                        ["Enter custom sequence", "user", true],
+                        ["Built-in adapters", "builtin", false],
+                      ],
+                    },
+                    cases: [
+                      {
+                        value: "user",
+                        inputs: [
+                          { type: "text", name: "adapter", label: "Custom 3' adapter sequence" },
+                        ],
+                      },
+                      { value: "builtin", inputs: [] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      { value: "paired", inputs: [] },
+    ],
+  },
+  {
+    type: "section",
+    name: "other_trimming_options",
+    title: "Other Read Trimming Options",
+    inputs: [{ type: "text", name: "quality_cutoff", label: "Quality cutoff(s) (R1)" }],
+  },
+  {
+    type: "section",
+    name: "filter_options",
+    title: "Read Filtering Options",
+    inputs: [{ type: "integer", name: "minimum_length", label: "Minimum length (R1)" }],
+  },
+  {
+    type: "select",
+    name: "output_selector",
+    label: "Additional outputs to generate",
+    options: [
+      ["Report", "report", false],
+      ["Info file", "info_file", false],
+    ],
+  },
+];
+
 function makeMockGalaxyClient(fixtures: {
   contents?: GalaxyHistoryItem[];
   datasets?: Record<string, GalaxyDatasetDetails>;
   texts?: Record<string, string>;
   jobs?: Record<string, GalaxyJobSummary>;
   params?: Record<string, GalaxyJobParametersDisplay>;
+  form?: GalaxyToolInput[];
 }): GalaxyReadClient {
   return {
+    ...(fixtures.form
+      ? { getTool: vi.fn(async (id: string) => ({ id, inputs: fixtures.form })) }
+      : {}),
     getHistoryContents: vi.fn(async () => fixtures.contents ?? []),
     getDataset: vi.fn(async (id: string) => {
       const ds = fixtures.datasets?.[id];
@@ -355,10 +442,10 @@ describe("checker", () => {
   it("reconstructs nested paths and handles Galaxy section.name + repeat prefixes", () => {
     const params: GalaxyJobParametersDisplay = {
       parameters: [
-        { text: "Single-end or Paired-end reads?", depth: 1, value: "Single-end" },
+        { text: "Single-end or Paired-end reads?", depth: 1, value: "single" },
         { text: "adapter_options", depth: 1 },
         { text: "3' (End) Adapters", depth: 2 },
-        { text: "Source", depth: 3, value: "Enter custom sequence" },
+        { text: "Source", depth: 3, value: "user" },
         { text: "Custom 3' adapter sequence", depth: 3, value: "CTGTCTCTTATACACATCT" },
         { text: "filter_options", depth: 1 },
         { text: "Quality cutoff(s) (R1)", depth: 2, value: "20.0" },
@@ -426,16 +513,20 @@ describe("checker", () => {
       params: {
         job_cut: {
           parameters: [
-            { text: "Single-end or Paired-end reads?", depth: 1, value: "Single-end" },
-            { text: "Source", depth: 2, value: "Enter custom sequence" },
-            { text: "Custom 3' adapter sequence", depth: 2, value: "CTGTCTCTTATACACATCT" },
+            { text: "Single-end or Paired-end reads?", depth: 1, value: "single" },
+            { text: "r1", depth: 2 },
+            { text: "Source", depth: 4, value: "user" },
+            { text: "Custom 3' adapter sequence", depth: 5, value: "CTGTCTCTTATACACATCT" },
+            { text: "other_trimming_options", depth: 1 },
             { text: "Quality cutoff(s) (R1)", depth: 2, value: "20" },
+            { text: "filter_options", depth: 1 },
             { text: "Minimum length (R1)", depth: 2, value: "20" },
             { text: "Additional outputs to generate", depth: 1, value: "Report" },
           ],
         },
       },
       texts: { ds_cut_report: SAMPLE_CUTADAPT_SINGLE },
+      form: CUTADAPT_FORM,
     });
 
     const verdict = await checkLessonStep(client, baseLesson, baseLesson.steps[2].id, "ds_cut", {
@@ -475,10 +566,13 @@ describe("checker", () => {
       params: {
         job_cut: {
           parameters: [
-            { text: "Single-end or Paired-end reads?", depth: 1, value: "Single-end" },
-            { text: "Source", depth: 2, value: "Enter custom sequence" },
-            { text: "Custom 3' adapter sequence", depth: 2, value: "CTGTCTCTTATACACATCT" },
+            { text: "Single-end or Paired-end reads?", depth: 1, value: "single" },
+            { text: "r1", depth: 2 },
+            { text: "Source", depth: 4, value: "user" },
+            { text: "Custom 3' adapter sequence", depth: 5, value: "CTGTCTCTTATACACATCT" },
+            { text: "other_trimming_options", depth: 1 },
             { text: "Quality cutoff(s) (R1)", depth: 2, value: "30" },
+            { text: "filter_options", depth: 1 },
             { text: "Minimum length (R1)", depth: 2, value: "20" },
             { text: "Additional outputs to generate", depth: 1, value: "Report" },
           ],
@@ -493,6 +587,48 @@ describe("checker", () => {
       kind: "setting",
       expected: "20",
       actual: "30",
+    });
+  });
+
+  describe("reading the tool form", () => {
+    const cutadaptParams = (layout: string, cutoff = "20") => ({
+      parameters: [
+        { text: "Single-end or Paired-end reads?", depth: 1, value: layout },
+        { text: "other_trimming_options", depth: 1 },
+        { text: "Quality cutoff(s) (R1)", depth: 2, value: cutoff },
+      ],
+    });
+    const check = (layout: string, form?: GalaxyToolInput[], getTool?: () => Promise<never>) => {
+      const client = makeMockGalaxyClient({
+        datasets: { ds: { id: "ds", name: "Trimmed", state: "ok", creating_job: "job" } },
+        jobs: {
+          job: { id: "job", tool_id: baseLesson.steps[2].toolId!, state: "ok" },
+        },
+        params: { job: cutadaptParams(layout) },
+        form,
+      });
+      if (getTool) client.getTool = getTool;
+      return checkLessonStep(client, baseLesson, baseLesson.steps[2].id, "ds");
+    };
+
+    it("matches a conditional's case value to the label the tutorial quotes", async () => {
+      expect((await check("single", CUTADAPT_FORM)).status).toBe("matched");
+      const wrong = await check("paired", CUTADAPT_FORM);
+      expect(wrong.status).toBe("differs");
+      expect(wrong.criteria.find((c) => c.status === "differs")).toMatchObject({
+        expected: "Single-end",
+        actual: "paired",
+      });
+    });
+
+    it("neither passes nor fails an unexplained value when the form is missing or throws", async () => {
+      const boom = async () => {
+        throw new Error("403");
+      };
+      for (const layout of ["single", "paired"]) {
+        expect((await check(layout)).status).toBe("not_checkable");
+        expect((await check(layout, undefined, boom)).status).toBe("not_checkable");
+      }
     });
   });
 

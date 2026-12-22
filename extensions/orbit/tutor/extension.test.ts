@@ -580,6 +580,13 @@ describe("tutor extension & prompt", () => {
       expect.objectContaining({ method: "GET" }),
     );
 
+    await client.getTool!("toolshed.g2.bx.psu.edu/repos/iuc/fastp/fastp/1.0.1+galaxy3", "1.0.1");
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://usegalaxy.org/api/tools/toolshed.g2.bx.psu.edu/repos/iuc/fastp/fastp/1.0.1%2Bgalaxy3?io_details=true&tool_version=1.0.1",
+      expect.objectContaining({ method: "GET" }),
+    );
+    await expect(client.getTool!("../histories")).rejects.toThrow("Invalid Galaxy tool_id");
+
     const gtn = await searchGalaxyDocsGtn(
       {
         baseUrl: "https://docs-search.galaxyproject.org/",

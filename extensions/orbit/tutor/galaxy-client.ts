@@ -12,6 +12,7 @@ import type {
   GalaxyJobSummary,
   GalaxyProvenance,
   GalaxyReadClient,
+  GalaxyToolForm,
   TutorGtnResult,
 } from "./types";
 
@@ -97,6 +98,18 @@ export function createGalaxyReadClient(options: GalaxyHttpOptions): GalaxyReadCl
         `${base}/api/jobs/${jid}/parameters_display`,
         headers,
       );
+    },
+
+    async getTool(toolId: string, toolVersion?: string): Promise<GalaxyToolForm> {
+      const segments = toolId.split("/");
+      if (segments.some((s) => !s || s === "." || s === "..")) {
+        throw new Error(`Invalid Galaxy tool_id: "${toolId}"`);
+      }
+      // ToolShed IDs contain slashes that Galaxy routes on, so encode each segment separately.
+      const path = segments.map(encodeURIComponent).join("/");
+      const version = toolVersion ? `&tool_version=${encodeURIComponent(toolVersion)}` : "";
+      const url = `${base}/api/tools/${path}?io_details=true${version}`;
+      return fetchJson<GalaxyToolForm>(fetchImpl, url, headers);
     },
   };
 }

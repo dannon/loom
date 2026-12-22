@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+
+import { buildParameterPaths, matchSetting } from "./checker";
+import { alignRowsToForm, compareWithForm } from "./tool-form";
+import type { GalaxyToolInput, LessonSetting } from "./types";
+
+const setting = (labelPath: string[], expectedValue: string): LessonSetting => ({
+  labelPath,
+  expectedValue,
+  importance: "notable",
+});
+
+describe("alignRowsToForm", () => {
+  const form: GalaxyToolInput[] = [
+    {
+      type: "conditional",
+      name: "mode",
+      test_param: { type: "select", name: "sel", label: "Mode", options: [["Basic", "b", true]] },
+      cases: [{ value: "b", inputs: [{ type: "text", name: "p", label: "Pattern" }] }],
+    },
+    {
+      type: "repeat",
+      name: "checks",
+      title: "Check",
+      inputs: [
+        { type: "text", name: "f", label: "Find Regex" },
+        { type: "text", name: "r", label: "Replacement" },
+      ],
+    },
+  ];
+  // Galaxy emits no row for the repeat, so its children look like the conditional's.
+  const rows = [
+    { text: "Mode", depth: 1, value: "b" },
+    { text: "Pattern", depth: 2, value: "x" },
+    { text: "Find Regex", depth: 2, value: "a" },
+    { text: "Replacement", depth: 2, value: "b" },
+    { text: "Find Regex", depth: 2, value: "c" },
+    { text: "Replacement", depth: 2, value: "d" },
+  ];
+
+  it("splits header-less repeat rows into instances after a conditional", () => {
+    const matches = alignRowsToForm(rows, form);
+    expect([...matches.values()].map((m) => m.parents.at(-1)?.instance)).toEqual([
+      undefined,
+      undefined,
+      1,
+      1,
+      2,
+      2,
+    ]);
+    expect(matches.get(1)?.parents[0].names).toContain("Mode");
+  });
+
+  it("leaves rows out when the form does not explain them", () => {
+    const matches = alignRowsToForm(
+      [{ text: "Removed option", depth: 1, value: "1" }, ...rows.slice(0, 2)],
+      form,
+    );
+    expect([...matches.keys()]).toEqual([1, 2]);
+  });
+
+  it("uses repeat numbers and order to pick the right instance", () => {
+    const flat = buildParameterPaths(rows, form);
+    expect(matchSetting(setting(["2: Check", "Find Regex"], "c"), flat).status).toBe("matched");
+    expect(matchSetting(setting(["2: Check", "Find Regex"], "a"), flat).status).toBe("differs");
+
+    const unnumbered = setting(["Insert Check", "Find Regex"], "c");
+    expect(matchSetting(unnumbered, flat).status).toBe("not_checkable");
+    expect(matchSetting(unnumbered, flat, { occurrence: { index: 1, total: 2 } }).status).toBe(
+      "matched",
+    );
+    expect(matchSetting(setting(["Insert Check", "Find Regex"], "z"), flat).status).toBe("differs");
+  });
+
+  it("tells same-named settings apart by section title", () => {
+    const section = (name: string, title: string): GalaxyToolInput => ({
+      type: "section",
+      name,
+      title,
+      inputs: [{ type: "text", name: "adapter", label: "Adapter" }],
+    });
+    const flat = buildParameterPaths(
+      [
+        { text: "r1", depth: 1 },
+        { text: "Adapter", depth: 2, value: "AAA" },
+        { text: "r2", depth: 1 },
+        { text: "Adapter", depth: 2, value: "CCC" },
+      ],
+      [section("r1", "Read 1 Options"), section("r2", "Read 2 Options")],
+    );
+    expect(matchSetting(setting(["Read 2 Options", "Adapter"], "CCC"), flat).status).toBe(
+      "matched",
+    );
+    expect(matchSetting(setting(["Read 1 Options", "Adapter"], "CCC"), flat).status).toBe(
+      "differs",
+    );
+  });
+
+  it("keeps an ambiguous value that appears nowhere from passing unnoticed", () => {
+    const flat = buildParameterPaths(rows);
+    const missing = matchSetting(setting(["Find Regex"], "z"), flat, { requireForm: true });
+    expect(missing).toMatchObject({ status: "not_checkable", actual: "a / c" });
+    const present = matchSetting(setting(["Find Regex"], "a"), flat, { requireForm: true });
+    expect(present.status).toBe("not_checkable");
+    expect(present.actual).toBeUndefined();
+  });
+
+  it("does not grade which dataset was used", () => {
+    const flat = buildParameterPaths(
+      [{ text: "RDS file", depth: 1, value: [{ id: "x", src: "hda", hid: 4, name: "Seurat" }] }],
+      [{ type: "data", name: "rds", label: "RDS file" }],
+    );
+    const verdict = matchSetting(setting(["RDS file"], "Initial Seurat Object"), flat);
+    expect(verdict.status).toBe("not_checkable");
+    expect(verdict.actual).toBeUndefined();
+  });
+});
+
+describe("compareWithForm", () => {
+  const select = (...options: [string, string][]): GalaxyToolInput => ({ type: "select", options });
+
+  it("compares selections by option, not by overlapping text", () => {
+    const db = select(["PlusPF", "pf"], ["PlusPF-16", "pf16"]);
+    expect(compareWithForm("PlusPF", "PlusPF", db)).toBe(true);
+    expect(compareWithForm("PlusPF", "PlusPF-16", db)).toBe(false);
+  });
+
+  it("accepts a shortened label only when it names one option", () => {
+    const input = select(["Count reads", "r"], ["Count bases", "b"], ["Tab separated", "T"]);
+    expect(compareWithForm("separated", "T", input)).toBe(true);
+    expect(compareWithForm("Count", "r", input)).toBeNull();
+    expect(compareWithForm("Renamed option", "r", input)).toBeNull();
+  });
+
+  it("splits several choices even when a label contains a comma", () => {
+    const input = select(["Log, summary", "log"], ["QC plot", "qc"], ["Table", "t"]);
+    expect(compareWithForm("QC plot, Log, summary", "Log, summary\nQC plot", input)).toBe(true);
+    expect(compareWithForm("QC plot, Log, summary", "QC plot", input)).toBe(false);
+    expect(compareWithForm("QC plot", "Nothing selected.", input)).toBe(false);
+  });
+
+  it("reads booleans through truevalue and falsevalue", () => {
+    const input = { type: "boolean", truevalue: "--gzip", falsevalue: "" };
+    expect(compareWithForm("Yes", "True", input)).toBe(true);
+    expect(compareWithForm("Yes", "--gzip", input)).toBe(true);
+    expect(compareWithForm("No", "True", input)).toBe(false);
+    expect(compareWithForm("Compress it", "True", input)).toBeNull();
+  });
+
+  it("compares columns, numbers, free text and unset values", () => {
+    expect(compareWithForm("Column: 2", "2", { type: "data_column" })).toBe(true);
+    expect(compareWithForm("c1, c3", "1\n2", { type: "data_column" })).toBe(false);
+    expect(compareWithForm("Class", "2", { type: "data_column" })).toBeNull();
+    expect(compareWithForm("0.10", "0.1", { type: "float" })).toBe(true);
+    expect(compareWithForm("30", "Empty.", { type: "integer" })).toBe(false);
+    expect(compareWithForm("padding", "padding (same)", { type: "text" })).toBe(false);
+    expect(compareWithForm("leave empty", "Empty.", { type: "text" })).toBe(true);
+    expect(compareWithForm("Nothing selected", "x", { type: "text" })).toBe(false);
+  });
+});

@@ -9,6 +9,7 @@
 
 import { parseToolId } from "./gtn-parser";
 import { parseStepOutput, summarizeMetrics } from "./parsers";
+import { alignRowsToForm, compareWithForm, type FormMatch } from "./tool-form";
 import type {
   CondensedHistoryRow,
   CriterionVerdict,
@@ -16,6 +17,8 @@ import type {
   GalaxyHistoryItem,
   GalaxyJobSummary,
   GalaxyReadClient,
+  GalaxyToolForm,
+  GalaxyToolInput,
   LessonSetting,
   LessonSpec,
   LessonStep,
@@ -36,6 +39,8 @@ export interface FlattenedParameter {
   displayValue: string | null;
   /** Raw parameter entry from Galaxy's `parameters_display`. */
   raw: GalaxyDisplayParameter;
+  /** The tool-form input behind this row, when the form was available and lined up. */
+  form?: FormMatch;
 }
 
 /**
@@ -79,11 +84,15 @@ function formatDisplayValue(value: unknown): string | null {
  * Reconstruct nested label paths from Galaxy's `summarize_job_parameters`
  * `parameters` list (which encodes nesting via 1-based `depth`).
  */
-export function buildParameterPaths(params: GalaxyDisplayParameter[]): FlattenedParameter[] {
+export function buildParameterPaths(
+  params: GalaxyDisplayParameter[],
+  formInputs?: GalaxyToolInput[],
+): FlattenedParameter[] {
+  const forms = formInputs ? alignRowsToForm(params, formInputs) : undefined;
   const stack: { depth: number; label: string }[] = [];
   const results: FlattenedParameter[] = [];
 
-  for (const param of params) {
+  for (const [index, param] of params.entries()) {
     const depth = typeof param.depth === "number" && param.depth >= 1 ? param.depth : 1;
     while (stack.length > 0 && stack[stack.length - 1].depth >= depth) {
       stack.pop();
@@ -95,6 +104,7 @@ export function buildParameterPaths(params: GalaxyDisplayParameter[]): Flattened
       normalizedPath,
       displayValue: formatDisplayValue(param.value),
       raw: param,
+      form: forms?.get(index),
     });
     stack.push({ depth, label: param.text });
   }
@@ -154,100 +164,158 @@ function valuesMatch(expected: string, actual: string): boolean {
   return false;
 }
 
-/**
- * Match a reviewed `LessonSetting` against the flattened `parameters_display`
- * entries of a Galaxy job.
- *
- * Galaxy's `summarize_job_parameters` uses internal `section.name` for section
- * containers while leaf parameters use `input.label`. We therefore try:
- *   1. Exact normalized path match
- *   2. Normalized suffix match (at least 2 segments)
- *   3. Unique leaf-label match (when the leaf label appears once with a value)
- *
- * A missing or ambiguous label always returns `not_checkable` -- never `differs`.
- */
-export function matchSetting(
+/** How many of the tutorial's enclosing headings the form confirms, in order. */
+function countConfirmedParents(labelPath: string[], form: FormMatch): number {
+  let from = 0;
+  let confirmed = 0;
+  for (const label of labelPath.slice(0, -1)) {
+    const number = label.match(/^(\d+)\s*:/)?.[1];
+    const wanted = normalizeLabelSegment(label.replace(/^\s*\+?\s*insert\s+/i, ""));
+    const at = form.parents.findIndex(
+      (parent, i) =>
+        i >= from &&
+        parent.names.some((name) => normalizeLabelSegment(name) === wanted) &&
+        (!number || !parent.instance || Number(number) === parent.instance),
+    );
+    if (at === -1) continue;
+    from = at + 1;
+    confirmed++;
+  }
+  return confirmed;
+}
+
+function findCandidates(
   setting: LessonSetting,
-  flattened: FlattenedParameter[],
-): CriterionVerdict {
-  const label = setting.labelPath.join(" > ");
+  withValues: FlattenedParameter[],
+): FlattenedParameter[] {
   const targetPath = setting.labelPath.map(normalizeLabelSegment);
   const targetLeaf = targetPath[targetPath.length - 1];
-  const withValues = flattened.filter((p) => p.displayValue !== null && !p.raw.error);
+  const leafHits = withValues.filter(
+    (p) => p.normalizedPath[p.normalizedPath.length - 1] === targetLeaf,
+  );
 
-  const exact = withValues.filter(
+  if (leafHits.length > 0 && leafHits.every((p) => p.form)) {
+    const scores = leafHits.map((p) => countConfirmedParents(setting.labelPath, p.form!));
+    const best = Math.max(...scores);
+    return leafHits.filter((_, i) => scores[i] === best);
+  }
+
+  const exact = leafHits.filter(
     (p) =>
       p.normalizedPath.length === targetPath.length &&
       p.normalizedPath.every((seg, i) => seg === targetPath[i]),
   );
-
-  let candidates = exact;
-  if (candidates.length === 0 && targetPath.length >= 2) {
-    const suffix2 = targetPath.slice(-2);
-    candidates = withValues.filter(
-      (p) =>
-        p.normalizedPath.length >= 2 &&
-        p.normalizedPath[p.normalizedPath.length - 2] === suffix2[0] &&
-        p.normalizedPath[p.normalizedPath.length - 1] === suffix2[1],
-    );
+  if (exact.length > 0) return exact;
+  if (targetPath.length >= 2) {
+    const parent = targetPath[targetPath.length - 2];
+    const suffix = leafHits.filter((p) => p.normalizedPath[p.normalizedPath.length - 2] === parent);
+    if (suffix.length > 0) return suffix;
   }
+  return leafHits;
+}
+
+/**
+ * Whether two values that are not equal as text can still be called different
+ * without the form. Any other text might be a case value shown for an option label.
+ */
+function isPlainlyDifferent(expected: string, actual: string): boolean {
+  const comparable = /^(?:true|false|-?\d+(?:\.\d+)?)$/;
+  return (
+    comparable.test(normalizeSettingValue(expected)) &&
+    comparable.test(normalizeSettingValue(actual))
+  );
+}
+
+export interface MatchSettingOptions {
+  /** Report a mismatch the tool form cannot confirm as `not_checkable`. */
+  requireForm?: boolean;
+  /** Position among lesson settings with the same label path (repeat blocks). */
+  occurrence?: { index: number; total: number };
+}
+
+/**
+ * Match a reviewed `LessonSetting` against the flattened `parameters_display`
+ * entries of a Galaxy job.
+ *
+ * With the tool form, rows are told apart by the section, repeat and conditional
+ * names the tutorial quotes. Without it we try the exact normalized path, then a
+ * two-segment suffix, then a unique leaf label.
+ *
+ * A missing or ambiguous label always returns `not_checkable` -- never `differs`.
+ * A `not_checkable` verdict that carries `actual` is a mismatch we saw but could
+ * not confirm.
+ */
+export function matchSetting(
+  setting: LessonSetting,
+  flattened: FlattenedParameter[],
+  options: MatchSettingOptions = {},
+): CriterionVerdict {
+  const base = {
+    kind: "setting" as const,
+    label: setting.labelPath.join(" > "),
+    expected: setting.expectedValue,
+  };
+  let candidates = findCandidates(
+    setting,
+    flattened.filter((p) => p.displayValue !== null && !p.raw.error),
+  );
+  const { occurrence } = options;
+  if (
+    occurrence &&
+    occurrence.total > 1 &&
+    candidates.length === occurrence.total &&
+    candidates.every((p) => p.form)
+  ) {
+    candidates = [candidates[occurrence.index]];
+  }
+
   if (candidates.length === 0) {
-    const leafHits = withValues.filter(
-      (p) => p.normalizedPath[p.normalizedPath.length - 1] === targetLeaf,
-    );
-    if (leafHits.length === 1) {
-      candidates = leafHits;
-    } else if (leafHits.length > 1) {
-      return {
-        kind: "setting",
-        label,
-        status: "not_checkable",
-        expected: setting.expectedValue,
-        note: `Multiple parameters share the label "${setting.labelPath[setting.labelPath.length - 1]}" (${leafHits.length} matches); could not disambiguate.`,
-      };
-    }
-  }
-
-  if (candidates.length > 1) {
     return {
-      kind: "setting",
-      label,
+      ...base,
       status: "not_checkable",
-      expected: setting.expectedValue,
-      note: `Ambiguous parameter match (${candidates.length} entries matched "${label}"); could not disambiguate.`,
-    };
-  }
-
-  if (candidates.length === 0) {
-    return {
-      kind: "setting",
-      label,
-      status: "not_checkable",
-      expected: setting.expectedValue,
       note: "Parameter label not found in job display parameters (tool version or conditional branch may differ).",
     };
   }
-
-  const chosen = candidates[0];
-  const actual = chosen.displayValue ?? "";
-  if (valuesMatch(setting.expectedValue, actual)) {
+  // Which dataset was used is lineage, which never decides a step's status.
+  if (candidates.every((p) => /^data(?:_collection)?$/.test(p.form?.input.type ?? ""))) {
     return {
-      kind: "setting",
-      label,
-      status: "matched",
-      expected: setting.expectedValue,
-      actual,
-      note: setting.note,
+      ...base,
+      status: "not_checkable",
+      note: "This is a dataset input, so its value is not graded.",
     };
   }
-  return {
-    kind: "setting",
-    label,
-    status: "differs",
-    expected: setting.expectedValue,
-    actual,
-    note: setting.note,
+
+  const compare = (param: FlattenedParameter): boolean | null => {
+    const actual = param.displayValue ?? "";
+    if (param.form) return compareWithForm(setting.expectedValue, actual, param.form.input);
+    if (valuesMatch(setting.expectedValue, actual)) return true;
+    return options.requireForm && !isPlainlyDifferent(setting.expectedValue, actual) ? null : false;
   };
+  const results = candidates.map(compare);
+  // Several rows are still conclusive when the form explains them all and they agree.
+  const agreed =
+    results.every((r) => r === results[0]) &&
+    (candidates.length === 1 || candidates.every((p) => p.form));
+  const actual = [...new Set(candidates.map((p) => p.displayValue ?? ""))].join(" / ");
+  if (!agreed) {
+    return {
+      ...base,
+      status: "not_checkable",
+      // None of the rows has the expected value, so this may be a real mistake.
+      ...(results.includes(true) ? {} : { actual }),
+      note: `Ambiguous parameter match (${candidates.length} entries matched "${base.label}"); could not disambiguate.`,
+    };
+  }
+
+  if (results[0] === null) {
+    return {
+      ...base,
+      status: "not_checkable",
+      actual,
+      note: "Could not tell from the tool form whether this value is the one the tutorial names.",
+    };
+  }
+  return { ...base, status: results[0] ? "matched" : "differs", actual, note: setting.note };
 }
 
 function checkToolRepo(
@@ -342,6 +410,22 @@ function pickTextOutputDatasetId(
   }
   if (isHtml) return null;
   return linkedDatasetId;
+}
+
+/** The form of the version the job actually ran; a missing form only narrows what we can check. */
+async function fetchToolForm(
+  client: GalaxyReadClient,
+  job: GalaxyJobSummary,
+): Promise<GalaxyToolForm | null> {
+  try {
+    const form = await client.getTool?.(
+      job.tool_id,
+      job.tool_version || parseToolId(job.tool_id).version,
+    );
+    return Array.isArray(form?.inputs) ? form : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -529,9 +613,20 @@ export async function checkLessonStep(
         });
       }
     } else {
-      const flattened = buildParameterPaths(display.parameters);
-      for (const setting of activeSettings) {
-        criteria.push(matchSetting(setting, flattened));
+      const form = await fetchToolForm(client, job);
+      const flattened = buildParameterPaths(display.parameters, form?.inputs);
+      const pathKey = (s: LessonSetting) => s.labelPath.join(" > ");
+      for (const [i, setting] of activeSettings.entries()) {
+        const samePath = (s: LessonSetting) => pathKey(s) === pathKey(setting);
+        criteria.push(
+          matchSetting(setting, flattened, {
+            requireForm: true,
+            occurrence: {
+              index: activeSettings.slice(0, i).filter(samePath).length,
+              total: activeSettings.filter(samePath).length,
+            },
+          }),
+        );
       }
     }
   }
@@ -596,6 +691,7 @@ export async function checkLessonStep(
   // Compute overall status:
   // - Any tool or setting difference -> differs
   // - Any required setting uncheckable (or all active settings uncheckable) -> not_checkable
+  // - Any mismatch seen but not confirmed -> not_checkable, so a possible mistake never passes
   // - Otherwise matched if any criterion matched.
   const settingCriteria = criteria.filter((c) => c.kind === "setting");
   const requiredLabels = new Set(
@@ -609,10 +705,13 @@ export async function checkLessonStep(
   );
   const allSettingsUncheckable =
     settingCriteria.length > 0 && settingCriteria.every((c) => c.status === "not_checkable");
+  const hasUnconfirmedMismatch = settingCriteria.some(
+    (c) => c.status === "not_checkable" && c.actual !== undefined,
+  );
   const hasMatch = criteria.some((c) => c.status === "matched");
   const status: StepVerdictStatus = hasDiff
     ? "differs"
-    : hasUncheckableRequired || allSettingsUncheckable
+    : hasUncheckableRequired || allSettingsUncheckable || hasUnconfirmedMismatch
       ? "not_checkable"
       : hasMatch
         ? "matched"

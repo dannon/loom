@@ -177,6 +177,30 @@ export interface GalaxyProvenance {
   parameters?: Record<string, unknown>;
 }
 
+/** One node of the ordinary Galaxy tool form (`GET /api/tools/{id}?io_details=true`). */
+export interface GalaxyToolInput {
+  type?: string;
+  name?: string;
+  label?: string | null;
+  /** Section and repeat heading, which is what tutorials quote. */
+  title?: string | null;
+  /** `[label, value, selected]` tuples, or nested objects for drill-down inputs. */
+  options?: unknown;
+  truevalue?: string | null;
+  falsevalue?: string | null;
+  /** Children of a section or repeat. */
+  inputs?: GalaxyToolInput[];
+  test_param?: GalaxyToolInput;
+  cases?: { value?: unknown; inputs?: GalaxyToolInput[] }[];
+}
+
+export interface GalaxyToolForm {
+  id: string;
+  version?: string;
+  name?: string;
+  inputs?: GalaxyToolInput[];
+}
+
 /**
  * Minimal read-only Galaxy surface needed by the deterministic step checker and
  * link suggester. Every call maps directly to a PROPOSE-tier Galaxy REST route.
@@ -189,6 +213,8 @@ export interface GalaxyReadClient {
   listJobs(historyId: string): Promise<GalaxyJobSummary[]>;
   getJob(jobId: string): Promise<GalaxyJobSummary>;
   getJobParametersDisplay(jobId: string): Promise<GalaxyJobParametersDisplay>;
+  /** Optional: without it, settings that need the form to interpret are `not_checkable`. */
+  getTool?(toolId: string, toolVersion?: string): Promise<GalaxyToolForm>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
