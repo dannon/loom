@@ -12,6 +12,8 @@ export interface UpstreamCandidate {
   toolName: string;
   repo: string;
   tool: string;
+  /** Title of the hands-on box that ran it; some tutorials cite that instead of the tool. */
+  boxTitle?: string;
   /** Names the tutorial gives this step's outputs. */
   outputNames: string[];
   /** Functions its settings select, e.g. `pp.knn`; suites are often cited by these. */
@@ -50,7 +52,8 @@ const OUTPUT_BEFORE =
 /** "the output of filtering the **CalMD** outputs" comes from the filter, not from CalMD. */
 const PROCESSED_BEFORE =
   /\b(?:of|from|by)\s+(?!(?:running|using|launching|executing)\b)\w+ing\s+(?:the\s+)?$/i;
-const OUTPUT_AFTER = /^\s*(?:tool\s+)?(?:outputs?|results?)\b/i;
+// Also "**fastp** `Paired-end output`".
+const OUTPUT_AFTER = /^\s*(?:tool\s+)?(?:`[^`]*\b)?(?:outputs?|results?)\b/i;
 
 function key(name: string): string {
   return name
@@ -65,6 +68,14 @@ function words(name: string): string[] {
 
 function backtickNames(text: string): string[] {
   return [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+}
+
+/** Text in single quotes. A quote mark next to a letter on its outer side is an apostrophe. */
+const SINGLE_QUOTED = /(?<!\w)'([^'`]+)'(?!\w)/;
+
+function singleQuotedNames(text: string): string[] {
+  const plain = text.replace(/`[^`]*`/g, " ");
+  return [...plain.matchAll(new RegExp(SINGLE_QUOTED, "g"))].map((m) => m[1].trim());
 }
 
 /** Library functions a setting's value names: "Compute a graph, using 'pp.knn'". */
@@ -94,11 +105,13 @@ export function parseRenames(line: string): Rename[] {
   if (start === -1 || /\bhistory\b/i.test(line.replace(/\([^)]*\)/g, ""))) return [];
 
   const text = stripIcons(line.slice(start)).replace(/\*\*/g, "");
-  const quoted = [...text.matchAll(/`([^`]+)`|"([^"]+)"/g)];
+  const quoted = [
+    ...text.matchAll(new RegExp(`\`([^\`]+)\`|"([^"]+)"|${SINGLE_QUOTED.source}`, "g")),
+  ];
   // "Rename `A` to `B`": only what follows the first "to"/"as" is a new name.
   const preposition = text.match(/\s(?:to|as|into)\s/);
   const from = preposition?.index ?? 0;
-  const names = (matches: RegExpExecArray[]) => matches.map((m) => (m[1] ?? m[2]).trim());
+  const names = (matches: RegExpExecArray[]) => matches.map((m) => (m[1] ?? m[2] ?? m[3]).trim());
   const old = names(quoted.filter((m) => m.index < from));
   return names(quoted.filter((m) => m.index >= from)).map((to) =>
     old.length === 1 ? { from: old[0], to } : { to },
@@ -150,6 +163,48 @@ function stepsForTool(
   return methods.size === 1 ? earlier.filter((s) => s.methods.some(isShort)) : [];
 }
 
+/**
+ * Runs from the hands-on box whose title has all of these words, for "output of
+ * **PepPointer - SAV**" and a box called "PepPointer for SAV-derived peptides".
+ */
+function stepsForTitle(name: string, earlier: UpstreamCandidate[]): UpstreamCandidate[] {
+  const wanted = words(name);
+  if (wanted.length < 2) return [];
+  const hits = earlier.filter((s) => {
+    const title = words(s.boxTitle ?? "");
+    return wanted.every((w) => title.includes(w));
+  });
+  return new Set(hits.map((s) => key(s.boxTitle ?? ""))).size === 1 ? hits : [];
+}
+
+/** An output wired to an input in the workflow editor, by the names of the two tools. */
+export interface Connection {
+  from: string;
+  to: string;
+}
+
+/** Reads "Connect the output of **4: Unzip** to the "Input" input of **5: Threshold image**". */
+export function parseConnection(text: string): Connection | undefined {
+  if (!/^\s*connect\s+the\s+output\b/i.test(text)) return undefined;
+  const ends = [...stripIcons(text).matchAll(/\*\*\s*\d+:\s*([^*]+)\*\*/g)].map((m) => m[1].trim());
+  return ends.length === 2 ? { from: ends[0], to: ends[1] } : undefined;
+}
+
+/**
+ * The two steps of a connection. Only names count: editor numbers include the workflow's
+ * inputs and shift while it is being built.
+ */
+export function resolveConnection(
+  { from, to }: Connection,
+  boxSteps: UpstreamCandidate[],
+): { from: string; to: string } | undefined {
+  const sources = stepsForTool(from, boxSteps, { allowPartial: false });
+  const targets = stepsForTool(to, boxSteps, { allowPartial: false });
+  if (sources.length !== 1 || targets.length !== 1) return undefined;
+  if (boxSteps.indexOf(sources[0]) >= boxSteps.indexOf(targets[0])) return undefined;
+  return { from: sources[0].id, to: targets[0].id };
+}
+
 function pickRun(
   runs: UpstreamCandidate[],
   before: string,
@@ -176,7 +231,7 @@ function pickRun(
  * counts, because the value may as well be an ordinary setting.
  */
 function runNamedByValue(
-  text: string,
+  { text, isDataset }: InputSource,
   earlier: UpstreamCandidate[],
   uploadNames: Set<string>,
 ): UpstreamCandidate | undefined {
@@ -191,7 +246,17 @@ function runNamedByValue(
   const defaultName = value.match(
     /^(?:[^:]+: )?(.+?) on (?:(?:data|dataset|collection)\s*(?:\d+\b|[XYZN]+\b|\.{3}|…|$)|X+:)(?!\s+with\b)/,
   );
-  const output = value.match(/^(.+?)\s+outputs?(?:\s+(?:files?|data|datasets?|collections?))?$/i);
+  // Some tools name outputs after a setting: "EBI SCXA Data Retrieval on E-MTAB-6945 genes.tsv".
+  // One-word names ("Filter on ...") read too much like an ordinary setting.
+  const customName = value.match(/^(\S+ .*?) on (?!(?:data|dataset|collection)\b)\S/)?.[1];
+  if (customName && !defaultName && renamed.length === 0) {
+    const runs = stepsForTool(customName, earlier, { allowPartial: false });
+    if (runs.length === 1) return runs[0];
+  }
+  const output =
+    value.match(/^(.+?)\s+outputs?(?:\s+(?:files?|data|datasets?|collections?))?$/i) ??
+    // "`#Concatenate` Merge Columns data file", where the first word is a tag on the data.
+    (isDataset ? value.match(/^(?:#\w+\s+)*(.+?)\s+data\s+files?$/i) : null);
   // "obitab on obiclean output file": the obitab run that was given obiclean's data.
   const [name, madeFrom] = defaultName ? [defaultName[1]] : (output?.[1].split(/\s+on\s+/) ?? []);
   if (!name) return undefined;
@@ -236,10 +301,12 @@ function resolveSource(
     const saysOutput = OUTPUT_BEFORE.test(before) || OUTPUT_AFTER.test(after);
     // "`250` (from the **Show image info** result)" is a number read off a report, not an input.
     if (!source.isDataset && !(saysOutput && /\boutputs?\b/i.test(before + after))) continue;
-    const runs = stepsForTool(m[1] ?? m[3] ?? m[4] ?? m[5], earlier, {
+    const name = m[1] ?? m[3] ?? m[4] ?? m[5];
+    let runs = stepsForTool(name, earlier, {
       toolId: m[2] ? parseId(m[2]) : undefined,
       allowPartial: saysOutput,
     });
+    if (runs.length === 0 && saysOutput && !m[2]) runs = stepsForTitle(name, earlier);
     const run = pickRun(runs, before, names, after);
     if (run) found.push(run.id);
   }
@@ -260,8 +327,10 @@ function resolveSource(
       const run = pickRun(runs, plain[1] ?? "", names);
       if (run) return [run.id];
     }
+    const titled = plain[2] ? stepsForTitle(plain[2], earlier).pop() : undefined;
+    if (titled) return [titled.id];
   }
-  const namedRun = runNamedByValue(text, earlier, uploadNames);
+  const namedRun = runNamedByValue({ ...source, text }, earlier, uploadNames);
   if (namedRun) return [namedRun.id];
 
   const fromPrevious =
@@ -271,7 +340,11 @@ function resolveSource(
 
   const givenName = (wanted: string) =>
     earlier.filter((s) => s.outputNames.some((n) => key(n) === wanted));
-  for (const quoted of backtickNames(text)) {
+  const quotedNames = [
+    ...backtickNames(text),
+    ...(source.isDataset ? singleQuotedNames(text) : []),
+  ];
+  for (const quoted of quotedNames) {
     // "`spots.tsv`" for the output renamed to "spots".
     const bare = quoted.replace(/\.[a-z][a-z0-9]{1,6}(?:\.gz)?$/i, "");
     const isExact =

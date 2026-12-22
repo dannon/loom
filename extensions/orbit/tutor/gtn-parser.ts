@@ -17,9 +17,12 @@ import type {
 } from "./types";
 import {
   outputNameKey,
+  parseConnection,
   parseMethods,
   parseRenames,
+  resolveConnection,
   resolveUpstreamSteps,
+  type Connection,
   type InputSource,
   type Rename,
   type UpstreamCandidate,
@@ -426,6 +429,8 @@ function parseHandsOnBlock(lines: string[]): {
   expectedFormats: string[];
   /** Rename targets in a box, or part of one, that has run no tool yet. */
   looseNames: string[];
+  /** Inputs the box wires up in the workflow editor. */
+  connections: Connection[];
 } {
   const toolCalls: ParsedToolCall[] = [];
   const nestedQuestions: LessonQuestion[] = [];
@@ -472,6 +477,14 @@ function parseHandsOnBlock(lines: string[]): {
   const numbered = bodyLines.flatMap((l) => l.match(/^(\s*)\d+\.\s/)?.[1].length ?? []);
   const itemIndent = Math.min(...numbered);
   let itemCount = 0;
+  const connections = bodyLines.flatMap((line, n) => {
+    const start = line.match(/^\s*[-*]\s+(connect\s.*)$/i)?.[1];
+    if (!start) return [];
+    // The receiving tool is often on the next line.
+    const next = bodyLines[n + 1] ?? "";
+    const wrapped = /^\s*(?:[-*]|\d+\.)\s/.test(next) ? "" : ` ${next.trim()}`;
+    return parseConnection(start + wrapped) ?? [];
+  });
   // The input text a wrapped line would continue.
   let openSource: InputSource | null = null;
 
@@ -615,6 +628,7 @@ function parseHandsOnBlock(lines: string[]): {
     hasUpload,
     expectedFormats: [...expectedFormats],
     looseNames,
+    connections,
   };
 }
 
@@ -642,7 +656,7 @@ export function parseGtnTutorialMarkdown(
     }
 
     if (block.kind !== "hands_on") continue;
-    const { toolCalls, nestedQuestions, hasUpload, expectedFormats, looseNames } =
+    const { toolCalls, nestedQuestions, hasUpload, expectedFormats, looseNames, connections } =
       parseHandsOnBlock(block.lines);
     for (const name of looseNames) uploadNames.add(outputNameKey(name));
 
@@ -667,6 +681,7 @@ export function parseGtnTutorialMarkdown(
     }
 
     const boxSteps = new Map<number, string>();
+    const firstInBox = toolSteps.length;
     for (let t = 0; t < toolCalls.length; t++) {
       const call = toolCalls[t];
       const parsed = parseToolId(call.toolId);
@@ -705,6 +720,7 @@ export function parseGtnTutorialMarkdown(
           toolName: call.toolName,
           repo: parsed.repo,
           tool: parsed.tool,
+          boxTitle: block.title,
           outputNames,
           methods: call.settings.flatMap((s) => parseMethods(s.expectedValue)),
           inputText: call.sources.map((s) => s.text).join("\n"),
@@ -728,6 +744,14 @@ export function parseGtnTutorialMarkdown(
         // Attach nested questions to the final tool in the hands-on box.
         questions: t === toolCalls.length - 1 ? nestedQuestions : [],
       });
+    }
+
+    for (const connection of connections) {
+      const ends = resolveConnection(connection, toolSteps.slice(firstInBox));
+      const target = steps.find((s) => s.id === ends?.to);
+      if (!ends || !target) continue;
+      const ids = new Set([...target.upstreamStepIds, ends.from]);
+      target.upstreamStepIds = steps.filter((s) => ids.has(s.id)).map((s) => s.id);
     }
   }
 

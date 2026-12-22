@@ -309,12 +309,103 @@ describe("upstream steps named by method, number or file", () => {
   });
 });
 
+describe("upstream steps cited by box title, quoted name or editor connection", () => {
+  const input = (value: string) => [`1. ${MULTIQC} with:`, `   - ${FILE} *"Data"*: ${value}`];
+  const plainInput = (value: string) => [`1. ${MULTIQC} with:`, `   - *"Data"*: ${value}`];
+  const run = [`1. ${GENERIC_FILTER} with:`, `   - *"Mode"*: \`a\``];
+
+  it("follows the title of an earlier hands-on box", () => {
+    const parse = (titles: string[], value: string) => {
+      const boxes = titles.map((title) => [`> <hands-on-title>${title}</hands-on-title>`, ...run]);
+      const text = [...boxes, ["> <hands-on-title>Use it</hands-on-title>", ...input(value)]]
+        .map(([title, ...lines]) => [title, ...lines.map((l) => `> ${l}`), "{: .hands_on}"])
+        .map((lines) => lines.join("\n"))
+        .join("\n\n");
+      const { steps } = parseGtnTutorialMarkdown(`# S\n\n${text}\n`, {
+        topic: "t",
+        tutorial: "u",
+        gtnCommit: "abc",
+      });
+      return steps[steps.length - 1].upstreamStepIds.map((id) => Number(id.slice(5, 7)));
+    };
+    const titles = [
+      "PepPointer for Assembly-derived peptides",
+      "PepPointer for SAV-derived peptides",
+    ];
+    expect(parse(titles, `\`classified\` (output of **PepPointer - Assembly** ${ICON})`)).toEqual([
+      1,
+    ]);
+    expect(parse(titles, `\`classified\` (output of **PepPointer - SAV** ${ICON})`)).toEqual([2]);
+    // Two boxes fit, or only one word is given.
+    expect(parse(titles, `output of **PepPointer peptides** ${ICON}`)).toEqual([]);
+    expect(parse(titles, `output of **Assembly** ${ICON}`)).toEqual([]);
+    expect(parse(["Run BioImage.IO model"], 'the output from "Run BioImage.IO model"')).toEqual([
+      1,
+    ]);
+  });
+
+  it("follows a name declared and used in single quotes", () => {
+    const renamed = [...run, "2. Rename the output of the 'filter' step to **'Ligand SMILES'**."];
+    expect(upstreamOfLast(renamed, run, input("'Ligand SMILES' file"))).toEqual([1]);
+    expect(upstreamOfLast(renamed, run, input("the tool's file and the user's file"))).toEqual([]);
+  });
+
+  it("follows outputs that a tool names after one of its settings", () => {
+    const value = "`Generic Filter on E-MTAB-6945 genes.tsv (Raw filtered counts)`";
+    expect(upstreamOfLast(run, input(value))).toEqual([1]);
+    expect(upstreamOfLast(run, plainInput(value))).toEqual([1]);
+    // Nothing says which of two runs.
+    expect(upstreamOfLast(run, run, plainInput(value))).toEqual([]);
+    // Some other tool made this from the filter's output.
+    expect(upstreamOfLast(run, plainInput("`Generic Filter on data 61 with matched ID`"))).toEqual(
+      [],
+    );
+  });
+
+  it("reads '<tool> data file' and a bold tool followed by its output's name", () => {
+    expect(upstreamOfLast(run, run, input("`#Merged` Generic Filter data file"))).toEqual([2]);
+    expect(upstreamOfLast(run, input("formatted biodiversity data file"))).toEqual([]);
+    expect(upstreamOfLast(run, plainInput("Generic Filter data file"))).toEqual([]);
+    expect(upstreamOfLast(run, plainInput("**Generic Filter** `Paired-end output`"))).toEqual([1]);
+  });
+
+  it("follows connections made in the workflow editor, by tool name only", () => {
+    const links = (...connections: string[]) =>
+      lesson([
+        `1. Add ${GENERIC_FILTER}`,
+        `2. Add ${FASTP}`,
+        `3. Add ${KRAKEN2}`,
+        "4. Connect the following inputs:",
+        ...connections,
+      ]).map((s) => s.upstreamStepIds.map((id) => Number(id.slice(5, 7))));
+    expect(
+      links(
+        `    - Connect the output of ${FILE} **1: Raw reads** to the *"Data"*`,
+        `    input of ${ICON} **4: Generic Filter**.`,
+        `    - Connect the output of ${FILE} **4: Generic Filter** to the *"Input"*`,
+        `    input of ${ICON} **5: fastp**.`,
+        `    - Connect the output of ${FILE} **5: fastp** to the "Reads" input of **6: Kraken2**.`,
+      ),
+    ).toEqual([[], [1], [2]]);
+    expect(
+      links(
+        `    - Connect the output of ${FILE} **6: Kraken2** to the input of **5: fastp**.`,
+        `    - Connect the output of ${FILE} **4: Something else** to the input of **6: Kraken2**.`,
+      ),
+    ).toEqual([[], [], []]);
+  });
+});
+
 describe("parseRenames", () => {
   const targets = (line: string) => parseRenames(line).map((r) => r.to);
 
   it("returns only the new names", () => {
     expect(targets("2. Rename the collection `A` as `B`")).toEqual(["B"]);
     expect(targets("2. Rename the output `mask`")).toEqual(["mask"]);
+    expect(targets("- Change it to 'mol' and rename the dataset **'Ligand'**.")).toEqual([
+      "Ligand",
+    ]);
+    expect(targets("2. Rename the tool's output, the samples' table, to `x`")).toEqual(["x"]);
     expect(targets('   {% snippet faqs/galaxy/datasets_rename.md name="Gaps" %}')).toEqual([
       "Gaps",
     ]);
