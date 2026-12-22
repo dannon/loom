@@ -15,6 +15,13 @@ import type {
   LessonStep,
   OutputParserKind,
 } from "./types";
+import {
+  outputNameKey,
+  parseRenameTargets,
+  resolveUpstreamSteps,
+  type InputSource,
+  type UpstreamCandidate,
+} from "./upstream";
 
 export interface ParseGtnTutorialOptions {
   topic: string;
@@ -304,6 +311,11 @@ interface ParsedToolCall {
   toolId: string;
   inputs: LessonInputExpectation[];
   settings: LessonSetting[];
+  /** Raw value text that may say which earlier step an input came from. */
+  sources: InputSource[];
+  outputNames: string[];
+  /** Opened by a tool tag in another tool's parameter, so nothing was run here. */
+  isReference: boolean;
 }
 
 function cleanLabel(raw: string): string {
@@ -330,6 +342,8 @@ function parseHandsOnBlock(lines: string[]): {
   nestedQuestions: LessonQuestion[];
   hasUpload: boolean;
   expectedFormats: string[];
+  /** Rename targets in a box, or part of one, that has run no tool yet. */
+  looseNames: string[];
 } {
   const toolCalls: ParsedToolCall[] = [];
   const nestedQuestions: LessonQuestion[] = [];
@@ -398,15 +412,34 @@ function parseHandsOnBlock(lines: string[]): {
   // Parse numbered/bulleted items looking for `{% tool [Name](id) %}` and its indented params.
   let currentTool: ParsedToolCall | null = null;
   let paramStack: { indent: number; label: string }[] = [];
+  const looseNames: string[] = [];
 
   for (const rawLine of bodyLines) {
+    const ran = toolCalls.filter((c) => !c.isReference).pop();
+    (ran?.outputNames ?? looseNames).push(...parseRenameTargets(rawLine));
+
     const toolMatch = rawLine.match(/\{%\s*tool\s+\[([^\]]+)\]\(([^)]+)\)\s*%\}/);
     if (toolMatch) {
+      // `*"Label map"*: output of {% tool [X](id) %}` says where the running tool's input came
+      // from. It still opens a step of its own, but that step must not be linked to.
+      const reference = rawLine.match(
+        /^\s*[-*]\s[^:]*\*\s*:(.*\b(?:of|from|by)\b.*\{%\s*tool.*)$/i,
+      );
+      const isReference = ran !== undefined && reference !== null;
+      if (isReference) {
+        ran.sources.push({
+          text: reference[1],
+          isDataset: /icon\s+param-(?:file|coll)/.test(rawLine),
+        });
+      }
       currentTool = {
         toolName: toolMatch[1].trim(),
         toolId: toolMatch[2].trim(),
         inputs: [],
         settings: [],
+        sources: [],
+        outputNames: [],
+        isReference,
       };
       toolCalls.push(currentTool);
       paramStack = [];
@@ -433,6 +466,14 @@ function parseHandsOnBlock(lines: string[]): {
     while (paramStack.length > 0 && paramStack[paramStack.length - 1].indent >= indent) {
       paramStack.pop();
     }
+
+    const datasetIcon = content.match(/^\{%\s*icon\s+param-(?:files?|collection)\s*%\}(.*)$/);
+    // Everything after the label, so a bold label is not read as a tool name.
+    const valueStart = content.search(/\*\s*:|:\*\*/);
+    currentTool.sources.push({
+      text: valueStart === -1 ? (datasetIcon?.[1] ?? content) : content.slice(valueStart + 1),
+      isDataset: datasetIcon !== null,
+    });
 
     // Section / repeat container: `In *"Read 1 Adapters"*:` or `*"1: 3' (End) Adapters"*:`
     const sectionMatch = content.match(
@@ -488,6 +529,7 @@ function parseHandsOnBlock(lines: string[]): {
     nestedQuestions,
     hasUpload,
     expectedFormats: [...expectedFormats],
+    looseNames,
   };
 }
 
@@ -501,6 +543,8 @@ export function parseGtnTutorialMarkdown(
   const { meta, body } = parseFrontmatter(markdown);
   const blocks = extractTopLevelBlocks(body);
   const steps: LessonStep[] = [];
+  const toolSteps: UpstreamCandidate[] = [];
+  const uploadNames = new Set<string>();
 
   for (const block of blocks) {
     if (block.kind === "question") {
@@ -513,9 +557,9 @@ export function parseGtnTutorialMarkdown(
     }
 
     if (block.kind !== "hands_on") continue;
-    const { toolCalls, nestedQuestions, hasUpload, expectedFormats } = parseHandsOnBlock(
-      block.lines,
-    );
+    const { toolCalls, nestedQuestions, hasUpload, expectedFormats, looseNames } =
+      parseHandsOnBlock(block.lines);
+    for (const name of looseNames) uploadNames.add(outputNameKey(name));
 
     if (toolCalls.length === 0) {
       if (!options.toolsOnly && hasUpload) {
@@ -547,8 +591,26 @@ export function parseGtnTutorialMarkdown(
           ? block.title || call.toolName
           : `${block.title || block.section}: ${call.toolName}`;
 
+      const id = `step-${String(index).padStart(2, "0")}-${stepSlug}`;
+      const upstreamStepIds = resolveUpstreamSteps(
+        call.sources,
+        toolSteps,
+        uploadNames,
+        parseToolId,
+      );
+      if (!call.isReference) {
+        toolSteps.push({
+          id,
+          toolName: call.toolName,
+          repo: parsed.repo,
+          tool: parsed.tool,
+          outputNames: call.outputNames,
+          inputText: call.sources.map((s) => s.text).join("\n"),
+        });
+      }
+
       steps.push({
-        id: `step-${String(index).padStart(2, "0")}-${stepSlug}`,
+        id,
         index,
         section: block.section,
         title: stepTitle,
@@ -559,7 +621,7 @@ export function parseGtnTutorialMarkdown(
         toolVersion: parsed.version,
         inputs: call.inputs,
         settings: call.settings,
-        upstreamStepIds: [],
+        upstreamStepIds,
         outputParser: inferOutputParser(parsed.repo || parsed.tool),
         // Attach nested questions to the final tool in the hands-on box.
         questions: t === toolCalls.length - 1 ? nestedQuestions : [],
