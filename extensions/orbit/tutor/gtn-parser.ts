@@ -164,6 +164,70 @@ interface KramdownBlock {
   lines: string[];
 }
 
+/** A code fence. With more backticks on the line, it is inline code such as "```'year'``` is". */
+const FENCE = /^[\s>]*`{3,}[^`]*$/;
+
+/** The class on a callout's closing line, however far that line is indented. */
+function closerClass(line: string): string | null {
+  return line.match(/^\s*\{:\s*\.([a-zA-Z0-9_-]+)\s*\}\s*$/)?.[1] ?? null;
+}
+
+/**
+ * A callout is a hands-on or question box by its closing class. Authors also misspell the
+ * class (`.hands-on`) or copy another box's closer, and then the title tag still says it.
+ */
+function boxKind(closingClass: string | null, lines: string[]): KramdownBlock["kind"] {
+  if (closingClass === "hands_on" || closingClass === "question") return closingClass;
+  const title = lines.find((l) => l.trim())?.match(/^\s*<(hands-on|question)-title>/i)?.[1];
+  if (!title) return "other";
+  return title.toLowerCase() === "question" ? "question" : "hands_on";
+}
+
+/**
+ * How many lines from `lines[start]` finish a code fence that was opened inside a quote but
+ * whose text lost its `>`, or 0. Left alone, the stray closing fence would read as an opening
+ * one and hide every later box on the page.
+ */
+function unquotedFenceTail(lines: string[], start: number): number {
+  for (let i = start; i < lines.length && !/^\s*>/.test(lines[i]); i++) {
+    if (/^\s*```\s*$/.test(lines[i])) return i - start + 1;
+    if (closerClass(lines[i]) !== null) return 0;
+  }
+  return 0;
+}
+
+/**
+ * Read the callout that starts at `lines[start]`, inside a box whose own `>` is already
+ * stripped. It ends where the quoting ends: closing lines are often indented differently
+ * from the opening one, and waiting for an exact match loses the rest of the box.
+ */
+function readNestedCallout(lines: string[], start: number): { inner: string[]; next: number } {
+  const inner: string[] = [];
+  let i = start;
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    if (closerClass(line) !== null) return { inner, next: i + 1 };
+    const quoted = line.match(/^\s*> ?(.*)$/);
+    if (quoted) {
+      inner.push(quoted[1]);
+    } else if (!line.trim()) {
+      const following = lines.slice(i + 1).find((l) => l.trim());
+      const continues =
+        following !== undefined &&
+        (closerClass(following) !== null ||
+          (/^\s*>/.test(following) && !/^\s*>\s*<[a-z-]+-title>/i.test(following)));
+      if (!continues) break;
+      inner.push("");
+    } else if (/^\s*(?:\d+\.|[-*])\s/.test(line)) {
+      break;
+    } else {
+      // Wrapped text that lost its `>`; Markdown still reads it as part of the quote.
+      inner.push(line.trim());
+    }
+  }
+  return { inner, next: i };
+}
+
 /**
  * Extract top-level kramdown blockquote callouts (`> ...` closed by `{: .hands_on}`
  * or `{: .question}`) along with the active markdown heading above each block.
@@ -178,7 +242,7 @@ function extractTopLevelBlocks(body: string): KramdownBlock[] {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
+    if (FENCE.test(line)) {
       inFence = !inFence;
       i++;
       continue;
@@ -186,6 +250,14 @@ function extractTopLevelBlocks(body: string): KramdownBlock[] {
     if (inFence) {
       i++;
       continue;
+    }
+    // Commented-out sections are not on the page, so a learner cannot follow their steps.
+    if (/^ {0,3}<!--/.test(line)) {
+      const end = lines.findIndex((l, n) => n >= i && l.includes("-->"));
+      if (end !== -1) {
+        i = end + 1;
+        continue;
+      }
     }
     const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
@@ -202,30 +274,33 @@ function extractTopLevelBlocks(body: string): KramdownBlock[] {
       const baseIndent = startMatch[1];
       const blockLines: string[] = [];
       let closingClass: string | null = null;
+      let inQuotedFence = false;
       let j = i;
       while (j < lines.length) {
         const candidate = lines[j];
-        const closeMatch = candidate.match(
-          new RegExp(`^${baseIndent}\\{:\\s*\\.([a-zA-Z0-9_-]+)\\s*\\}\\s*$`),
-        );
-        if (closeMatch) {
-          closingClass = closeMatch[1];
+        closingClass = closerClass(candidate);
+        if (closingClass !== null) {
           j++;
           break;
         }
-        const quoteMatch = candidate.match(new RegExp(`^${baseIndent}> ?(.*)$`));
+        const quoteMatch = candidate.match(new RegExp(`^${baseIndent} {0,3}> ?(.*)$`));
         if (quoteMatch) {
+          if (FENCE.test(quoteMatch[1])) inQuotedFence = !inQuotedFence;
           blockLines.push(quoteMatch[1]);
           j++;
+          continue;
+        }
+        const fenceTail = inQuotedFence ? unquotedFenceTail(lines, j) : 0;
+        if (fenceTail > 0) {
+          blockLines.push(...lines.slice(j, j + fenceTail));
+          inQuotedFence = false;
+          j += fenceTail;
           continue;
         }
         // Blank line inside indented list block before closing `{: .question}`
         if (candidate.trim() === "" && j + 1 < lines.length) {
           const next = lines[j + 1];
-          if (
-            next.startsWith(`${baseIndent}>`) ||
-            new RegExp(`^${baseIndent}\\{:\\s*\\.`).test(next)
-          ) {
+          if (next.startsWith(`${baseIndent}>`) || closerClass(next) !== null) {
             blockLines.push("");
             j++;
             continue;
@@ -234,7 +309,8 @@ function extractTopLevelBlocks(body: string): KramdownBlock[] {
         break;
       }
 
-      if (closingClass === "hands_on" || closingClass === "question") {
+      const kind = boxKind(closingClass, blockLines);
+      if (kind !== "other") {
         let title = "";
         if (blockLines.length > 0) {
           const titleMatch = blockLines[0].match(
@@ -245,12 +321,14 @@ function extractTopLevelBlocks(body: string): KramdownBlock[] {
           }
         }
         blocks.push({
-          kind: closingClass,
+          kind,
           section: currentSection,
           sectionLevel: currentSectionLevel,
           title,
           lines: blockLines,
         });
+      }
+      if (kind !== "other" || closingClass !== null) {
         i = j;
         continue;
       }
@@ -356,40 +434,14 @@ function parseHandsOnBlock(lines: string[]): {
   while (i < lines.length) {
     const line = lines[i];
     if (/^\s*>\s*<question-title>/i.test(line)) {
-      const qIndent = line.match(/^(\s*)>/)?.[1] ?? "";
-      const qLines: string[] = [];
-      while (i < lines.length) {
-        const cur = lines[i];
-        if (new RegExp(`^${qIndent}\\{:\\s*\\.question\\s*\\}\\s*$`).test(cur)) {
-          i++;
-          break;
-        }
-        const m = cur.match(new RegExp(`^${qIndent}> ?(.*)$`));
-        if (m) {
-          qLines.push(m[1]);
-          i++;
-          continue;
-        }
-        if (cur.trim() === "") {
-          qLines.push("");
-          i++;
-          continue;
-        }
-        break;
-      }
-      nestedQuestions.push(...parseQuestionBlock(qLines));
+      const { inner, next } = readNestedCallout(lines, i);
+      nestedQuestions.push(...parseQuestionBlock(inner));
+      i = next;
       continue;
     }
     // Skip nested tip/comment/details callouts inside hands-on boxes.
     if (/^\s*>\s*<(?:tip|comment|details)-title>/i.test(line)) {
-      const indent = line.match(/^(\s*)>/)?.[1] ?? "";
-      while (i < lines.length) {
-        const cur = lines[i];
-        i++;
-        if (new RegExp(`^${indent}\\{:\\s*\\.(?:tip|comment|details)\\s*\\}\\s*$`).test(cur)) {
-          break;
-        }
-      }
+      i = readNestedCallout(lines, i).next;
       continue;
     }
     bodyLines.push(line);
@@ -418,7 +470,11 @@ function parseHandsOnBlock(lines: string[]): {
     const ran = toolCalls.filter((c) => !c.isReference).pop();
     (ran?.outputNames ?? looseNames).push(...parseRenameTargets(rawLine));
 
-    const toolMatch = rawLine.match(/\{%\s*tool\s+\[([^\]]+)\]\(([^)]+)\)\s*%\}/);
+    // A tag may lack its closing `%}`. On a numbered line it is still the tool to run; in a
+    // parameter it only says where an input comes from.
+    const toolMatch =
+      rawLine.match(/\{%\s*tool\s+\[([^\]]+)\]\(([^)]+)\)\s*%\}/) ??
+      rawLine.match(/^\s*\d+\.\s.*?\{%\s*tool\s+\[([^\]]+)\]\(([^)]+)\)/);
     if (toolMatch) {
       // `*"Label map"*: output of {% tool [X](id) %}` says where the running tool's input came
       // from. It still opens a step of its own, but that step must not be linked to.

@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import { parseGtnTutorialMarkdown } from "./gtn-parser";
+
+const TS = "toolshed.g2.bx.psu.edu/repos";
+const BWA = `{% tool [Map with BWA-MEM](${TS}/devteam/bwa/bwa_mem/0.7.17.1) %}`;
+const BOWTIE2 = `{% tool [Bowtie2](${TS}/devteam/bowtie2/bowtie2/2.5.5+galaxy0) %}`;
+const FALCO = `{% tool [falco](${TS}/iuc/falco/falco/1.3.2+galaxy0) %}`;
+
+function parse(...lines: string[]) {
+  return parseGtnTutorialMarkdown(`---\ntitle: T\n---\n# Section\n\n${lines.join("\n")}\n`, {
+    topic: "t",
+    tutorial: "u",
+    gtnCommit: "abc",
+  }).steps;
+}
+
+const repos = (steps: ReturnType<typeof parse>) => steps.map((s) => s.toolRepo);
+
+/** A well-formed box, to show that the page is still being read. */
+const FALCO_BOX = [
+  "",
+  "> <hands-on-title>Quality control</hands-on-title>",
+  `> 1. ${FALCO} with the following parameters:`,
+  '>    - *"Disable grouping"*: `No`',
+  "{: .hands_on}",
+];
+
+describe("hands-on box boundaries", () => {
+  it("resumes after a nested comment whose closing line is indented differently", () => {
+    const steps = parse(
+      "> <hands-on-title>Read Mapping</hands-on-title>",
+      `> 1. Use ${BWA} to map the reads:`,
+      '>    - *"Using reference genome"*: `Human: hg19`',
+      ">",
+      ">      > <comment-title>Using the imported sequence</comment-title>",
+      ">      > If you have imported it instead:",
+      '>      >   - *"Using reference genome"*: `From history`',
+      ">     {: .comment}",
+      ">",
+      '>    - *"Single or Paired-end reads"*: `Paired`',
+      ">",
+      `> 2. Use ${BWA} to map the other sample:`,
+      '>    - *"Single or Paired-end reads"*: `Single`',
+      "{: .hands_on}",
+    );
+    expect(steps.map((s) => s.settings.map((x) => x.expectedValue))).toEqual([
+      ["Human: hg19", "Paired"],
+      ["Single"],
+    ]);
+  });
+
+  it("does not turn a tool mentioned in a comment into a step", () => {
+    const steps = parse(
+      "> <hands-on-title>Map</hands-on-title>",
+      `> 1. ${BWA} with the following parameters:`,
+      ">    > <comment-title>Faster</comment-title>",
+      ">    >",
+      `>    > * For large genomes, ${BOWTIE2} is an alternative.`,
+      ">   {: .comment}",
+      "{: .hands_on}",
+    );
+    expect(repos(steps)).toEqual(["bwa"]);
+  });
+
+  it("keeps a question and its solution when the closing line is misindented", () => {
+    const [step] = parse(
+      "> <hands-on-title>Map</hands-on-title>",
+      `> 1. ${BWA} with the following parameters:`,
+      '>    - *"Mode"*: `Simple`',
+      ">",
+      ">    > <question-title></question-title>",
+      ">    >",
+      ">    > How many reads mapped?",
+      ">    >",
+      ">    > > <solution-title></solution-title>",
+      ">    > > 95%",
+      ">    > {: .solution}",
+      ">   {: .question}",
+      ">",
+      '>    - *"Set read groups"*: `No`',
+      "{: .hands_on}",
+    );
+    expect(step.questions).toEqual([{ prompt: "How many reads mapped?", solution: "95%" }]);
+    expect(step.settings.map((s) => s.expectedValue)).toEqual(["Simple", "No"]);
+  });
+
+  it("reads a box closed with a misspelled class", () => {
+    const steps = parse(
+      "    > <hands-on-title>Map</hands-on-title>",
+      "    >",
+      `    > 1. ${BWA} with the following parameters:`,
+      '    >    - *"Mode"*: `Simple`',
+      "    {: .hands-on}",
+    );
+    expect(repos(steps)).toEqual(["bwa"]);
+  });
+
+  it("reads past a stray space before the quote mark", () => {
+    const steps = parse(
+      "> <hands-on-title>Map</hands-on-title>",
+      "> 1. Import the reads",
+      ">",
+      ` > 2. Run ${BWA} with the following parameters`,
+      '>    - *"Mode"*: `Simple`',
+      "{: .hands_on}",
+    );
+    expect(steps.map((s) => [s.toolRepo, s.settings.length])).toEqual([["bwa", 1]]);
+  });
+
+  it("does not lose the rest of the page to a fence closed outside its quote", () => {
+    const steps = parse(
+      "> <comment-title>Dovetailing</comment-title>",
+      "> We will allow dovetailing:",
+      "> ```",
+      "<--------------------Mate 1-----------------------",
+      "AGCTTCAACATCGAATACGCCGCAGGCCCC",
+      "```",
+      "> This is a valid concordant alignment.",
+      "{: .comment}",
+      ...FALCO_BOX,
+    );
+    expect(repos(steps)).toEqual(["falco"]);
+  });
+
+  it("does not read inline code in triple backticks as a fence", () => {
+    const steps = parse(
+      "Models testing the effect of",
+      "```'habitat'``` on a metric.",
+      ...FALCO_BOX,
+    );
+    expect(repos(steps)).toEqual(["falco"]);
+  });
+
+  it("skips boxes that are commented out of the page", () => {
+    const steps = parse(
+      "<!--## Mapping",
+      "",
+      "> <hands-on-title>Map</hands-on-title>",
+      `> 1. ${BWA} with the following parameters:`,
+      "{: .hands-on}",
+      "-->",
+      ...FALCO_BOX,
+    );
+    expect(repos(steps)).toEqual(["falco"]);
+  });
+
+  it("accepts an unclosed tool tag on a numbered step, not in a parameter", () => {
+    const steps = parse(
+      "> <hands-on-title>Map</hands-on-title>",
+      `> 1. ${BWA.replace(" %}", "")} with the following parameters:`,
+      `>    - {% icon param-file %} *"Reads"*: output of ${FALCO.replace(" %}", "")}`,
+      '>    - *"Mode"*: `Simple`',
+      "{: .hands_on}",
+    );
+    expect(steps.map((s) => [s.toolRepo, s.settings.length])).toEqual([["bwa", 1]]);
+  });
+});
