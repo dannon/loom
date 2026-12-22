@@ -810,6 +810,238 @@ describe("checker", () => {
     expect(md).toContain("| unlinked |");
   });
 
+  describe("suggesting links when one tool is used in several steps", () => {
+    const FILTER = "toolshed.g2.bx.psu.edu/repos/iuc/scanpy_filter/scanpy_filter/1.10.2+galaxy3";
+    const filterForm: GalaxyToolInput[] = [
+      { type: "data", name: "adata", label: "Annotated data matrix" },
+      {
+        type: "conditional",
+        name: "method",
+        test_param: {
+          type: "select",
+          name: "method",
+          label: "Method used for filtering",
+          options: [
+            ["Filter cell outliers", "pp.filter_cells", true],
+            ["Filter genes", "pp.filter_genes", false],
+          ],
+        },
+        cases: [
+          {
+            value: "pp.filter_cells",
+            inputs: [{ type: "integer", name: "min", label: "Minimum number" }],
+          },
+          {
+            value: "pp.filter_genes",
+            inputs: [{ type: "integer", name: "min", label: "Minimum number" }],
+          },
+        ],
+      },
+    ];
+
+    const step = (
+      index: number,
+      settings: [string[], string][],
+      upstreamStepIds: string[] = [],
+    ): LessonSpec["steps"][number] => ({
+      id: `step-${index}`,
+      index,
+      section: "Filtering",
+      title: `Filter ${index}`,
+      kind: "tool",
+      toolName: "Scanpy filter",
+      toolId: FILTER,
+      toolRepo: "scanpy_filter",
+      inputs: [],
+      settings: settings.map(([labelPath, expectedValue]) => ({
+        labelPath,
+        expectedValue,
+        importance: "notable",
+      })),
+      upstreamStepIds,
+      outputParser: "generic",
+      questions: [],
+    });
+    const lessonOf = (...steps: LessonSpec["steps"]): LessonSpec => ({ ...baseLesson, steps });
+
+    const METHOD = ["Method used for filtering"];
+    const MINIMUM = ["Method used for filtering", "Minimum number"];
+    const cells = (min: string): [string[], string][] => [
+      [METHOD, "Filter cell outliers"],
+      [MINIMUM, min],
+    ];
+    const genes = (min: string): [string[], string][] => [
+      [METHOD, "Filter genes"],
+      [MINIMUM, min],
+    ];
+
+    /** One output per run, in history order; `from` is the dataset the run used. */
+    const historyOf = (
+      runs: { id: string; method: string; min: string; from?: string }[],
+      withParams = true,
+    ) =>
+      makeMockGalaxyClient({
+        form: filterForm,
+        contents: runs.map((r, i) => ({
+          id: `ds_${r.id}`,
+          hid: i + 2,
+          name: `Scanpy filter on data ${i + 1}`,
+          state: "ok",
+          extension: "h5ad",
+          creating_job: r.id,
+        })),
+        jobs: Object.fromEntries(
+          runs.map((r) => [
+            r.id,
+            {
+              id: r.id,
+              tool_id: FILTER,
+              state: "ok",
+              inputs: { adata: { id: r.from ?? "ds_raw", src: "hda" } },
+            },
+          ]),
+        ),
+        params: withParams
+          ? Object.fromEntries(
+              runs.map((r) => [
+                r.id,
+                {
+                  parameters: [
+                    { text: "Annotated data matrix", depth: 1, value: "1: pbmc3k.h5ad" },
+                    { text: "Method used for filtering", depth: 1, value: r.method },
+                    { text: "Minimum number", depth: 2, value: r.min },
+                  ],
+                },
+              ]),
+            )
+          : {},
+      });
+
+    const linksFor = async (
+      client: GalaxyReadClient,
+      lesson: LessonSpec,
+      existing?: Record<string, string>,
+    ) =>
+      Object.fromEntries(
+        (await suggestStepLinks(client, lesson, "hist_1", existing)).map((s) => [
+          s.stepId,
+          s.datasetId,
+        ]),
+      );
+
+    it("tells runs apart by their settings, even when they were run out of order", async () => {
+      const client = historyOf([
+        { id: "g", method: "pp.filter_genes", min: "3" },
+        { id: "c", method: "pp.filter_cells", min: "200" },
+      ]);
+      expect(await linksFor(client, lessonOf(step(1, cells("200")), step(2, genes("3"))))).toEqual({
+        "step-1": "ds_c",
+        "step-2": "ds_g",
+      });
+    });
+
+    it("links a run with a wrong setting to the step nothing else fits, and says so", async () => {
+      const client = historyOf([
+        { id: "wrong", method: "pp.filter_cells", min: "999" },
+        { id: "g", method: "pp.filter_genes", min: "3" },
+      ]);
+      const suggestions = await suggestStepLinks(
+        client,
+        lessonOf(step(1, cells("200")), step(2, genes("3"))),
+        "hist_1",
+      );
+      expect(suggestions.map((s) => [s.stepId, s.datasetId])).toEqual([
+        ["step-1", "ds_wrong"],
+        ["step-2", "ds_g"],
+      ]);
+      expect(suggestions[0].reason).toContain("settings that differ: 1");
+      expect(suggestions[1].reason).not.toContain("differ");
+    });
+
+    it("prefers the retry that fixed a mistake, and the newest of equal retries", async () => {
+      const lesson = lessonOf(step(1, cells("200")));
+      const fixedThenBroken = historyOf([
+        { id: "good", method: "pp.filter_cells", min: "200" },
+        { id: "bad", method: "pp.filter_cells", min: "20" },
+      ]);
+      expect(await linksFor(fixedThenBroken, lesson)).toEqual({ "step-1": "ds_good" });
+      const same = historyOf([
+        { id: "old", method: "pp.filter_cells", min: "200" },
+        { id: "new", method: "pp.filter_cells", min: "200" },
+      ]);
+      expect(await linksFor(same, lesson)).toEqual({ "step-1": "ds_new" });
+    });
+
+    it("uses history order only when settings are identical or unreadable", async () => {
+      const lesson = lessonOf(step(1, cells("200")), step(2, cells("200")));
+      const runs = [
+        { id: "first", method: "pp.filter_cells", min: "200" },
+        { id: "second", method: "pp.filter_cells", min: "200" },
+      ];
+      const inOrder = { "step-1": "ds_first", "step-2": "ds_second" };
+      expect(await linksFor(historyOf(runs), lesson)).toEqual(inOrder);
+      expect(await linksFor(historyOf(runs, false), lesson)).toEqual(inOrder);
+    });
+
+    it("follows lineage from an upstream step suggested in the same pass", async () => {
+      // Steps 2 and 3 have the same settings; only what they were run on differs.
+      const lesson = lessonOf(
+        step(1, genes("3")),
+        step(2, cells("200"), ["step-1"]),
+        step(3, cells("200")),
+      );
+      const client = historyOf([
+        { id: "g", method: "pp.filter_genes", min: "3" },
+        { id: "onRaw", method: "pp.filter_cells", min: "200" },
+        { id: "onGenes", method: "pp.filter_cells", min: "200", from: "ds_g" },
+      ]);
+      expect(await linksFor(client, lesson)).toEqual({
+        "step-1": "ds_g",
+        "step-2": "ds_onGenes",
+        "step-3": "ds_onRaw",
+      });
+    });
+
+    it.each([
+      { producer: FILTER, confidence: "high", what: "another output of the linked run" },
+      { producer: "__DATA_FETCH__", confidence: "medium", what: "another file of one upload" },
+    ])("treats $what as $confidence confidence", async ({ producer, confidence }) => {
+      const client = historyOf([
+        { id: "c", method: "pp.filter_cells", min: "200", from: "ds_sibling" },
+      ]);
+      const contents = await client.getHistoryContents("hist_1");
+      const jobs = await client.listJobs("hist_1");
+      const output = { state: "ok", extension: "h5ad", creating_job: "j_up" };
+      client.getHistoryContents = async () => [
+        { id: "ds_linked", hid: 0, name: "pbmc3k.h5ad", ...output },
+        { id: "ds_sibling", hid: 1, name: "pbmc10k.h5ad", ...output },
+        ...contents,
+      ];
+      client.listJobs = async () => [{ id: "j_up", tool_id: producer, state: "ok" }, ...jobs];
+
+      const suggestions = await suggestStepLinks(
+        client,
+        lessonOf(step(1, genes("3")), step(2, cells("200"), ["step-1"])),
+        "hist_1",
+        { "step-1": "ds_linked" },
+      );
+      expect(suggestions).toMatchObject([{ stepId: "step-2", datasetId: "ds_c", confidence }]);
+    });
+
+    it("never offers one run for two steps, or a run the learner already linked", async () => {
+      const lesson = lessonOf(step(1, cells("200")), step(2, genes("3")));
+      const client = historyOf([{ id: "g", method: "pp.filter_genes", min: "3" }]);
+      expect(await linksFor(client, lesson)).toEqual({ "step-2": "ds_g" });
+      expect(await linksFor(client, lesson, { "step-2": "ds_g" })).toEqual({});
+    });
+
+    it("does not read parameters when only one run could be meant", async () => {
+      const client = historyOf([{ id: "c", method: "pp.filter_cells", min: "200" }]);
+      expect(await linksFor(client, lessonOf(step(1, cells("200"))))).toEqual({ "step-1": "ds_c" });
+      expect(client.getJobParametersDisplay).not.toHaveBeenCalled();
+    });
+  });
+
   it("rejects unfinished jobs, ambiguous R1/R2 leaves, substring traps, and uncheckable required settings", async () => {
     const cutadaptStep = baseLesson.steps.find((s) => s.toolRepo === "cutadapt")!;
     const strictLesson: LessonSpec = {

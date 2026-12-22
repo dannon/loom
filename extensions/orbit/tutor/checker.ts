@@ -9,6 +9,7 @@
 
 import { parseToolId } from "./gtn-parser";
 import { parseStepOutput, summarizeMetrics } from "./parsers";
+import { assignRuns } from "./run-assignment";
 import { alignRowsToForm, compareWithForm, type FormMatch } from "./tool-form";
 import type {
   CondensedHistoryRow,
@@ -428,6 +429,23 @@ async function fetchToolForm(
   }
 }
 
+function gradeSettings(
+  settings: LessonSetting[],
+  flattened: FlattenedParameter[],
+): CriterionVerdict[] {
+  const pathKey = (s: LessonSetting) => s.labelPath.join(" > ");
+  return settings.map((setting, i) => {
+    const samePath = (s: LessonSetting) => pathKey(s) === pathKey(setting);
+    return matchSetting(setting, flattened, {
+      requireForm: true,
+      occurrence: {
+        index: settings.slice(0, i).filter(samePath).length,
+        total: settings.filter(samePath).length,
+      },
+    });
+  });
+}
+
 /**
  * Deterministically check a learner's linked dataset against one step of a
  * `LessonSpec`. Never uses an LLM.
@@ -615,19 +633,7 @@ export async function checkLessonStep(
     } else {
       const form = await fetchToolForm(client, job);
       const flattened = buildParameterPaths(display.parameters, form?.inputs);
-      const pathKey = (s: LessonSetting) => s.labelPath.join(" > ");
-      for (const [i, setting] of activeSettings.entries()) {
-        const samePath = (s: LessonSetting) => pathKey(s) === pathKey(setting);
-        criteria.push(
-          matchSetting(setting, flattened, {
-            requireForm: true,
-            occurrence: {
-              index: activeSettings.slice(0, i).filter(samePath).length,
-              total: activeSettings.filter(samePath).length,
-            },
-          }),
-        );
-      }
+      criteria.push(...gradeSettings(activeSettings, flattened));
     }
   }
 
@@ -737,9 +743,68 @@ export async function checkLessonStep(
   };
 }
 
+/** Lowercased repo and tool names whose jobs can satisfy this step. */
+function acceptedTools(step: LessonStep): Set<string> {
+  const parsed = step.toolId ? parseToolId(step.toolId) : undefined;
+  return new Set(
+    [step.toolRepo, parsed?.repo, parsed?.tool, ...(step.allowedAlternativeRepos ?? [])]
+      .filter((r): r is string => Boolean(r))
+      .map((r) => r.toLowerCase()),
+  );
+}
+
+function isUploadTool(toolId: string): boolean {
+  return /upload|__data_fetch__/i.test(toolId);
+}
+
+interface CandidateRun {
+  job: GalaxyJobSummary;
+  /** Usable outputs, oldest first. */
+  datasets: GalaxyHistoryItem[];
+  accepts: (step: LessonStep) => boolean;
+}
+
+const PARAMETER_FETCH_BATCH = 8;
+
+/** Display rows of each job, read with its tool form. Jobs we cannot read are left out. */
+async function fetchRunParameters(
+  client: GalaxyReadClient,
+  jobs: GalaxyJobSummary[],
+): Promise<Map<string, FlattenedParameter[]>> {
+  const forms = new Map<string, Promise<GalaxyToolForm | null>>();
+  const results = new Map<string, FlattenedParameter[]>();
+  const read = async (job: GalaxyJobSummary) => {
+    const display = await client.getJobParametersDisplay(job.id).catch(() => null);
+    if (!display) return;
+    const formKey = `${job.tool_id} ${job.tool_version ?? ""}`;
+    if (!forms.has(formKey)) forms.set(formKey, fetchToolForm(client, job));
+    const form = await forms.get(formKey);
+    results.set(job.id, buildParameterPaths(display.parameters, form?.inputs));
+  };
+  // A long history can hold hundreds of runs; do not ask Galaxy for all of them at once.
+  for (let i = 0; i < jobs.length; i += PARAMETER_FETCH_BATCH) {
+    await Promise.all(jobs.slice(i, i + PARAMETER_FETCH_BATCH).map(read));
+  }
+  return results;
+}
+
+// A confirmed difference outweighs lineage: tutorials name the tool an input came from
+// more reliably than which run of it.
+const RUN_SCORE = {
+  matched: 2,
+  differs: -4,
+  unconfirmed: -1,
+  confirmedUpstream: 3,
+  suggestedUpstream: 1,
+};
+
 /**
  * Propose step-to-dataset links on a messy history (retries, detours, out-of-order
  * runs). Suggestions are never auto-applied; learners confirm them in the checklist.
+ *
+ * Runs of one tool are told apart by their settings, then by which upstream outputs
+ * they used, then by order. Settings only rank runs: a lone run with wrong settings is
+ * still suggested, because the learner needs it linked to be told what differs.
  */
 export async function suggestStepLinks(
   client: GalaxyReadClient,
@@ -752,113 +817,168 @@ export async function suggestStepLinks(
     client.listJobs(historyId),
   ]);
 
-  const activeDatasets = contents.filter(
-    (item) =>
-      !item.deleted &&
-      !item.purged &&
-      item.visible !== false &&
-      item.state === "ok" &&
-      item.history_content_type !== "dataset_collection",
-  );
+  const activeDatasets = contents
+    .filter(
+      (item) =>
+        !item.deleted &&
+        !item.purged &&
+        item.visible !== false &&
+        item.state === "ok" &&
+        item.history_content_type !== "dataset_collection",
+    )
+    .sort((a, b) => a.hid - b.hid);
 
   const jobsById = new Map<string, GalaxyJobSummary>(jobs.map((j) => [j.id, j]));
-  const suggestions: SuggestedLink[] = [];
+  const suggestions = new Map<string, SuggestedLink>();
 
+  // Prefer the earliest uploaded dataset (lowest HID) for upload steps.
   for (const step of lesson.steps) {
-    if (existingLinks[step.id]) continue;
-
-    if (step.kind === "upload") {
-      const candidates = activeDatasets.filter((ds) => {
-        const job = ds.creating_job ? jobsById.get(ds.creating_job) : undefined;
-        const toolLower = (job?.tool_id ?? "").toLowerCase();
-        const isUploadJob =
-          !job || toolLower.includes("upload") || toolLower.includes("__data_fetch__");
-        if (!isUploadJob) return false;
-        if (!step.expectedFormats || step.expectedFormats.length === 0) return true;
-        const ext = (ds.extension ?? "").toLowerCase();
-        return step.expectedFormats.some((f) => f.toLowerCase() === ext);
-      });
-      // Prefer earliest non-deleted uploaded dataset (lowest HID) for upload steps.
-      const chosen = candidates.sort((a, b) => a.hid - b.hid)[0];
-      if (chosen) {
-        suggestions.push({
-          stepId: step.id,
-          stepTitle: step.title,
-          datasetId: chosen.id,
-          datasetHid: chosen.hid,
-          datasetName: chosen.name,
-          confidence: "medium",
-          reason: `Matches expected format (${chosen.extension ?? "unknown"}) at HID ${chosen.hid}.`,
-        });
-      }
-      continue;
-    }
-
-    const fallbackParsed = step.toolId ? parseToolId(step.toolId) : undefined;
-    const expectedRepos = new Set(
-      [
-        step.toolRepo,
-        fallbackParsed?.repo,
-        fallbackParsed?.tool,
-        ...(step.allowedAlternativeRepos ?? []),
-      ]
-        .filter((r): r is string => Boolean(r))
-        .map((r) => r.toLowerCase()),
-    );
-    if (expectedRepos.size === 0) continue;
-
-    const scored: {
-      ds: GalaxyHistoryItem;
-      job: GalaxyJobSummary;
-      score: number;
-      reason: string;
-    }[] = [];
-    for (const ds of activeDatasets) {
+    if (step.kind !== "upload" || existingLinks[step.id]) continue;
+    const chosen = activeDatasets.find((ds) => {
       const job = ds.creating_job ? jobsById.get(ds.creating_job) : undefined;
-      if (!job || job.state !== "ok") continue;
-      const parsed = parseToolId(job.tool_id);
-      if (!expectedRepos.has(parsed.repo) && !expectedRepos.has(parsed.tool)) continue;
-
-      let score = 10;
-      const reasons = [`Created by ${parsed.tool || parsed.repo}`];
-
-      // Lineage bonus if the job used a dataset already linked to an upstream step.
-      const inputIds = collectJobInputDatasetIds(job);
-      const linkedUpstreamMatch = step.upstreamStepIds.some(
-        (upId) => existingLinks[upId] && inputIds.has(existingLinks[upId]),
-      );
-      if (linkedUpstreamMatch) {
-        score += 10;
-        reasons.push("uses linked upstream dataset");
-      }
-
-      // Prefer non-HTML text/report outputs when a text parser is configured.
-      if (step.outputParser !== "generic" && (ds.extension ?? "").toLowerCase() !== "html") {
-        score += 3;
-      }
-
-      // Tie-break by newest HID (most recent retry).
-      scored.push({ ds, job, score, reason: reasons.join("; ") });
-    }
-
-    scored.sort((a, b) => b.score - a.score || b.ds.hid - a.ds.hid);
-    const best = scored[0];
-    if (best) {
-      suggestions.push({
+      if (job && !isUploadTool(job.tool_id)) return false;
+      if (!step.expectedFormats || step.expectedFormats.length === 0) return true;
+      const ext = (ds.extension ?? "").toLowerCase();
+      return step.expectedFormats.some((f) => f.toLowerCase() === ext);
+    });
+    if (chosen) {
+      suggestions.set(step.id, {
         stepId: step.id,
         stepTitle: step.title,
-        datasetId: best.ds.id,
-        datasetHid: best.ds.hid,
-        datasetName: best.ds.name,
-        jobId: best.job.id,
-        toolId: best.job.tool_id,
-        confidence: best.score >= 20 ? "high" : "medium",
-        reason: `${best.reason} (HID ${best.ds.hid}).`,
+        datasetId: chosen.id,
+        datasetHid: chosen.hid,
+        datasetName: chosen.name,
+        confidence: "medium",
+        reason: `Matches expected format (${chosen.extension ?? "unknown"}) at HID ${chosen.hid}.`,
       });
     }
   }
 
-  return suggestions;
+  const creatingJob = new Map<string, string>();
+  for (const item of contents) {
+    if (item.creating_job && item.history_content_type !== "dataset_collection") {
+      creatingJob.set(item.id, item.creating_job);
+    }
+  }
+  const linkedIds = new Set(Object.values(existingLinks));
+  const linkedJobs = new Set([...linkedIds].map((id) => creatingJob.get(id)));
+
+  const steps = lesson.steps.filter((s) => s.kind !== "upload" && !existingLinks[s.id]);
+  const runsByJob = new Map<string, CandidateRun>();
+  for (const ds of activeDatasets) {
+    const job = ds.creating_job ? jobsById.get(ds.creating_job) : undefined;
+    if (!job || job.state !== "ok" || linkedJobs.has(job.id)) continue;
+    const run = runsByJob.get(job.id);
+    if (run) {
+      run.datasets.push(ds);
+      continue;
+    }
+    const { repo, tool } = parseToolId(job.tool_id);
+    runsByJob.set(job.id, {
+      job,
+      datasets: [ds],
+      accepts: (step) => {
+        const accepted = acceptedTools(step);
+        return accepted.has(repo) || accepted.has(tool);
+      },
+    });
+  }
+  const runs = [...runsByJob.values()];
+  const candidates = steps.map((step) => runs.map((run) => run.accepts(step)));
+
+  // Settings are only worth fetching for runs that something else competes with.
+  const isContested = (r: number) => {
+    const wanting = candidates.filter((row) => row[r]);
+    return wanting.length > 1 || wanting.some((row) => row.filter(Boolean).length > 1);
+  };
+  const parameters = await fetchRunParameters(
+    client,
+    runs.filter((_, r) => isContested(r)).map((run) => run.job),
+  );
+  const grades = steps.map((step, s) => {
+    const active = step.settings.filter((setting) => setting.importance !== "ignore");
+    return runs.map((run, r) => {
+      const flattened = parameters.get(run.job.id);
+      const criteria = candidates[s][r] && flattened ? gradeSettings(active, flattened) : [];
+      return {
+        matched: criteria.filter((c) => c.status === "matched").length,
+        differs: criteria.filter((c) => c.status === "differs").length,
+        unconfirmed: criteria.filter((c) => c.status === "not_checkable" && c.actual !== undefined)
+          .length,
+      };
+    });
+  });
+
+  const inputIds = runs.map((run) => collectJobInputDatasetIds(run.job));
+  const usesDataset = (r: number, datasetId: string | undefined): boolean => {
+    if (!datasetId) return false;
+    if (inputIds[r].has(datasetId)) return true;
+    // The linked dataset may be a sibling (a report) of the output that was used.
+    const producer = jobsById.get(creatingJob.get(datasetId) ?? "");
+    // Files fetched by one upload job are unrelated, so there only the exact file counts.
+    if (!producer || isUploadTool(producer.tool_id)) return false;
+    return [...inputIds[r]].some((id) => creatingJob.get(id) === producer.id);
+  };
+
+  const assign = () =>
+    assignRuns(steps.length, runs.length, (s, r) => {
+      if (!candidates[s][r]) return null;
+      const grade = grades[s][r];
+      let score =
+        grade.matched * RUN_SCORE.matched +
+        grade.differs * RUN_SCORE.differs +
+        grade.unconfirmed * RUN_SCORE.unconfirmed;
+      for (const id of steps[s].upstreamStepIds) {
+        if (usesDataset(r, existingLinks[id])) score += RUN_SCORE.confirmedUpstream;
+        else if (usesDataset(r, suggestions.get(id)?.datasetId)) {
+          score += RUN_SCORE.suggestedUpstream;
+        }
+      }
+      return score;
+    });
+
+  const suggestRun = (step: LessonStep, s: number, r: number): SuggestedLink => {
+    const { job, datasets } = runs[r];
+    // Prefer non-HTML text/report outputs when a text parser is configured.
+    const readable = datasets.filter((ds) => (ds.extension ?? "").toLowerCase() !== "html");
+    const usable = step.outputParser !== "generic" && readable.length > 0 ? readable : datasets;
+    const ds = usable[usable.length - 1];
+    const parsed = parseToolId(job.tool_id);
+    const { matched, differs } = grades[s][r];
+    const reasons = [`Created by ${parsed.tool || parsed.repo}`];
+    const usesLinked = step.upstreamStepIds.some((id) => usesDataset(r, existingLinks[id]));
+    if (usesLinked) reasons.push("uses linked upstream dataset");
+    if (matched > 0) reasons.push(`settings matching the tutorial: ${matched}`);
+    if (differs > 0) reasons.push(`settings that differ: ${differs}`);
+    return {
+      stepId: step.id,
+      stepTitle: step.title,
+      datasetId: ds.id,
+      datasetHid: ds.hid,
+      datasetName: ds.name,
+      jobId: job.id,
+      toolId: job.tool_id,
+      confidence: usesLinked ? "high" : "medium",
+      reason: `${reasons.join("; ")} (HID ${ds.hid}).`,
+    };
+  };
+
+  // Which upstream run a step used is only known once that upstream step has a run, so
+  // repeat with the previous round's suggestions. The cap covers rounds that alternate.
+  let previous = "";
+  for (let round = 0; round < 4; round++) {
+    const assigned = assign();
+    const current = JSON.stringify([...assigned].sort(([a], [b]) => a - b));
+    if (current === previous) break;
+    previous = current;
+    for (const [s, step] of steps.entries()) {
+      const r = assigned.get(s);
+      if (r === undefined) suggestions.delete(step.id);
+      else suggestions.set(step.id, suggestRun(step, s, r));
+    }
+  }
+
+  return lesson.steps.flatMap((step) => suggestions.get(step.id) ?? []);
 }
 
 /**
