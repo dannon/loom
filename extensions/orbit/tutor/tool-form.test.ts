@@ -59,6 +59,28 @@ describe("alignRowsToForm", () => {
     expect([...matches.keys()]).toEqual([1, 2]);
   });
 
+  it("follows the branch whose case value matches in upper and lower case", () => {
+    const minLength = { type: "integer", name: "len", label: "Minimum length" };
+    const matches = alignRowsToForm(
+      [
+        { text: "PolyG tail trimming", depth: 1, value: "-G" },
+        { text: "Tail base", depth: 2, value: "G" },
+      ],
+      [
+        {
+          type: "conditional",
+          name: "polyg",
+          test_param: { type: "select", name: "sel", label: "PolyG tail trimming" },
+          cases: [
+            { value: "-g", inputs: [minLength] },
+            { value: "-G", inputs: [{ type: "text", name: "base", label: "Tail base" }] },
+          ],
+        },
+      ],
+    );
+    expect(matches.get(1)?.input.name).toBe("base");
+  });
+
   it("uses repeat numbers and order to pick the right instance", () => {
     const flat = buildParameterPaths(rows, form);
     expect(matchSetting(setting(["2: Check", "Find Regex"], "c"), flat).status).toBe("matched");
@@ -130,6 +152,33 @@ describe("compareWithForm", () => {
     expect(compareWithForm("separated", "T", input)).toBe(true);
     expect(compareWithForm("Count", "r", input)).toBeNull();
     expect(compareWithForm("Renamed option", "r", input)).toBeNull();
+  });
+
+  it("reads case values that are empty or flags differing only in case", () => {
+    const polyG = select(
+      ["Automatic trimming for Illumina NextSeq/NovaSeq data", ""],
+      ["Force polyG tail trimming", "-g"],
+      ["Disable polyG tail trimming", "-G"],
+    );
+    expect(compareWithForm("Disable polyG tail trimming", "-G", polyG)).toBe(true);
+    expect(compareWithForm("Disable polyG tail trimming", "-g", polyG)).toBe(false);
+    expect(compareWithForm("Disable polyG tail trimming", "", polyG)).toBe(false);
+
+    const sortKey = select(["coordinate", ""], ["name (-n)", "-n"]);
+    expect(compareWithForm("coordinate", "", sortKey)).toBe(true);
+    expect(compareWithForm("name (-n)", "", sortKey)).toBe(false);
+    expect(compareWithForm("Sort order", "", sortKey)).toBeNull();
+    // Without an empty option, an empty value says nothing.
+    expect(compareWithForm("Paired", "", select(["Paired", "p"], ["Single", "s"]))).toBeNull();
+  });
+
+  it("compares colours by their code, and leaves colour names open", () => {
+    const color = { type: "color" };
+    // The parser drops the underscore of the color_picker tag.
+    expect(compareWithForm("{% colorpicker #FF0000 %} (red)", "#ff0000", color)).toBe(true);
+    expect(compareWithForm("{% colorpicker #ff0000 %} (red)", "#0000ff", color)).toBe(false);
+    expect(compareWithForm("{% colorpicker rgb(84,141,212) %}", "#548dd4", color)).toBe(true);
+    expect(compareWithForm("{% colorpicker black %}", "#000000", color)).toBeNull();
   });
 
   it("splits several choices even when a label contains a comma", () => {

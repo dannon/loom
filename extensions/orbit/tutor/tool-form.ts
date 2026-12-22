@@ -99,9 +99,11 @@ export function alignRowsToForm(
       } else if (input.type === "conditional" && input.test_param) {
         matches.set(pos, { input: input.test_param, parents });
         pos++;
-        const active = input.cases?.find(
-          (c) => collapse(String(c.value)) === collapse(String(row.value)),
-        );
+        const shown = String(row.value);
+        // Case values can be flags that differ only in case, such as "-g" and "-G".
+        const active =
+          input.cases?.find((c) => String(c.value) === shown) ??
+          input.cases?.find((c) => collapse(String(c.value)) === collapse(shown));
         walk(
           active?.inputs ?? [],
           depth + 1,
@@ -153,6 +155,9 @@ function resolveOption(text: string, options: { label: string; value: string }[]
     const values = new Set(hits.map((h) => h.value));
     return values.size === 1 ? [...values][0] : null;
   };
+  // Option values can be flags that differ only in case, such as "-g" and "-G".
+  const exact = options.filter((o) => [o.label, o.value].includes(text.trim()));
+  if (exact.length > 0) return only(exact);
   const byLabel = options.filter((o) => strip(o.label) === wanted);
   const byValue = options.filter((o) => strip(o.value) === wanted);
   if (byLabel.length > 0 && byValue.length > 0) return only([...byLabel, ...byValue]);
@@ -214,6 +219,19 @@ function parseColumns(text: string): Set<string> | null {
   return columns.every((c) => c !== undefined) ? new Set(columns as string[]) : null;
 }
 
+/** The one colour a text gives as `#rrggbb` or `rgb(r,g,b)`, or null. Names are not looked up. */
+function parseColor(text: string): string | null {
+  const hex = [...text.matchAll(/#([\da-f]{6})(?![\da-f])/gi)].map((m) => m[1].toLowerCase());
+  const rgb = [...text.matchAll(/\brgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/gi)].map((m) =>
+    m
+      .slice(1)
+      .map((n) => Number(n).toString(16).padStart(2, "0"))
+      .join(""),
+  );
+  const colors = new Set([...hex, ...rgb]);
+  return colors.size === 1 ? [...colors][0] : null;
+}
+
 const NUMBER = /^-?\d+(?:\.\d+)?$/;
 const UNSET = /^(?:empty|nothing(?: selected)?|(?:leave|keep)(?: \w+){0,2} (?:empty|blank))\.?$/i;
 const DEFAULT = /^(?:(?:leave|keep|use)\b.*\bdefaults?\b.*|defaults?(?: (?:values?|settings?))?)$/i;
@@ -246,6 +264,11 @@ export function compareWithForm(
       const got = parseColumns(actual);
       return want && got ? sameSet(want, got) : null;
     }
+    case "color": {
+      const want = parseColor(expected);
+      const got = parseColor(actual);
+      return want && got ? want === got : null;
+    }
     case "text":
       if (DEFAULT.test(expected.trim())) return null;
       // Several quoted values are joined with commas by the parser, but typed on separate lines.
@@ -258,7 +281,11 @@ export function compareWithForm(
       const want = resolveSelection(expected, ", ", options);
       if (!want) return null;
       if (UNSET.test(actual.trim())) return false;
-      const got = resolveSelection(actual, "\n", options);
+      // A conditional shows its case value, and for many tools the default case is "".
+      const got =
+        actual === "" && options.some((o) => o.value === "")
+          ? new Set([""])
+          : resolveSelection(actual, "\n", options);
       return got ? sameSet(want, got) : null;
     }
   }
