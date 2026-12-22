@@ -46,16 +46,20 @@ export interface FlattenedParameter {
 
 /**
  * Normalize a single tool-form label segment: strip repeat numbering prefixes
- * like `"1: 3' (End) Adapters"`, strip trailing colons/question marks, collapse
- * whitespace, and lowercase.
+ * like `"1: 3' (End) Adapters"`, strip markup, outer quotes and trailing
+ * colons/question marks, collapse whitespace, and lowercase.
  */
 export function normalizeLabelSegment(label: string): string {
-  return label
-    .replace(/^\d+\s*:\s*/, "")
-    .replace(/[?:]+$/, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+  return (
+    label
+      .replace(/^\d+\s*:\s*/, "")
+      // Lessons lose this markup and a closing quote ("default is 'resfinder") when parsed.
+      .replace(/[`*]/g, "")
+      .replace(/^["']+|["'?:]+$/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase()
+  );
 }
 
 function formatDisplayValue(value: unknown): string | null {
@@ -165,18 +169,39 @@ function valuesMatch(expected: string, actual: string): boolean {
   return false;
 }
 
+interface Heading {
+  name: string;
+  /** The repeat block it names, as in "2: Replacement". */
+  instance?: number;
+}
+
+/**
+ * The headings a tutorial puts above a setting. One repeat block is written in several ways:
+ * `In "Replacement"` around `In "1: Replacement"`, `"1. Replacement"`, or `"Insert Replacement"`.
+ */
+function headingsAbove(labelPath: string[]): Heading[] {
+  const headings: Heading[] = [];
+  for (const label of labelPath.slice(0, -1)) {
+    const [, number, text] = label.match(/^\s*(?:(\d+)\s*[:.]\s*(?=\D))?(.*)$/s) ?? [];
+    const name = normalizeLabelSegment((text ?? label).replace(/^\s*\+?\s*insert\s+/i, ""));
+    const outer = headings[headings.length - 1];
+    // The outer heading names the same repeat; only the inner one says which block.
+    if (number && outer?.name === name && outer.instance === undefined) headings.pop();
+    headings.push({ name, instance: number ? Number(number) : undefined });
+  }
+  return headings;
+}
+
 /** How many of the tutorial's enclosing headings the form confirms, in order. */
-function countConfirmedParents(labelPath: string[], form: FormMatch): number {
+function countConfirmedParents(headings: Heading[], form: FormMatch): number {
   let from = 0;
   let confirmed = 0;
-  for (const label of labelPath.slice(0, -1)) {
-    const number = label.match(/^(\d+)\s*:/)?.[1];
-    const wanted = normalizeLabelSegment(label.replace(/^\s*\+?\s*insert\s+/i, ""));
+  for (const { name: wanted, instance } of headings) {
     const at = form.parents.findIndex(
       (parent, i) =>
         i >= from &&
         parent.names.some((name) => normalizeLabelSegment(name) === wanted) &&
-        (!number || !parent.instance || Number(number) === parent.instance),
+        (!instance || !parent.instance || instance === parent.instance),
     );
     if (at === -1) continue;
     from = at + 1;
@@ -187,8 +212,10 @@ function countConfirmedParents(labelPath: string[], form: FormMatch): number {
 
 function findCandidates(
   setting: LessonSetting,
-  withValues: FlattenedParameter[],
+  flattened: FlattenedParameter[],
+  ignoreNumbers = false,
 ): FlattenedParameter[] {
+  const withValues = flattened.filter((p) => p.displayValue !== null && !p.raw.error);
   const targetPath = setting.labelPath.map(normalizeLabelSegment);
   const targetLeaf = targetPath[targetPath.length - 1];
   const leafHits = withValues.filter(
@@ -196,7 +223,10 @@ function findCandidates(
   );
 
   if (leafHits.length > 0 && leafHits.every((p) => p.form)) {
-    const scores = leafHits.map((p) => countConfirmedParents(setting.labelPath, p.form!));
+    const headings = headingsAbove(setting.labelPath).map((h) =>
+      ignoreNumbers ? { name: h.name } : h,
+    );
+    const scores = leafHits.map((p) => countConfirmedParents(headings, p.form!));
     const best = Math.max(...scores);
     return leafHits.filter((_, i) => scores[i] === best);
   }
@@ -230,9 +260,13 @@ function isPlainlyDifferent(expected: string, actual: string): boolean {
 export interface MatchSettingOptions {
   /** Report a mismatch the tool form cannot confirm as `not_checkable`. */
   requireForm?: boolean;
-  /** Position among lesson settings with the same label path (repeat blocks). */
+  /** Position among the lesson's settings for the same parameter (repeat blocks). */
   occurrence?: { index: number; total: number };
+  /** Go by that position even where the tutorial numbers its blocks. */
+  ignoreNumbers?: boolean;
 }
+
+const DATASET_INPUT_NOTE = "This is a dataset input, so its value is not graded.";
 
 /**
  * Match a reviewed `LessonSetting` against the flattened `parameters_display`
@@ -256,18 +290,13 @@ export function matchSetting(
     label: setting.labelPath.join(" > "),
     expected: setting.expectedValue,
   };
-  let candidates = findCandidates(
-    setting,
-    flattened.filter((p) => p.displayValue !== null && !p.raw.error),
-  );
+  let candidates = findCandidates(setting, flattened, options.ignoreNumbers);
   const { occurrence } = options;
-  if (
-    occurrence &&
-    occurrence.total > 1 &&
-    candidates.length === occurrence.total &&
-    candidates.every((p) => p.form)
-  ) {
-    candidates = [candidates[occurrence.index]];
+  if (occurrence && occurrence.total > 1 && candidates.length > 1) {
+    const blocks = findCandidates(setting, flattened, true);
+    if (blocks.length === occurrence.total && blocks.every((p) => p.form)) {
+      candidates = [blocks[occurrence.index]];
+    }
   }
 
   if (candidates.length === 0) {
@@ -282,7 +311,7 @@ export function matchSetting(
     return {
       ...base,
       status: "not_checkable",
-      note: "This is a dataset input, so its value is not graded.",
+      note: DATASET_INPUT_NOTE,
     };
   }
 
@@ -429,21 +458,64 @@ async function fetchToolForm(
   }
 }
 
+/** Whether each value the tutorial gives for a repeated setting is in some block of its own. */
+function valuesInOtherBlocks(settings: LessonSetting[], flattened: FlattenedParameter[]): boolean {
+  const rows = findCandidates(settings[0], flattened, true);
+  return settings.every(({ expectedValue }) => {
+    const at = rows.findIndex(
+      (p) => p.form && compareWithForm(expectedValue, p.displayValue ?? "", p.form.input),
+    );
+    if (at !== -1) rows.splice(at, 1);
+    return at !== -1;
+  });
+}
+
 function gradeSettings(
   settings: LessonSetting[],
   flattened: FlattenedParameter[],
 ): CriterionVerdict[] {
-  const pathKey = (s: LessonSetting) => s.labelPath.join(" > ");
-  return settings.map((setting, i) => {
-    const samePath = (s: LessonSetting) => pathKey(s) === pathKey(setting);
-    return matchSetting(setting, flattened, {
-      requireForm: true,
-      occurrence: {
-        index: settings.slice(0, i).filter(samePath).length,
-        total: settings.filter(samePath).length,
-      },
-    });
+  const groups = new Map<string, number[]>();
+  settings.forEach(({ labelPath }, i) => {
+    const names = headingsAbove(labelPath).map((h) => h.name);
+    const key = JSON.stringify([...names, normalizeLabelSegment(labelPath[labelPath.length - 1])]);
+    groups.set(key, [...(groups.get(key) ?? []), i]);
   });
+
+  const verdicts: CriterionVerdict[] = [];
+  for (const group of groups.values()) {
+    // Numbers that repeat (copied blocks) or are partly missing cannot say which block is meant.
+    const numbers = group.map((i) =>
+      JSON.stringify(headingsAbove(settings[i].labelPath).map((h) => h.instance)),
+    );
+    const byNumber =
+      new Set(numbers).size === group.length &&
+      group.every((i) => headingsAbove(settings[i].labelPath).some((h) => h.instance));
+    group.forEach((i, index) => {
+      verdicts[i] = matchSetting(settings[i], flattened, {
+        requireForm: true,
+        occurrence: { index, total: group.length },
+        ignoreNumbers: group.length > 1 && !byNumber,
+      });
+    });
+    // Adding the same blocks in another order is often fine, so do not call it a mistake. The
+    // tutorial may give the setting for only some of the blocks.
+    if (
+      group.some((i) => verdicts[i].status === "differs") &&
+      valuesInOtherBlocks(
+        group.map((i) => settings[i]),
+        flattened,
+      )
+    ) {
+      for (const i of group.filter((g) => verdicts[g].status === "differs")) {
+        verdicts[i] = {
+          ...verdicts[i],
+          status: "not_checkable",
+          note: "The tutorial's value is in the job, but in a different block; the blocks may be in another order.",
+        };
+      }
+    }
+  }
+  return verdicts;
 }
 
 /**
@@ -696,7 +768,7 @@ export async function checkLessonStep(
 
   // Compute overall status:
   // - Any tool or setting difference -> differs
-  // - Any required setting uncheckable (or all active settings uncheckable) -> not_checkable
+  // - Any required setting uncheckable (or all gradable settings uncheckable) -> not_checkable
   // - Any mismatch seen but not confirmed -> not_checkable, so a possible mistake never passes
   // - Otherwise matched if any criterion matched.
   const settingCriteria = criteria.filter((c) => c.kind === "setting");
@@ -709,8 +781,11 @@ export async function checkLessonStep(
   const hasUncheckableRequired = settingCriteria.some(
     (c) => c.status === "not_checkable" && requiredLabels.has(c.label),
   );
+  // Tutorials often list a dataset among the settings. A step with nothing else to grade is
+  // judged by its tool, like a step without settings.
+  const gradable = settingCriteria.filter((c) => c.note !== DATASET_INPUT_NOTE);
   const allSettingsUncheckable =
-    settingCriteria.length > 0 && settingCriteria.every((c) => c.status === "not_checkable");
+    gradable.length > 0 && gradable.every((c) => c.status === "not_checkable");
   const hasUnconfirmedMismatch = settingCriteria.some(
     (c) => c.status === "not_checkable" && c.actual !== undefined,
   );

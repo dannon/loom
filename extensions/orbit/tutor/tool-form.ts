@@ -11,7 +11,7 @@ import type { GalaxyDisplayParameter, GalaxyToolInput } from "./types";
 export interface FormSegment {
   /** Every name a tutorial could use for this container (title, label, internal name). */
   names: string[];
-  /** 1-based instance number, for repeats. */
+  /** 1-based instance number, for repeats. Missing when the rows do not settle it. */
   instance?: number;
 }
 
@@ -54,9 +54,16 @@ export function alignRowsToForm(
   inputs: GalaxyToolInput[],
 ): Map<number, FormMatch> {
   const matches = new Map<number, FormMatch>();
+  const instances = new Map<FormSegment, GalaxyToolInput>();
+  const unclear = new Set<GalaxyToolInput>();
   let pos = 0;
 
-  const walk = (level: GalaxyToolInput[], depth: number, parents: FormSegment[]): void => {
+  const walk = (
+    level: GalaxyToolInput[],
+    depth: number,
+    parents: FormSegment[],
+    repeats: { input: GalaxyToolInput; depth: number }[],
+  ): void => {
     let next = 0;
     while (pos < rows.length && rows[pos].depth >= depth) {
       const row = rows[pos];
@@ -72,18 +79,35 @@ export function alignRowsToForm(
           pos < rows.length && rowMatchesInput(rows[pos], input, depth);
           instance++
         ) {
-          walk(input.inputs ?? [], depth + 1, [...parents, { names: namesOf(input), instance }]);
+          // With nothing shown for a repeat, this row could also open the next enclosing block.
+          const outer = repeats.findIndex((r) => rowMatchesInput(rows[pos], r.input, r.depth));
+          if (instance > 1 && outer !== -1) {
+            for (const r of [...repeats.slice(outer), { input }]) unclear.add(r.input);
+          }
+          const segment: FormSegment = { names: namesOf(input), instance };
+          instances.set(segment, input);
+          walk(
+            input.inputs ?? [],
+            depth + 1,
+            [...parents, segment],
+            [...repeats, { input, depth }],
+          );
         }
       } else if (input.type === "section") {
         pos++;
-        walk(input.inputs ?? [], depth + 1, [...parents, { names: namesOf(input) }]);
+        walk(input.inputs ?? [], depth + 1, [...parents, { names: namesOf(input) }], repeats);
       } else if (input.type === "conditional" && input.test_param) {
         matches.set(pos, { input: input.test_param, parents });
         pos++;
         const active = input.cases?.find(
           (c) => collapse(String(c.value)) === collapse(String(row.value)),
         );
-        walk(active?.inputs ?? [], depth + 1, [...parents, { names: namesOf(input.test_param) }]);
+        walk(
+          active?.inputs ?? [],
+          depth + 1,
+          [...parents, { names: namesOf(input.test_param) }],
+          repeats,
+        );
       } else {
         matches.set(pos, { input, parents });
         pos++;
@@ -93,8 +117,11 @@ export function alignRowsToForm(
 
   while (pos < rows.length) {
     const before = pos;
-    walk(inputs, 1, []);
+    walk(inputs, 1, [], []);
     if (pos === before) pos++;
+  }
+  for (const [segment, input] of instances) {
+    if (unclear.has(input)) segment.instance = undefined;
   }
   return matches;
 }
