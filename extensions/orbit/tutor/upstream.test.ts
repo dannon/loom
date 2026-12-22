@@ -396,6 +396,56 @@ describe("upstream steps cited by box title, quoted name or editor connection", 
   });
 });
 
+describe("inputs named without a dataset icon", () => {
+  const SED = `{% tool [Text transformation with sed](${TS}/bgruening/text_processing/tp_sed_tool/9.5+galaxy2) %}`;
+  const named = (name: string) => [
+    `1. ${FASTP} with:`,
+    '   - *"Mode"*: `a`',
+    `2. Rename it \`${name}\``,
+  ];
+  const input = (line: string) => [`1. ${MULTIQC} with:`, `   - ${line}`];
+
+  it("follows a value that is the name an earlier output was given", () => {
+    const box = named("sorted fragments");
+    expect(upstreamOfLast(box, input('*"Treatment File"*: `sorted fragments`'))).toEqual([1]);
+    expect(upstreamOfLast(box, input('*"of"*: `Sorted fragments` file'))).toEqual([1]);
+    expect(upstreamOfLast(box, input('*"of"*: `sorted fragments` or `other`'))).toEqual([]);
+    expect(upstreamOfLast(named("Gaps"), input('*"File A to intersect"*: `Gaps`'))).toEqual([1]);
+  });
+
+  it("does not take settings that hold a name or a plain word for a dataset", () => {
+    const box = named("cell_type");
+    expect(upstreamOfLast(box, input('*"Key to filter"*: `cell_type`'))).toEqual([]);
+    expect(upstreamOfLast(box, input('*"Name for the table"*: `cell_type`'))).toEqual([]);
+    expect(upstreamOfLast(box, input('*"Element identifier"*: `cell_type`'))).toEqual([]);
+    const plain = named("treated");
+    expect(upstreamOfLast(plain, input('*"Specify a factor"*: `treated`'))).toEqual([]);
+  });
+
+  it("does not read a setting about renaming as a rename", () => {
+    const box = [`1. ${FASTP} with:`, '   - *"Rename sequence names in output file"*: `Yes`'];
+    expect(upstreamOfLast(box, input('*"Compress output file"*: `Yes`'))).toEqual([]);
+  });
+
+  it("accepts Galaxy's shorter tool name in a default dataset name", () => {
+    const box = [`1. ${SED} with:`, '   - *"SED Program"*: `s/GENE_//g`'];
+    const value = '*"VCF"*: `Text transformation on data XX`';
+    expect(upstreamOfLast(box, input(value))).toEqual([1]);
+    const awk = [
+      `1. {% tool [Text transformation with awk](${TS}/bgruening/text_processing/tp_awk_tool/9.5+galaxy2) %}`,
+    ];
+    expect(upstreamOfLast(box, awk, input(value))).toEqual([]);
+  });
+
+  it("follows '<file> by <tool>', '\"Label\" to `value`' and '<tool> images'", () => {
+    const run = [`1. ${KRAKEN2} with:`, '   - *"Confidence"*: `0.1`'];
+    expect(upstreamOfLast(run, input('*"Input"*: `Annotated file by Kraken2`'))).toEqual([1]);
+    expect(upstreamOfLast(run, input('*"Input"*: `Annotated file by hand`'))).toEqual([]);
+    expect(upstreamOfLast(run, input('"Track Data" to `Kraken2 on data XX`'))).toEqual([1]);
+    expect(upstreamOfLast(run, input(`${FILE} *"Input Image"*: \`Kraken2 Images\``))).toEqual([1]);
+  });
+});
+
 describe("parseRenames", () => {
   const targets = (line: string) => parseRenames(line).map((r) => r.to);
 

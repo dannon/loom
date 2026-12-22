@@ -567,9 +567,14 @@ function parseHandsOnBlock(lines: string[]): {
     const datasetIcon = content.match(/^\{%\s*icon\s+param-(?:files?|collection)\s*%\}(.*)$/);
     // Everything after the label, so a bold label is not read as a tool name.
     const valueStart = content.search(/\*\s*:|:\*\*/);
+    // Some tutorials write `"SNP Track Data" to `value`` instead of `*"Label"*: `value``.
+    const plainPair = content.match(/^"([^"]+)"\s+to\s+(`.*)$/);
     openSource = {
-      text: valueStart === -1 ? (datasetIcon?.[1] ?? content) : content.slice(valueStart + 1),
+      text:
+        plainPair?.[2] ??
+        (valueStart === -1 ? (datasetIcon?.[1] ?? content) : content.slice(valueStart + 1)),
       isDataset: datasetIcon !== null,
+      label: plainPair?.[1] ?? (valueStart === -1 ? undefined : content.slice(0, valueStart)),
     };
     currentTool.sources.push(openSource);
 

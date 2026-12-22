@@ -27,6 +27,8 @@ export interface InputSource {
   text: string;
   /** Marked with a dataset icon, so a tool named in the text can only be its origin. */
   isDataset: boolean;
+  /** The parameter it fills, when the line gives one. */
+  label?: string;
 }
 
 /** Raw tool output names, shared by too many tools to identify a step. */
@@ -101,6 +103,8 @@ export function parseRenames(line: string): Rename[] {
   const snippet = line.match(/(?:datasets|collections)_rename\.md[^%]*\bname="([^"]+)"/);
   if (snippet) return [{ to: snippet[1].trim() }];
   if (/\{%\s*snippet/.test(line)) return [];
+  // `*"Rename sequence names in output file"*: `Yes`` is a tool's setting.
+  if (/^\s*[-*]\s+(?:\{%\s*icon[^%]*%\}\s*)?\*"?[^*]*\*\s*:/.test(line)) return [];
   const start = line.search(/\brenam(?:e|ing)\b/i);
   if (start === -1 || /\bhistory\b/i.test(line.replace(/\([^)]*\)/g, ""))) return [];
 
@@ -225,6 +229,46 @@ function pickRun(
   return runs[runs.length - 1];
 }
 
+/** Labels of settings that hold a name or pattern, which may equal a dataset's name by chance. */
+const NAMING_LABEL =
+  /\b(?:re)?names?\b|\b(?:titles?|identifiers?|keys?|regex|pattern|expression|prefix|suffix|annotations?|colou?r|method|level|tags?)\b/i;
+const DATA_LABEL =
+  /\b(?:files?|data|datasets?|collections?|inputs?|matrix|tables?|reads|sequences?|images?|genome|bam|bed|vcf|gff3?|gtf|fasta|fastq|pdb)\b/i;
+
+/**
+ * The run whose output was given the name that makes up this whole value: "`sorted fragments`"
+ * for a dataset input that the tutorial does not mark with an icon.
+ */
+function runNamedByRename(
+  { text, label }: InputSource,
+  earlier: UpstreamCandidate[],
+): UpstreamCandidate | undefined {
+  const name = text.match(
+    /^[\s:]*(?:select\s+)?(?:the\s+|your\s+)?`([^`]+)`\s*(?:files?|datasets?|collections?)?[\s.]*$/i,
+  )?.[1];
+  if (!name || !label || NAMING_LABEL.test(label)) return undefined;
+  // A single plain word ("treated") is as likely to be a value as a dataset.
+  if (!/\w[\s_.:-]+\w/.test(name.trim()) && !DATA_LABEL.test(label)) return undefined;
+  const wanted = key(name);
+  if (!wanted || GENERIC_OUTPUT_NAMES.has(wanted)) return undefined;
+  return earlier.filter((s) => s.outputNames.some((n) => key(n) === wanted)).pop();
+}
+
+/**
+ * Runs of the tool in a default dataset name. Galaxy uses the tool's own name there, which
+ * tutorials may extend: "Text transformation on data 5" from "Text transformation with sed".
+ */
+function stepsForDefaultName(name: string, earlier: UpstreamCandidate[]): UpstreamCandidate[] {
+  const exact = stepsForTool(name, earlier, { allowPartial: false });
+  const cited = words(name);
+  if (exact.length > 0 || cited.length < 2) return exact;
+  const longer = earlier.filter((s) => {
+    const toolWords = words(s.toolName);
+    return cited.every((w, i) => toolWords[i] === w);
+  });
+  return new Set(longer.map((s) => `${s.repo}/${s.tool}`)).size === 1 ? longer : [];
+}
+
 /**
  * The run behind a value that is itself the name of a tool's output: Galaxy's default
  * "Snippy on collection 12 snps vcf file", or "Cut output file". Only an exact tool name
@@ -253,15 +297,23 @@ function runNamedByValue(
     const runs = stepsForTool(customName, earlier, { allowPartial: false });
     if (runs.length === 1) return runs[0];
   }
+  // "Trimmed and annotated file by NGSfilter".
+  const maker = value.match(/\b(?:files?|datasets?|collections?)\s+(?:by|from)\s+(.+)$/i)?.[1];
+  if (maker && !defaultName && renamed.length === 0) {
+    const run = stepsForTool(maker, earlier, { allowPartial: false }).pop();
+    if (run) return run;
+  }
   const output =
     value.match(/^(.+?)\s+outputs?(?:\s+(?:files?|data|datasets?|collections?))?$/i) ??
     // "`#Concatenate` Merge Columns data file", where the first word is a tag on the data.
-    (isDataset ? value.match(/^(?:#\w+\s+)*(.+?)\s+data\s+files?$/i) : null);
+    (isDataset ? value.match(/^(?:#\w+\s+)*(.+?)\s+(?:data\s+files?|images?)$/i) : null);
   // "obitab on obiclean output file": the obitab run that was given obiclean's data.
   const [name, madeFrom] = defaultName ? [defaultName[1]] : (output?.[1].split(/\s+on\s+/) ?? []);
   if (!name) return undefined;
   if (renamed.length > 0) return renamed[renamed.length - 1];
-  const runs = stepsForTool(name, earlier, { allowPartial: false });
+  const runs = defaultName
+    ? stepsForDefaultName(name, earlier)
+    : stepsForTool(name, earlier, { allowPartial: false });
   if (!madeFrom || runs.length < 2) return runs[runs.length - 1];
   const fed = runs.filter((s) => key(s.inputText).includes(key(madeFrom)));
   return fed[fed.length - 1];
@@ -330,7 +382,9 @@ function resolveSource(
     const titled = plain[2] ? stepsForTitle(plain[2], earlier).pop() : undefined;
     if (titled) return [titled.id];
   }
-  const namedRun = runNamedByValue({ ...source, text }, earlier, uploadNames);
+  const namedRun =
+    runNamedByValue({ ...source, text }, earlier, uploadNames) ??
+    (source.isDataset ? undefined : runNamedByRename({ ...source, text }, earlier));
   if (namedRun) return [namedRun.id];
 
   const fromPrevious =
