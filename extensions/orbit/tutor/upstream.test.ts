@@ -446,6 +446,70 @@ describe("inputs named without a dataset icon", () => {
   });
 });
 
+describe("inputs that name their tool loosely", () => {
+  const tool = (name: string, id: string, ...more: string[]) => [
+    `1. {% tool [${name}](${TS}/${id}/1.0) %} with:`,
+    '   - *"Mode"*: `a`',
+    ...more,
+  ];
+  const input = (line: string) => [`1. ${MULTIQC} with:`, `   - ${line}`];
+  const from = (value: string) => input(`${FILE} *"Input"*: ${value}`);
+  const SETUP = tool("GROMACS initial setup", "chemteam/gmx_setup/gmx_setup");
+  const SOLVATE = tool("GROMACS solvation and adding ions", "chemteam/gmx_solvate/gmx_solvate");
+
+  it("follows a misspelled tool name", () => {
+    const list = ["1. {% tool [Build list](__BUILD_LIST__) %}"];
+    expect(upstreamOfLast(list, from("the list from `Build lsit tool`."))).toEqual([1]);
+    const links = tool("Circos: Alignemnts to Links", "iuc/circos/circos_aln_to_links");
+    expect(
+      upstreamOfLast(links, input('*"Source"*: output of the **Circos: Alignments to links**')),
+    ).toEqual([1]);
+  });
+
+  it("does not take a similar name of another tool for a misspelling", () => {
+    const fasta = tool("FASTA to Tabular converter", "devteam/fasta_to_tabular/fasta2tab");
+    expect(upstreamOfLast(fasta, from("output of **FASTQ to Tabular converter**"))).toEqual([]);
+    const unzip = tool("Convert compressed file to uncompressed", "iuc/unzip/unzip");
+    expect(
+      upstreamOfLast(unzip, from("output of **Convert uncompressed file to compressed**")),
+    ).toEqual([]);
+    const sort = tool("Samtools sort", "devteam/samtools_sort/samtools_sort");
+    expect(upstreamOfLast(sort, from("output of **Samtools stats**"))).toEqual([]);
+  });
+
+  it("follows 'produced by the <part of the name> tool' when one tool fits", () => {
+    const file = (by: string) => from(`GRO structure file produced by ${by}`);
+    expect(upstreamOfLast(SETUP, SOLVATE, file("'Setup' tool."))).toEqual([1]);
+    expect(upstreamOfLast(SETUP, SOLVATE, file("the solvation tool"))).toEqual([2]);
+    expect(upstreamOfLast(SETUP, SOLVATE, file("GROMACS"))).toEqual([]);
+  });
+
+  it("reads which output of a tool is meant after its name", () => {
+    const cut = [`1. ${CUTADAPT} with:`, '   - *"Mode"*: `a`'];
+    expect(upstreamOfLast(cut, from("`Cutadapt Read 1 Output`"))).toEqual([1]);
+    const maker = tool("Reaction maker", "bgruening/rxn_maker/rxn_maker");
+    expect(upstreamOfLast(maker, from("`SDF output for Reaction maker`"))).toEqual([1]);
+  });
+
+  it("prefers a renamed output over a tool its name starts with", () => {
+    const db = tool("CustomProDB", "galaxyp/custom_pro_db/custom_pro_db");
+    const later = tool(
+      "Tabular-to-FASTA",
+      "devteam/tabular_to_fasta/tab2fasta",
+      "   - Rename it as `CustomProDB Merged Fasta`",
+    );
+    expect(upstreamOfLast(db, later, from("`Custom ProDB Merged Fasta File output`"))).toEqual([2]);
+  });
+
+  it("follows a full tool name described as a file, but not an option of that name", () => {
+    const run = tool("Single Cell Phenotyping", "goeckslab/scimap/scimap_phenotyping");
+    const value = (text: string) =>
+      input(`*"Select the info"*: \`Single Cell Phenotyping\`${text}`);
+    expect(upstreamOfLast(run, value(", an anndata file that has the phenotypes."))).toEqual([1]);
+    expect(upstreamOfLast(run, value(""))).toEqual([]);
+  });
+});
+
 describe("parseRenames", () => {
   const targets = (line: string) => parseRenames(line).map((r) => r.to);
 

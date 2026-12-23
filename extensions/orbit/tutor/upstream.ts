@@ -122,6 +122,12 @@ export function parseRenames(line: string): Rename[] {
   );
 }
 
+/** "Convert compressed to uncompressed" and its reverse share every word but are two tools. */
+function isReordered(a: string, b: string): boolean {
+  const [x, y] = [words(a), words(b)];
+  return x.join(" ") !== y.join(" ") && x.sort().join(" ") === y.sort().join(" ");
+}
+
 /** Earlier steps that ran the named tool, oldest first. */
 function stepsForTool(
   name: string,
@@ -150,6 +156,7 @@ function stepsForTool(
   const wantedWords = words(name);
   if (wantedWords.length === 0) return [];
   const partial = earlier.filter((s) => {
+    if (isReordered(name, s.toolName)) return false;
     const toolWords = words(s.toolName);
     return (
       wantedWords.every((w) => toolWords.includes(w)) ||
@@ -179,6 +186,47 @@ function stepsForTitle(name: string, earlier: UpstreamCandidate[]): UpstreamCand
     return wanted.every((w) => title.includes(w));
   });
   return new Set(hits.map((s) => key(s.boxTitle ?? ""))).size === 1 ? hits : [];
+}
+
+/** Edits that turn one name into the other; two swapped letters count as one edit. */
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[a.length][b.length];
+}
+
+/**
+ * Runs of the one tool this name misspells: "Build lsit tool" for Build list. Tools that
+ * differ by a letter exist (FASTA and FASTQ converters), so a format name must not change.
+ */
+function stepsForMisspelling(name: string, earlier: UpstreamCandidate[]): UpstreamCandidate[] {
+  const wanted = key(name);
+  const allowed = Math.floor(wanted.length / 7);
+  const formats = (text: string) =>
+    (text.match(/fast[aq]|[bcs]am|[bv]cf|bed|g[tf]f/gi) ?? []).join();
+  const hits = earlier.filter((s) => {
+    const tool = key(s.toolName);
+    return (
+      !isReordered(name, s.toolName) &&
+      tool[0] === wanted[0] &&
+      formats(tool) === formats(wanted) &&
+      tool.replace(/\D/g, "") === wanted.replace(/\D/g, "") &&
+      editDistance(wanted, tool) <= allowed
+    );
+  });
+  return new Set(hits.map((s) => `${s.repo}/${s.tool}`)).size === 1 ? hits : [];
 }
 
 /** An output wired to an input in the workflow editor, by the names of the two tools. */
@@ -311,12 +359,36 @@ function runNamedByValue(
   const [name, madeFrom] = defaultName ? [defaultName[1]] : (output?.[1].split(/\s+on\s+/) ?? []);
   if (!name) return undefined;
   if (renamed.length > 0) return renamed[renamed.length - 1];
-  const runs = defaultName
-    ? stepsForDefaultName(name, earlier)
-    : stepsForTool(name, earlier, { allowPartial: false });
+  let runs =
+    defaultName || isDataset
+      ? stepsForDefaultName(name, earlier)
+      : stepsForTool(name, earlier, { allowPartial: false });
+  // "Cutadapt Read 1 Output": the tool, then which of its outputs.
+  const parts = name.split(" ");
+  for (let n = parts.length - 1; isDataset && !defaultName && runs.length === 0 && n > 0; n--) {
+    const start = parts.slice(0, n).join(" ");
+    // A renamed output may start with a tool's name: "CustomProDB Merged Fasta file output".
+    runs = earlier.filter((s) => s.outputNames.some((o) => key(o) === key(start)));
+    if (runs.length === 0) runs = stepsForTool(start, earlier, { allowPartial: false });
+  }
   if (!madeFrom || runs.length < 2) return runs[runs.length - 1];
   const fed = runs.filter((s) => key(s.inputText).includes(key(madeFrom)));
   return fed[fed.length - 1];
+}
+
+/**
+ * The run behind "`Single Cell Phenotyping`, an anndata file with ...": a tool's full name,
+ * then words saying that a dataset is meant and not an option of that name.
+ */
+function runNamedByDescription(
+  { text, label }: InputSource,
+  earlier: UpstreamCandidate[],
+): UpstreamCandidate | undefined {
+  const name = text.match(
+    /^[\s:]*`([^`]+)`,\s+(?:an?|the)\s+(?:\S+\s+){0,3}?(?:file|dataset|collection|output)\b/i,
+  )?.[1];
+  if (!name || !label || NAMING_LABEL.test(label) || words(name).length < 2) return undefined;
+  return stepsForTool(name, earlier, { allowPartial: false }).pop();
 }
 
 /** The number in "the output from step 3" or "output of the first step". */
@@ -359,6 +431,7 @@ function resolveSource(
       allowPartial: saysOutput,
     });
     if (runs.length === 0 && saysOutput && !m[2]) runs = stepsForTitle(name, earlier);
+    if (runs.length === 0 && saysOutput && !m[2]) runs = stepsForMisspelling(name, earlier);
     const run = pickRun(runs, before, names, after);
     if (run) found.push(run.id);
   }
@@ -384,7 +457,10 @@ function resolveSource(
   }
   const namedRun =
     runNamedByValue({ ...source, text }, earlier, uploadNames) ??
-    (source.isDataset ? undefined : runNamedByRename({ ...source, text }, earlier));
+    (source.isDataset
+      ? undefined
+      : (runNamedByRename({ ...source, text }, earlier) ??
+        runNamedByDescription({ ...source, text }, earlier)));
   if (namedRun) return [namedRun.id];
 
   const fromPrevious =
@@ -443,6 +519,20 @@ function resolveSource(
       .match(/.*\b(?:from|of|by)\s+(?:the\s+)?(?:tool\s+)?(.+?)[\s.]*$/i)?.[1];
     const run = stepsForTool(origin ?? "", earlier, { allowPartial: false }).pop();
     if (run) return [run.id];
+
+    // "GRO file produced by the solvation tool", "`SDF output for Reaction maker`".
+    const maker = text
+      .replace(/[`"'*]/g, "")
+      .match(
+        /\b(?:(?:produced|generated|created)\s+(?:by|with)|outputs?\s+for)\s+(?:the\s+)?([^.,;()]+?)(?:\s+(?:tool|step))?\s*(?:[.,;()]|$)/i,
+      )?.[1];
+    if (maker) {
+      const named = stepsForTool(maker, earlier, { allowPartial: true });
+      const made = (named.length > 0 ? named : stepsForTitle(maker, earlier)).pop();
+      if (made) return [made.id];
+    }
+    const misspelt = stepsForMisspelling(origin ?? "", earlier).pop();
+    if (misspelt) return [misspelt.id];
   }
 
   if (fromPrevious && earlier.length > 0) {
