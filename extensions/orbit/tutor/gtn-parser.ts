@@ -403,14 +403,25 @@ interface ParsedToolCall {
   itemNumber?: number;
 }
 
+/** Drop quotes left over at the ends of a label, but not the end of "default is 'x'". */
+function trimStrayQuotes(label: string): string {
+  let text = label.trim();
+  for (const quote of ['"', "'"]) {
+    const count = text.split(quote).length - 1;
+    const wraps = count === 2 && text.startsWith(quote) && text.endsWith(quote);
+    if (wraps) text = text.slice(1, -1).trim();
+    else if (count % 2 === 1 && text.endsWith(quote)) text = text.slice(0, -1).trim();
+    else if (count % 2 === 1 && text.startsWith(quote)) text = text.slice(1).trim();
+  }
+  return text;
+}
+
 function cleanLabel(raw: string): string {
-  return raw
+  const text = raw
     .replace(/\{%\s*icon[^%]*%\}/g, "")
     .replace(/\*\*/g, "")
-    .replace(/[*`]/g, "")
-    .replace(/^["']|["']$/g, "")
-    .replace(/:$/, "")
-    .trim();
+    .replace(/\\?[*`]/g, "");
+  return trimStrayQuotes(text).replace(/:$/, "").trim();
 }
 
 function extractBacktickValues(raw: string): string {
@@ -585,9 +596,12 @@ function parseHandsOnBlock(lines: string[]): {
     // Key-value parameter line:
     //   `{% icon param-file %} *"FASTQ/A file"*: `Reads` (Input dataset)`
     //   `*"Quality cutoff(s) (R1)"*: `20``
-    const kvMatch = content.match(
-      /^(?:\{%\s*icon\s+([^\s%]+)\s*%\}\s*)?\*"?([^*"\n]+?)"?\*\s*:\s*(.+)$/,
-    );
+    const kvMatch =
+      content.match(/^(?:\{%\s*icon\s+([^\s%]+)\s*%\}\s*)?\*"?([^*"\n]+?)"?\*\s*:\s*(.+)$/) ??
+      // A label can hold quotes or an asterisk of its own. Two labels on one line are not one.
+      content.match(
+        /^(?:\{%\s*icon\s+([^\s%]+)\s*%\}\s*)?\*"((?:(?!"\*\s)[^\n])+?)"\s*\*\s*:\s*(.+)$/,
+      );
     if (kvMatch) {
       const iconKind = (kvMatch[1] ?? "").toLowerCase();
       const rawLabel = cleanLabel(kvMatch[2]);

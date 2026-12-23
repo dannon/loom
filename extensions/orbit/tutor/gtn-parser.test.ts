@@ -215,3 +215,51 @@ describe("tool tags inside a parameter", () => {
     ]);
   });
 });
+
+describe("quotes and asterisks in a label", () => {
+  const SORT = `{% tool [Sort](${TS}/someone/sorter/sorter/1.0) %}`;
+  const step = (...params: string[]) =>
+    parse(
+      "> <hands-on-title>Sort</hands-on-title>",
+      `> 1. ${SORT} with the following parameters:`,
+      ...params.map((p) => `>    - ${p}`),
+      "{: .hands_on}",
+    )[0];
+  const labels = (...params: string[]) => step(...params).settings.map((s) => s.labelPath.at(-1));
+
+  it("keeps a setting whose label has a stray quote or asterisk", () => {
+    expect(
+      labels(
+        '*"Minimum depth""*: `4`',
+        '*"Skip first\\*"*: `2`',
+        '*"Shown columns * "*: `3`',
+        '*"*"SORT MODE"*"*: `fast`',
+      ),
+    ).toEqual(["Minimum depth", "Skip first", "Shown columns", "SORT MODE"]);
+  });
+
+  it("keeps the quotes that belong to the label", () => {
+    expect(
+      labels(
+        '*"Style, e.g. {"line":"solid"} (optional)"*: `{"line":"dotted"}`',
+        "*\"Order to use - default is 'natural'\"*: `reverse`",
+        "*\"Number of passes'*: `5`",
+      ),
+    ).toEqual([
+      'Style, e.g. {"line":"solid"} (optional)',
+      "Order to use - default is 'natural'",
+      "Number of passes",
+    ]);
+  });
+
+  it("keeps a dataset input whose label has a stray quote", () => {
+    expect(step('{% icon param-file %} *"File to sort""*: `reads`').inputs).toMatchObject([
+      { labelPath: ["File to sort"], description: "`reads`" },
+    ]);
+  });
+
+  it("does not run two labels on one line together", () => {
+    expect(labels('*"First key"*: `a`, *"Second key"*: `b`')).toEqual(["First key"]);
+    expect(labels('*"First key"* and *"Second key"*: `a`')).toEqual([]);
+  });
+});
