@@ -1090,8 +1090,9 @@ const RUN_SCORE = {
  * runs). Suggestions are never auto-applied; learners confirm them in the checklist.
  *
  * Runs of one tool are told apart by their settings, then by which upstream outputs
- * they used, then by order. Settings only rank runs: a lone run with wrong settings is
- * still suggested, because the learner needs it linked to be told what differs.
+ * they used, then by order. A lone run with wrong settings is still suggested, because
+ * the learner needs it linked to be told what differs. A run that contradicts a step is
+ * withheld only when it matches more of another step, and that step already has a run.
  */
 export async function suggestStepLinks(
   client: GalaxyReadClient,
@@ -1206,14 +1207,19 @@ export async function suggestStepLinks(
     return [...inputIds[r]].some((id) => creatingJob.get(id) === producer.id);
   };
 
-  const assign = () =>
+  const settingsScore = (s: number, r: number): number => {
+    const { matched, differs, unconfirmed } = grades[s][r];
+    return (
+      matched * RUN_SCORE.matched +
+      differs * RUN_SCORE.differs +
+      unconfirmed * RUN_SCORE.unconfirmed
+    );
+  };
+
+  const assignExcept = (withheld: Set<string>) =>
     assignRuns(steps.length, runs.length, (s, r) => {
-      if (!candidates[s][r]) return null;
-      const grade = grades[s][r];
-      let score =
-        grade.matched * RUN_SCORE.matched +
-        grade.differs * RUN_SCORE.differs +
-        grade.unconfirmed * RUN_SCORE.unconfirmed;
+      if (!candidates[s][r] || withheld.has(`${s} ${r}`)) return null;
+      let score = settingsScore(s, r);
       for (const id of steps[s].upstreamStepIds) {
         if (usesDataset(r, existingLinks[id])) score += RUN_SCORE.confirmedUpstream;
         else if (usesDataset(r, suggestions.get(id)?.datasetId)) {
@@ -1222,6 +1228,30 @@ export async function suggestStepLinks(
       }
       return score;
     });
+
+  /** Whether the run looks like a spare attempt at another step, which has a run already. */
+  const isSpareAttempt = (s: number, r: number, assigned: Map<number, number>): boolean =>
+    grades[s][r].differs > 0 &&
+    [...assigned.keys()].some(
+      (other) =>
+        other !== s &&
+        candidates[other][r] &&
+        // A step that lists few settings contradicts nothing, which does not make the run its
+        // own; one that lists many can match more and still contradict the run more.
+        grades[other][r].matched > grades[s][r].matched &&
+        grades[other][r].differs <= grades[s][r].differs,
+    );
+
+  const assign = (): Map<number, number> => {
+    const withheld = new Set<string>();
+    // Each pass withholds at least one more pair, so this ends.
+    for (;;) {
+      const assigned = assignExcept(withheld);
+      const spare = [...assigned].filter(([s, r]) => isSpareAttempt(s, r, assigned));
+      if (spare.length === 0) return assigned;
+      for (const [s, r] of spare) withheld.add(`${s} ${r}`);
+    }
+  };
 
   const suggestRun = (step: LessonStep, s: number, r: number): SuggestedLink => {
     const { job, datasets } = runs[r];

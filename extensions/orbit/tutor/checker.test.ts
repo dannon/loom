@@ -972,6 +972,63 @@ describe("checker", () => {
       expect(await linksFor(same, lesson)).toEqual({ "step-1": "ds_new" });
     });
 
+    it("does not offer a spare attempt at one step to a step that was never run", async () => {
+      const lesson = lessonOf(step(1, cells("200")), step(2, genes("3")));
+      const attempts = [
+        { id: "bad", method: "pp.filter_cells", min: "20" },
+        { id: "good", method: "pp.filter_cells", min: "200" },
+      ];
+      expect(await linksFor(historyOf(attempts), lesson)).toEqual({ "step-1": "ds_good" });
+      expect(await linksFor(historyOf([...attempts].reverse()), lesson)).toEqual({
+        "step-1": "ds_good",
+      });
+    });
+
+    it("gives a step its own flawed run instead of a spare attempt at another step", async () => {
+      const lesson = lessonOf(step(1, cells("200")), step(2, genes("3")));
+      const client = historyOf([
+        { id: "bad", method: "pp.filter_cells", min: "20" },
+        { id: "good", method: "pp.filter_cells", min: "200" },
+        { id: "wrong_genes", method: "pp.filter_genes", min: "30" },
+      ]);
+      expect(await linksFor(client, lesson)).toEqual({
+        "step-1": "ds_good",
+        "step-2": "ds_wrong_genes",
+      });
+    });
+
+    it.each([
+      ["fewer settings", [[METHOD, "Filter cell outliers"]] as [string[], string][]],
+      ["no settings", []],
+    ])("keeps a lone flawed run when another step lists %s", async (_, settings) => {
+      const lesson = lessonOf(step(1, settings), step(2, cells("200")));
+      const client = historyOf([
+        { id: "first", method: "pp.filter_cells", min: "5" },
+        { id: "second", method: "pp.filter_cells", min: "20" },
+      ]);
+      expect(await linksFor(client, lesson)).toEqual({
+        "step-1": "ds_first",
+        "step-2": "ds_second",
+      });
+    });
+
+    it("still offers a spare run when nothing shows it contradicts the step", async () => {
+      const attempts = [
+        { id: "bad", method: "pp.filter_cells", min: "20" },
+        { id: "good", method: "pp.filter_cells", min: "200" },
+      ];
+      const withoutSettings = lessonOf(step(1, cells("200")), step(2, []));
+      expect(await linksFor(historyOf(attempts), withoutSettings)).toEqual({
+        "step-1": "ds_good",
+        "step-2": "ds_bad",
+      });
+      const unreadable = lessonOf(step(1, cells("200")), step(2, genes("3")));
+      expect(await linksFor(historyOf(attempts, false), unreadable)).toEqual({
+        "step-1": "ds_bad",
+        "step-2": "ds_good",
+      });
+    });
+
     it("uses history order only when settings are identical or unreadable", async () => {
       const lesson = lessonOf(step(1, cells("200")), step(2, cells("200")));
       const runs = [
