@@ -430,6 +430,15 @@ function extractBacktickValues(raw: string): string {
   return cleanGtnText(raw.replace(/\*\*/g, "").replace(/[*_]/g, "")).trim();
 }
 
+/** "2. Set the following parameters:", as opposed to an item that names a tool or workflow. */
+function introducesParameters(line: string): boolean {
+  return (
+    /\b(?:set|select|choose|use|enter|change)\s+the\s+following\s+(?:\w+\s+)?(?:parameters|settings|options)\b/i.test(
+      line,
+    ) && !/\*\*|\{%\s*(?:icon\s+)?tool|workflow/i.test(line)
+  );
+}
+
 /** Prose or a value, as opposed to a list item, a quote, a tag or a fence. */
 function isTextLine(line: string): boolean {
   return /^\s*[^\s>]/.test(line) && !/^\s*(?:\{:|\{%\s*snippet|!\[|<|```)/.test(line);
@@ -572,8 +581,10 @@ function parseHandsOnBlock(lines: string[]): {
 
     if (!currentTool) continue;
 
-    // A new numbered step without a tool ends the current tool's parameter block.
+    // A new numbered step without a tool ends the current tool's parameter block, unless it
+    // only introduces that tool's parameters.
     if (/^\s*\d+\.\s+/.test(rawLine)) {
+      if (introducesParameters(rawLine)) continue;
       currentTool = null;
       paramStack = [];
       openSource = null;

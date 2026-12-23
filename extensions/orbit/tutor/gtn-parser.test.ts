@@ -330,3 +330,39 @@ describe("values written below their label", () => {
     ).toEqual([["Table options > Name", "t1"]]);
   });
 });
+
+describe("parameters listed in the item after the tool", () => {
+  const TRIM = `{% tool [Trim](${TS}/iuc/trim/trim/1.0) %}`;
+  const parseItems = (...items: string[]) =>
+    parse(
+      "> <hands-on-title>Trim</hands-on-title>",
+      `> 1. Click on ${TRIM}`,
+      ...items.map((item) => `> ${item}`),
+      "{: .hands_on}",
+    ).map((s) => s.settings.map((x) => x.expectedValue));
+
+  it("gives them to the tool that was just opened", () => {
+    expect(parseItems("2. Set the following parameters:", '    - *"Length"*: `20`')).toEqual([
+      ["20"],
+    ]);
+    expect(
+      parseItems(
+        "2. Within Trim, select the following parameters (leave the rest unchanged):",
+        '    - *"Length"*: `20`',
+      ),
+    ).toEqual([["20"]]);
+  });
+
+  it("does not give it the parameters of something else", () => {
+    for (const item of [
+      "2. **Filter** {% icon tool %} with the following parameters:",
+      "2. Run the workflow using the following parameters:",
+      "2. Look at the output",
+    ]) {
+      expect(parseItems(item, '    - *"Length"*: `20`')).toEqual([[]]);
+    }
+    expect(
+      parseItems("2. Look at it", "3. Set the following parameters:", '    - *"Length"*: `20`'),
+    ).toEqual([[]]);
+  });
+});
