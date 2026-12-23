@@ -411,6 +411,17 @@ describe("settings the tutorial marks with a dataset icon", () => {
     ]);
   });
 
+  it("does not fail a dataset field the tutorial describes without an icon", async () => {
+    const origin: Setting[] = [[["Molecular input file"], "the output of Compute descriptors"]];
+    for (const inputs of [form, undefined]) {
+      const verdict = await check(origin, rows("0.8"), inputs);
+      expect(verdict.criteria.filter((c) => c.kind === "setting")).toMatchObject([
+        { label: "Molecular input file", status: "not_checkable" },
+      ]);
+      expect(verdict.status).not.toBe("differs");
+    }
+  });
+
   it("leaves it alone without the form", async () => {
     const verdict = await check([], rows("0.5"), undefined, marked);
     expect(verdict.status).toBe("matched");

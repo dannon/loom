@@ -143,6 +143,8 @@ function parseFrontmatter(markdown: string): { meta: Frontmatter; body: string }
 export function cleanGtnText(raw: string): string {
   return raw
     .replace(/\{%\s*(?:snippet|cite|icon)[^%]*%\}/g, "")
+    .replace(/\{%\s*tool\s+\[([^\]]+)\]\([^)]*\)+(?:\s*%\})?/g, "$1")
+    .replace(/\{%\s*tool\s+([^%[]+?)\s*%\}/g, "$1")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "")
     .replace(/\{:\s*\.[^}]+\}/g, "")
     .replace(/\{\{\s*[^}]+\s*\}\}/g, "")
@@ -399,8 +401,6 @@ interface ParsedToolCall {
   renames: Rename[];
   /** The number a reader sees on this item of the box. */
   itemNumber?: number;
-  /** Opened by a tool tag in another tool's parameter, so nothing was run here. */
-  isReference: boolean;
 }
 
 function cleanLabel(raw: string): string {
@@ -489,7 +489,7 @@ function parseHandsOnBlock(lines: string[]): {
   let openSource: InputSource | null = null;
 
   for (const rawLine of bodyLines) {
-    const ran = toolCalls.filter((c) => !c.isReference).pop();
+    const ran = toolCalls.at(-1);
     const renames = parseRenames(rawLine);
     if (ran) ran.renames.push(...renames);
     else looseNames.push(...renames.map((r) => r.to));
@@ -503,19 +503,14 @@ function parseHandsOnBlock(lines: string[]): {
     const toolMatch =
       rawLine.match(/\{%\s*tool\s+\[([^\]]+)\]\(([^)]+)\)\s*%\}/) ??
       rawLine.match(/^\s*\d+\.\s.*?\{%\s*tool\s+\[([^\]]+)\]\(([^)]+)\)/);
-    if (toolMatch) {
-      // `*"Label map"*: output of {% tool [X](id) %}` says where the running tool's input came
-      // from. It still opens a step of its own, but that step must not be linked to.
-      const reference = rawLine.match(
-        /^\s*[-*]\s[^:]*\*\s*:(.*\b(?:of|from|by)\b.*\{%\s*tool.*)$/i,
+    // `*"Label map"*: output of {% tool [X](id) %}` says where the running tool's input came
+    // from. Nothing is run there, so the line is read as any other parameter.
+    const isReference =
+      ran !== undefined &&
+      /^\s*[-*]\s[^{]*(?:\{%\s*icon[^%]*%\}[^{]*)?\*\s*:.*\b(?:of|from|by)\b.*\{%\s*tool/i.test(
+        rawLine,
       );
-      const isReference = ran !== undefined && reference !== null;
-      if (isReference) {
-        ran.sources.push({
-          text: reference[1],
-          isDataset: /icon\s+param-(?:file|coll)/.test(rawLine),
-        });
-      }
+    if (toolMatch && !isReference) {
       currentTool = {
         toolName: toolMatch[1].trim(),
         toolId: toolMatch[2].trim(),
@@ -526,7 +521,6 @@ function parseHandsOnBlock(lines: string[]): {
         // Markdown numbers a list by position. Where the source disagrees (other than by
         // writing "1." throughout), "step 3" could mean either item.
         itemNumber: isItem && [1, itemCount].includes(Number(item[2])) ? itemCount : undefined,
-        isReference,
       };
       toolCalls.push(currentTool);
       paramStack = [];
@@ -705,32 +699,30 @@ export function parseGtnTutorialMarkdown(
         boxSteps,
         parseToolId,
       );
-      if (!call.isReference) {
-        if (call.itemNumber !== undefined) boxSteps.set(call.itemNumber, id);
-        const outputNames: string[] = [];
-        for (const { from, to } of call.renames) {
-          // "Rename `image` to `raw image`" may be about a dataset from before this step.
-          const old = from === undefined ? "" : outputNameKey(from);
-          const isOld = (name: string) => old !== "" && outputNameKey(name) === old;
-          const owner = outputNames.some(isOld)
-            ? undefined
-            : toolSteps.filter((s) => s.outputNames.some(isOld)).pop();
-          if (owner) owner.outputNames.push(to);
-          else if (old && uploadNames.has(old) && !outputNames.some(isOld)) {
-            uploadNames.add(outputNameKey(to));
-          } else outputNames.push(to);
-        }
-        toolSteps.push({
-          id,
-          toolName: call.toolName,
-          repo: parsed.repo,
-          tool: parsed.tool,
-          boxTitle: block.title,
-          outputNames,
-          methods: call.settings.flatMap((s) => parseMethods(s.expectedValue)),
-          inputText: call.sources.map((s) => s.text).join("\n"),
-        });
+      if (call.itemNumber !== undefined) boxSteps.set(call.itemNumber, id);
+      const outputNames: string[] = [];
+      for (const { from, to } of call.renames) {
+        // "Rename `image` to `raw image`" may be about a dataset from before this step.
+        const old = from === undefined ? "" : outputNameKey(from);
+        const isOld = (name: string) => old !== "" && outputNameKey(name) === old;
+        const owner = outputNames.some(isOld)
+          ? undefined
+          : toolSteps.filter((s) => s.outputNames.some(isOld)).pop();
+        if (owner) owner.outputNames.push(to);
+        else if (old && uploadNames.has(old) && !outputNames.some(isOld)) {
+          uploadNames.add(outputNameKey(to));
+        } else outputNames.push(to);
       }
+      toolSteps.push({
+        id,
+        toolName: call.toolName,
+        repo: parsed.repo,
+        tool: parsed.tool,
+        boxTitle: block.title,
+        outputNames,
+        methods: call.settings.flatMap((s) => parseMethods(s.expectedValue)),
+        inputText: call.sources.map((s) => s.text).join("\n"),
+      });
 
       steps.push({
         id,

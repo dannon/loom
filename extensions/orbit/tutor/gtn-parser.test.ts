@@ -155,3 +155,63 @@ describe("hands-on box boundaries", () => {
     expect(steps.map((s) => [s.toolRepo, s.settings.length])).toEqual([["bwa", 1]]);
   });
 });
+
+describe("tool tags inside a parameter", () => {
+  const box = (...params: string[]) => [
+    "> <hands-on-title>Map</hands-on-title>",
+    `> 1. ${FALCO} on the reads`,
+    `> 2. ${BWA} with the following parameters:`,
+    ...params.map((p) => `>    ${p}`),
+    "{: .hands_on}",
+  ];
+
+  it("reads the tag as the input's origin and keeps the settings below it", () => {
+    const steps = parse(
+      ...box(
+        '- *"Mode"*: `Simple`',
+        `- {% icon param-file %} *"Reads"*: Output of ${FALCO}`,
+        '- *"Minimum score"*: `30`',
+      ),
+    );
+    expect(repos(steps)).toEqual(["falco", "bwa"]);
+    expect(steps[0].settings).toEqual([]);
+    expect(steps[1].inputs).toMatchObject([
+      { labelPath: ["Reads"], description: "Output of falco" },
+    ]);
+    expect(steps[1].settings.map((s) => s.expectedValue)).toEqual(["Simple", "30"]);
+    expect(steps[1].upstreamStepIds).toEqual([steps[0].id]);
+  });
+
+  it("does so under a heading, for a numbered label and without a dataset icon", () => {
+    const steps = parse(
+      ...box(
+        '- In *"Inputs"*:',
+        `  - {% icon param-collection %} *"1: Reads"*: \`trimmed\` (output of ${FALCO})`,
+        `  - *"2: Report"*: the output of ${FALCO}`,
+        '  - *"Minimum score"*: `30`',
+      ),
+    );
+    expect(repos(steps)).toEqual(["falco", "bwa"]);
+    expect(steps[1].inputs).toMatchObject([
+      { labelPath: ["Inputs", "1: Reads"], description: "`trimmed` (output of falco)" },
+    ]);
+    expect(steps[1].settings.map((s) => [s.labelPath, s.expectedValue])).toEqual([
+      [["Inputs", "2: Report"], "the output of falco"],
+      [["Inputs", "Minimum score"], "30"],
+    ]);
+  });
+
+  it("still opens a step for a tool that a bullet says to run", () => {
+    const steps = parse(
+      "> <hands-on-title>Quality control</hands-on-title>",
+      `> - ${FALCO} on the reads`,
+      `> - *Long reads only*: ${BOWTIE2}`,
+      '>    - *"Mode"*: `Simple`',
+      "{: .hands_on}",
+    );
+    expect(steps.map((s) => [s.toolRepo, s.settings.length])).toEqual([
+      ["falco", 0],
+      ["bowtie2", 1],
+    ]);
+  });
+});
