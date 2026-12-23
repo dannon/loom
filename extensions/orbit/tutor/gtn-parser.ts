@@ -430,6 +430,37 @@ function extractBacktickValues(raw: string): string {
   return cleanGtnText(raw.replace(/\*\*/g, "").replace(/[*_]/g, "")).trim();
 }
 
+/** Prose or a value, as opposed to a list item, a quote, a tag or a fence. */
+function isTextLine(line: string): boolean {
+  return /^\s*[^\s>]/.test(line) && !/^\s*(?:\{:|\{%\s*snippet|!\[|<|```)/.test(line);
+}
+
+/**
+ * The value under a parameter line that ends in its colon, which authors do when the value is
+ * long: a quoted value, possibly wrapped, or a code block. Empty when a list follows instead.
+ */
+function readValueBelow(lines: string[], start: number): string {
+  if (/^\s*```[^`]*$/.test(lines[start] ?? "")) {
+    const end = lines.findIndex((l, i) => i > start && /^\s*```\s*$/.test(l));
+    if (end === -1) return "";
+    const code = lines.slice(start + 1, end);
+    const indents = code.filter((l) => l.trim()).map((l) => l.search(/\S/));
+    const margin = Math.min(...indents);
+    return code
+      .map((l) => l.slice(margin).trimEnd())
+      .join("\n")
+      .trim();
+  }
+  const text: string[] = [];
+  for (let i = start; i < lines.length; i++) {
+    if (!isTextLine(lines[i]) || /^\s*(?:[-*]|\d+\.)\s/.test(lines[i])) break;
+    text.push(lines[i].trim());
+  }
+  // Unquoted prose here is a remark on the heading as often as it is a value.
+  const value = text.join(" ");
+  return value.includes("`") ? extractBacktickValues(value) : "";
+}
+
 /**
  * Parse a single `{: .hands_on}` block into tool calls + any nested question boxes.
  */
@@ -499,7 +530,7 @@ function parseHandsOnBlock(lines: string[]): {
   // The input text a wrapped line would continue.
   let openSource: InputSource | null = null;
 
-  for (const rawLine of bodyLines) {
+  for (const [lineIndex, rawLine] of bodyLines.entries()) {
     const ran = toolCalls.at(-1);
     const renames = parseRenames(rawLine);
     if (ran) ran.renames.push(...renames);
@@ -552,9 +583,7 @@ function parseHandsOnBlock(lines: string[]): {
     const bulletMatch = rawLine.match(/^(\s*)[-*]\s+(.*)$/);
     if (!bulletMatch) {
       // Authors wrap long lines, often right before the tool an input comes from.
-      const isText =
-        /^\s*[^\s>]/.test(rawLine) && !/^\s*(?:\{:|\{%\s*snippet|!\[|<|```)/.test(rawLine);
-      if (openSource && isText) openSource.text += ` ${rawLine.trim()}`;
+      if (openSource && isTextLine(rawLine)) openSource.text += ` ${rawLine.trim()}`;
       else openSource = null;
       continue;
     }
@@ -589,6 +618,15 @@ function parseHandsOnBlock(lines: string[]): {
     );
     if (sectionMatch) {
       const label = cleanLabel(sectionMatch[1]);
+      const isParameter = /\*\s*:$/.test(content) && !datasetIcon && !/^In\s/i.test(content);
+      const expectedValue = isParameter ? readValueBelow(bodyLines, lineIndex + 1) : "";
+      if (label && expectedValue) {
+        currentTool.settings.push({
+          labelPath: [...paramStack.map((p) => p.label), label],
+          expectedValue,
+          importance: "notable",
+        });
+      }
       if (label) paramStack.push({ indent, label });
       continue;
     }

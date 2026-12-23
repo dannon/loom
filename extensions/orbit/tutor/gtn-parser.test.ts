@@ -263,3 +263,70 @@ describe("quotes and asterisks in a label", () => {
     expect(labels('*"First key"* and *"Second key"*: `a`')).toEqual([]);
   });
 });
+
+describe("values written below their label", () => {
+  const QUERY = `{% tool [Query Tabular](${TS}/iuc/query_tabular/query_tabular/3.3.2) %}`;
+  const settings = (...params: string[]) =>
+    parse(
+      "> <hands-on-title>Query</hands-on-title>",
+      `> 1. ${QUERY} with the following parameters:`,
+      ...params.map((p) => `>    ${p}`),
+      "{: .hands_on}",
+    )[0].settings.map((s) => [s.labelPath.join(" > "), s.expectedValue]);
+
+  it("reads a quoted value on the next line, even when it wraps", () => {
+    expect(
+      settings(
+        '- *"Column names"*:',
+        "  `id,name,length`",
+        '- *"Skip reads that are"*:',
+        "  `Unmapped` **and** `Duplicate`",
+        '- *"Extra columns"*:  ',
+        "  `start, end,",
+        "  strand`",
+        '- *"Header"*: `Yes`',
+      ),
+    ).toEqual([
+      ["Column names", "id,name,length"],
+      ["Skip reads that are", "Unmapped, Duplicate"],
+      ["Extra columns", "start, end, strand"],
+      ["Header", "Yes"],
+    ]);
+  });
+
+  it("reads a code block as the value, keeping its lines and inner quotes", () => {
+    expect(
+      settings(
+        '- *"SQL query"*:',
+        "  ``` sql",
+        "  SELECT c1 AS `name`",
+        "    FROM t1",
+        "  ```",
+        '- *"Header"*: `No`',
+      ),
+    ).toEqual([
+      ["SQL query", "SELECT c1 AS `name`\n  FROM t1"],
+      ["Header", "No"],
+    ]);
+  });
+
+  it("keeps the settings listed under such a value inside it", () => {
+    expect(settings('- *"Report"*:', "  `Custom`", '    - *"Columns"*: `c1`')).toEqual([
+      ["Report", "Custom"],
+      ["Report > Columns", "c1"],
+    ]);
+  });
+
+  it("does not take a heading's list or a remark for its value", () => {
+    expect(
+      settings(
+        '- *"Table options"*:',
+        '    - *"Name"*: `t1`',
+        '- In *"Output"*:',
+        "  see `Help` for the choices",
+        '- *"Filters"*:',
+        "  these are optional",
+      ),
+    ).toEqual([["Table options > Name", "t1"]]);
+  });
+});
