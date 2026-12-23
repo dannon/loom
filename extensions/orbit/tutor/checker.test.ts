@@ -632,6 +632,52 @@ describe("checker", () => {
     });
   });
 
+  describe("two settings with one label when the form is missing", () => {
+    const check = async (first: string, second: string) => {
+      const step: LessonSpec["steps"][number] = {
+        ...baseLesson.steps[2],
+        upstreamStepIds: [],
+        settings: [
+          { labelPath: ["Minimum length"], expectedValue: "20", importance: "notable" },
+          ...["Plot 1", "Plot 2"].map((plot) => ({
+            labelPath: [plot, "Line style"],
+            expectedValue: "dashed",
+            importance: "notable" as const,
+          })),
+        ],
+      };
+      const client = makeMockGalaxyClient({
+        datasets: { ds: { id: "ds", name: "Trimmed", state: "ok", creating_job: "job" } },
+        jobs: { job: { id: "job", tool_id: step.toolId!, state: "ok" } },
+        params: {
+          job: {
+            parameters: [
+              { text: "Minimum length", depth: 1, value: "20" },
+              { text: "Line style", depth: 2, value: first },
+              { text: "Line style", depth: 2, value: second },
+            ],
+          },
+        },
+      });
+      return checkLessonStep(client, { ...baseLesson, steps: [step] }, step.id, "ds");
+    };
+
+    it("does not pass a step when only one of them has its value", async () => {
+      for (const values of [
+        ["dashed", "dotted"],
+        ["dotted", "dashed"],
+      ]) {
+        const verdict = await check(values[0], values[1]);
+        expect(verdict.status).toBe("not_checkable");
+        expect(verdict.criteria.some((c) => c.status === "differs")).toBe(false);
+      }
+    });
+
+    it("still passes a step when both have it", async () => {
+      expect((await check("dashed", "dashed")).status).toBe("matched");
+    });
+  });
+
   it("finds FastQC sibling text output when learner links the HTML dataset", async () => {
     const client = makeMockGalaxyClient({
       datasets: {

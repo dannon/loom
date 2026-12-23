@@ -609,6 +609,12 @@ function settingsWithoutOwnRow(settings: LessonSetting[], rows: FlattenedParamet
   for (const [i, setting] of settings.entries()) {
     byLeaf.set(leafOf(setting), [...(byLeaf.get(leafOf(setting)) ?? []), i]);
   }
+  // Without the form a value we cannot explain is no evidence, and one setting's own value in
+  // another's row would hide it.
+  const mayHold = (setting: LessonSetting, row: FlattenedParameter): boolean => {
+    const holds = compareRow(setting, row, true);
+    return row.form ? holds !== false : holds === true;
+  };
   const crowded: number[] = [];
   for (const group of byLeaf.values()) {
     // With fewer rows than settings the tutorial names a row twice, so sharing is expected.
@@ -616,7 +622,7 @@ function settingsWithoutOwnRow(settings: LessonSetting[], rows: FlattenedParamet
     const ownerOf = new Map<FlattenedParameter, number>();
     const place = (i: number, tried: Set<FlattenedParameter>): boolean =>
       rows[i].some((row) => {
-        if (tried.has(row) || compareRow(settings[i], row, true) === false) return false;
+        if (tried.has(row) || !mayHold(settings[i], row)) return false;
         tried.add(row);
         const owner = ownerOf.get(row);
         if (owner !== undefined && !place(owner, tried)) return false;
