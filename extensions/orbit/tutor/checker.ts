@@ -1086,6 +1086,27 @@ async function fetchRunParameters(
   return results;
 }
 
+/** Whether a dataset the step names is what this run was given in that field. */
+function usesNamedInput(step: LessonStep, { flattened }: RunParameters): boolean {
+  return step.inputs.some(({ labelPath, description }) => {
+    const label = normalizeLabelSegment(labelPath[labelPath.length - 1]);
+    const names = [...description.matchAll(/`([^`]+)`/g)].map((m) => normalizeSettingValue(m[1]));
+    return flattened.some(
+      (p) =>
+        p.normalizedPath[p.normalizedPath.length - 1] === label &&
+        (!p.form || isDatasetInput(p.form.input)) &&
+        // Shown as "3: reads.fastq", with several datasets on one line or on a line each.
+        (p.displayValue ?? "")
+          .split(/, |\n/)
+          .some((shown) => names.includes(normalizeSettingValue(shown.replace(/^\s*\d+:\s/, "")))),
+    );
+  });
+}
+
+function versionOf(job: GalaxyJobSummary): string | undefined {
+  return job.tool_version || parseToolId(job.tool_id).version;
+}
+
 // A confirmed difference outweighs lineage: tutorials name the tool an input came from
 // more reliably than which run of it.
 const RUN_SCORE = {
@@ -1101,11 +1122,12 @@ const RUN_SCORE = {
  * runs). Suggestions are never auto-applied; learners confirm them in the checklist.
  *
  * Runs of one tool are told apart by their settings, then by which upstream outputs
- * they used, then by their place in the history among the other steps' runs. A lone run
- * with wrong settings is still suggested, because the learner needs it linked to be told
- * what differs. A run that contradicts a step is withheld only when another step already has
- * a run and this one matches more of that step, or as much and was made at that point. So is
- * a failed attempt at another step, made at that point, when this step's settings say nothing.
+ * they used, then by their place in the history among the other steps' runs, and last by
+ * the dataset names and tool version the tutorial gives. A lone run with wrong settings is
+ * still suggested, because the learner needs it linked to be told what differs. A run that
+ * contradicts a step is withheld only when another step already has a run and this one matches
+ * more of that step, or as much and was made at that point. So is a failed attempt at another
+ * step, made at that point, when this step's settings say nothing.
  */
 export async function suggestStepLinks(
   client: GalaxyReadClient,
@@ -1201,6 +1223,17 @@ export async function suggestStepLinks(
     client,
     runs.filter((_, r) => isContested(r)).map((run) => run.job),
   );
+  // A learner who ran one version throughout did not pick it for the step that pins it.
+  const versionsRun = new Map<string, Set<string | undefined>>();
+  for (const job of jobs.filter((j) => j.state === "ok")) {
+    const { tool } = parseToolId(job.tool_id);
+    versionsRun.set(tool, (versionsRun.get(tool) ?? new Set()).add(versionOf(job)));
+  }
+  const hasPinnedVersion = (step: LessonStep, job: GalaxyJobSummary): boolean =>
+    versionsRun.get(parseToolId(job.tool_id).tool)!.size > 1 &&
+    step.toolVersion !== undefined &&
+    versionOf(job) === step.toolVersion;
+
   const grades = steps.map((step, s) => {
     return runs.map((run, r) => {
       const read = candidates[s][r] ? parameters.get(run.job.id) : undefined;
@@ -1210,6 +1243,10 @@ export async function suggestStepLinks(
         differs: criteria.filter((c) => c.status === "differs").length,
         unconfirmed: criteria.filter((c) => c.status === "not_checkable" && c.actual !== undefined)
           .length,
+        clues: candidates[s][r]
+          ? Number(read !== undefined && usesNamedInput(step, read)) +
+            Number(hasPinnedVersion(step, run.job))
+          : 0,
       };
     });
   });
@@ -1266,6 +1303,10 @@ export async function suggestStepLinks(
   // Learners do work out of order, so all anchors together (at most one per step) weigh less
   // than one point, even counted double and summed over the two pairs of a swap.
   const pointWeight = 4 * lesson.steps.length + 1;
+  // Learners rename datasets and use other versions, so these clues (at most two
+  // per run, counted double like the order) only settle what order leaves open. Weights stay
+  // whole, because assignRuns needs equal totals to compare as equal.
+  const orderUnit = 9;
 
   const assignExcept = (withheld: Set<string>) =>
     assignRuns(steps.length, runs.length, (s, r) => {
@@ -1279,8 +1320,11 @@ export async function suggestStepLinks(
       }
       // Two steps with the same settings score the same whichever gets the good run and whichever
       // the failed attempt. Made at the same point, the good run belongs to the step done there.
-      const orderWeight = grades[s][r].differs === 0 ? 2 : 1;
-      return score * pointWeight + orderWeight * countInOrder(s, r);
+      const weight = grades[s][r].differs === 0 ? 2 : 1;
+      return (
+        (score * pointWeight + weight * countInOrder(s, r)) * orderUnit +
+        weight * grades[s][r].clues
+      );
     });
 
   /** Whether the run looks like a spare attempt at another step, which has a run already. */

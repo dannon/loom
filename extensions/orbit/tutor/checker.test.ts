@@ -1307,6 +1307,78 @@ describe("checker", () => {
       });
     });
 
+    describe("when settings and order leave two steps open", () => {
+      const at = (version: string) => FILTER.replace("1.10.2+galaxy3", version);
+      const pinned = (index: number, version: string) => ({
+        ...step(index, cells("200")),
+        toolId: at(version),
+        toolVersion: version,
+      });
+      const reading = (index: number, description: string) => ({
+        ...step(index, cells("200")),
+        inputs: [{ labelPath: ["Annotated data matrix"], description, isCollection: false }],
+      });
+      const cellsRun = (id: string, tool = FILTER) => ({
+        id,
+        method: "pp.filter_cells",
+        min: "200",
+        tool,
+      });
+      const twoVersions = lessonOf(pinned(1, "1.9.6+galaxy1"), pinned(2, "1.10.2+galaxy3"));
+
+      it("goes by the pinned tool version when the learner ran more than one", async () => {
+        const typo = { ...cellsRun("typo", at("1.9.6+galaxy1")), min: "20" };
+        for (const runs of [
+          [typo, cellsRun("good")],
+          [cellsRun("good"), typo],
+        ]) {
+          expect(await linksFor(historyOf(runs), twoVersions)).toMatchObject({
+            "step-2": "ds_good",
+          });
+        }
+      });
+
+      it("ignores the version when the learner ran the same one throughout", async () => {
+        expect(await linksFor(historyOf([cellsRun("a")]), twoVersions)).toEqual({
+          "step-1": "ds_a",
+        });
+      });
+
+      it("goes by the dataset the tutorial names for an input", async () => {
+        const lesson = lessonOf(
+          reading(1, "`pbmc3k` (Input dataset)"),
+          reading(2, "`pbmc3k.h5ad` (output of **Import Anndata**)"),
+        );
+        expect(await linksFor(historyOf([cellsRun("a")]), lesson)).toEqual({ "step-2": "ds_a" });
+      });
+
+      it("gives the good run, not the failed attempt, to the step the clues point at", async () => {
+        const lesson = lessonOf(reading(1, "`raw counts`"), reading(2, "`pbmc3k.h5ad`"));
+        const typo = { ...cellsRun("typo"), min: "20" };
+        for (const runs of [
+          [typo, cellsRun("good")],
+          [cellsRun("good"), typo],
+        ]) {
+          expect(await linksFor(historyOf(runs), lesson)).toMatchObject({ "step-2": "ds_good" });
+        }
+      });
+
+      it("puts order first, as learners may use another dataset", async () => {
+        const genesStep = step(2, genes("3"));
+        const lesson = lessonOf(reading(1, "`raw counts`"), genesStep, reading(3, "`pbmc3k.h5ad`"));
+        const client = historyOf([cellsRun("a"), { id: "g", method: "pp.filter_genes", min: "3" }]);
+        expect(await linksFor(client, lesson)).toEqual({ "step-1": "ds_a", "step-2": "ds_g" });
+      });
+
+      it("keeps two good runs in order when neither clue tells them apart", async () => {
+        const client = historyOf([cellsRun("a"), cellsRun("b")]);
+        expect(await linksFor(client, twoVersions)).toEqual({
+          "step-1": "ds_a",
+          "step-2": "ds_b",
+        });
+      });
+    });
+
     it("never offers one run for two steps, or a run the learner already linked", async () => {
       const lesson = lessonOf(step(1, cells("200")), step(2, genes("3")));
       const client = historyOf([{ id: "g", method: "pp.filter_genes", min: "3" }]);
