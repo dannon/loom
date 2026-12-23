@@ -1166,6 +1166,37 @@ describe("checker", () => {
         });
       });
 
+      describe("a good run and a failed attempt when two steps have the same settings", () => {
+        const [typo, good] = [filter("typo", "20"), filter("good")];
+
+        it.each([
+          ["typo first", [typo, good]],
+          ["good run first", [good, typo]],
+        ])("gives the good run to the step done at that point: %s", async (_, attempts) => {
+          expect(await linksFor(historyOf([plot, ...attempts]), lesson)).toEqual({
+            "step-2": "ds_plot",
+            "step-3": "ds_good",
+          });
+          expect(await linksFor(historyOf([...attempts, plot]), lesson)).toEqual({
+            "step-1": "ds_good",
+            "step-2": "ds_plot",
+          });
+        });
+
+        it("still offers the flawed run when it is that step's only one", async () => {
+          expect(await linksFor(historyOf([typo, plot, good]), lesson)).toEqual({
+            "step-1": "ds_typo",
+            "step-2": "ds_plot",
+            "step-3": "ds_good",
+          });
+          expect(await linksFor(historyOf([good, plot, typo]), lesson)).toEqual({
+            "step-1": "ds_good",
+            "step-2": "ds_plot",
+            "step-3": "ds_typo",
+          });
+        });
+      });
+
       it("lets settings and inputs outweigh the order", async () => {
         const redone = historyOf([filter("typo", "20"), plot, filter("fixed")]);
         expect(await linksFor(redone, lessonOf(step(1, cells("200")), plotStep(2)))).toEqual({

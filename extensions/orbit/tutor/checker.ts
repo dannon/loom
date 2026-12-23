@@ -1253,8 +1253,8 @@ export async function suggestStepLinks(
     return countInOrder(other, r, rest) > countInOrder(s, r, rest);
   };
   // Learners do work out of order, so all anchors together (at most one per step) weigh less
-  // than one point, even summed over the two pairs of a swap.
-  const pointWeight = 2 * lesson.steps.length + 1;
+  // than one point, even counted double and summed over the two pairs of a swap.
+  const pointWeight = 4 * lesson.steps.length + 1;
 
   const assignExcept = (withheld: Set<string>) =>
     assignRuns(steps.length, runs.length, (s, r) => {
@@ -1266,7 +1266,10 @@ export async function suggestStepLinks(
           score += RUN_SCORE.suggestedUpstream;
         }
       }
-      return score * pointWeight + countInOrder(s, r);
+      // Two steps with the same settings score the same whichever gets the good run and whichever
+      // the failed attempt. Made at the same point, the good run belongs to the step done there.
+      const orderWeight = grades[s][r].differs === 0 ? 2 : 1;
+      return score * pointWeight + orderWeight * countInOrder(s, r);
     });
 
   /** Whether the run looks like a spare attempt at another step, which has a run already. */
