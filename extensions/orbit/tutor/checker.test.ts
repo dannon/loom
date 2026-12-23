@@ -1166,6 +1166,51 @@ describe("checker", () => {
         });
       });
 
+      describe("a failed attempt and a step whose settings say nothing about it", () => {
+        const silent = lessonOf(step(1, []), plotStep(2), step(3, cells("200")));
+        const [typo, good] = [filter("typo", "20"), filter("good")];
+
+        it.each([
+          ["typo first", [typo, good]],
+          ["good run first", [good, typo]],
+        ])("is a spare attempt when made around the good run: %s", async (_, attempts) => {
+          expect(await linksFor(historyOf([plot, ...attempts]), silent)).toEqual({
+            "step-2": "ds_plot",
+            "step-3": "ds_good",
+          });
+        });
+
+        it("is still offered when it was made where that step belongs", async () => {
+          expect(await linksFor(historyOf([typo, plot, good]), silent)).toEqual({
+            "step-1": "ds_typo",
+            "step-2": "ds_plot",
+            "step-3": "ds_good",
+          });
+        });
+
+        it("is still offered when it is no failed attempt at the other step", async () => {
+          expect(await linksFor(historyOf([plot, filter("again"), good]), silent)).toEqual({
+            "step-1": "ds_again",
+            "step-2": "ds_plot",
+            "step-3": "ds_good",
+          });
+        });
+
+        it("is still offered when its settings cannot be read", async () => {
+          const client = historyOf([plot, typo, good]);
+          const read = client.getJobParametersDisplay;
+          client.getJobParametersDisplay = async (id) => {
+            if (id === "typo") throw new Error("403");
+            return read(id);
+          };
+          expect(await linksFor(client, silent)).toEqual({
+            "step-1": "ds_typo",
+            "step-2": "ds_plot",
+            "step-3": "ds_good",
+          });
+        });
+      });
+
       describe("a good run and a failed attempt when two steps have the same settings", () => {
         const [typo, good] = [filter("typo", "20"), filter("good")];
 

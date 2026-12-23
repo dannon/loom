@@ -1104,7 +1104,8 @@ const RUN_SCORE = {
  * they used, then by their place in the history among the other steps' runs. A lone run
  * with wrong settings is still suggested, because the learner needs it linked to be told
  * what differs. A run that contradicts a step is withheld only when another step already has
- * a run and this one matches more of that step, or as much and was made at that point.
+ * a run and this one matches more of that step, or as much and was made at that point. So is
+ * a failed attempt at another step, made at that point, when this step's settings say nothing.
  */
 export async function suggestStepLinks(
   client: GalaxyReadClient,
@@ -1283,20 +1284,25 @@ export async function suggestStepLinks(
     });
 
   /** Whether the run looks like a spare attempt at another step, which has a run already. */
-  const isSpareAttempt = (s: number, r: number, assigned: Map<number, number>): boolean =>
-    grades[s][r].differs > 0 &&
-    [...assigned].some(([other, chosen]) => {
+  const isSpareAttempt = (s: number, r: number, assigned: Map<number, number>): boolean => {
+    const here = grades[s][r];
+    // A step whose settings say nothing about the run gives no reason to call it this step's own.
+    const isSilent = here.matched === 0 && here.differs === 0;
+    if (here.differs === 0 && !isSilent) return false;
+    return [...assigned].some(([other, chosen]) => {
       if (other === s || !candidates[other][r]) return false;
-      const here = grades[s][r];
       const there = grades[other][r];
+      // It may still be this step's only attempt, so where the settings do not favour the other
+      // step, it takes both a better run there and the history order to rule that out.
+      const isBeaten = () =>
+        settingsScore(other, chosen) > settingsScore(other, r) && isPlacedAt(other, s, r);
+      if (isSilent) return there.differs > 0 && isBeaten();
       // A step that lists few settings contradicts nothing, which does not make the run its
       // own; one that lists many can match more and still contradict the run more.
       if (there.differs > here.differs) return false;
-      if (there.matched !== here.matched) return there.matched > here.matched;
-      // The settings do not favour this step, but it may still be its only attempt, so it takes
-      // both a better run at the other step and the history order to rule that out.
-      return settingsScore(other, chosen) > settingsScore(other, r) && isPlacedAt(other, s, r);
+      return there.matched === here.matched ? isBeaten() : there.matched > here.matched;
     });
+  };
 
   const assign = (): Map<number, number> => {
     const withheld = new Set<string>();
