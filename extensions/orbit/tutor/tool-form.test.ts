@@ -255,6 +255,14 @@ describe("one value written in two ways", () => {
     expect(compareWithForm("Sheep: bosTau9", "bosTau9", genome)).toBeNull();
   });
 
+  it("compares a query over several lines whatever its line breaks and indentation", () => {
+    const text = { type: "text" };
+    const query = "SELECT c1 AS `name`,\n  c2\nFROM t1";
+    expect(compareWithForm(query, query.replace(/\n/g, "\r\n"), text)).toBe(true);
+    expect(compareWithForm(query, "SELECT c1 AS `name`, c2 FROM t1", text)).toBe(true);
+    expect(compareWithForm(query, query.replace("t1", "t2"), text)).toBe(false);
+  });
+
   it("reads a picked column where the tool has a text field", () => {
     const text = { type: "text" };
     expect(compareWithForm("Column: 7", "7", text)).toBe(true);
