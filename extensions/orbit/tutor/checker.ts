@@ -1043,6 +1043,12 @@ interface CandidateRun {
   accepts: (step: LessonStep) => boolean;
 }
 
+/** Where the run of a step sits, in the tutorial and in the history. */
+interface Placed {
+  step: number;
+  hid: number;
+}
+
 const PARAMETER_FETCH_BATCH = 8;
 
 interface RunParameters {
@@ -1090,9 +1096,10 @@ const RUN_SCORE = {
  * runs). Suggestions are never auto-applied; learners confirm them in the checklist.
  *
  * Runs of one tool are told apart by their settings, then by which upstream outputs
- * they used, then by order. A lone run with wrong settings is still suggested, because
- * the learner needs it linked to be told what differs. A run that contradicts a step is
- * withheld only when it matches more of another step, and that step already has a run.
+ * they used, then by their place in the history among the other steps' runs. A lone run
+ * with wrong settings is still suggested, because the learner needs it linked to be told
+ * what differs. A run that contradicts a step is withheld only when it matches more of
+ * another step, and that step already has a run.
  */
 export async function suggestStepLinks(
   client: GalaxyReadClient,
@@ -1216,6 +1223,33 @@ export async function suggestStepLinks(
     );
   };
 
+  const indexOf = new Map(lesson.steps.map((step, i) => [step.id, i]));
+  const placeOf = (s: number, r: number): Placed => ({
+    step: indexOf.get(steps[s].id)!,
+    hid: runs[r].datasets[0].hid,
+  });
+  const linkedPlaces = contents.flatMap(({ id, hid }): Placed[] =>
+    lesson.steps.flatMap((step, i) => (existingLinks[step.id] === id ? [{ step: i, hid }] : [])),
+  );
+
+  /** Whether the run is this step's by its settings or tool alone, so others can be placed by it. */
+  const isClear = (s: number, r: number): boolean =>
+    (!isContested(r) || (grades[s][r].matched > 0 && grades[s][r].differs === 0)) &&
+    steps.every(
+      (_, other) =>
+        other === s || !candidates[other][r] || settingsScore(other, r) < settingsScore(s, r),
+    );
+
+  let anchors = linkedPlaces;
+  /** How many of the anchors the run is on the right side of, if it belongs to this step. */
+  const countInOrder = (s: number, r: number): number => {
+    const { step, hid } = placeOf(s, r);
+    return anchors.filter((a) => a.step !== step && a.step < step === a.hid < hid).length;
+  };
+  // Learners do work out of order, so all anchors together (at most one per step) weigh less
+  // than one point, even summed over the two pairs of a swap.
+  const pointWeight = 2 * lesson.steps.length + 1;
+
   const assignExcept = (withheld: Set<string>) =>
     assignRuns(steps.length, runs.length, (s, r) => {
       if (!candidates[s][r] || withheld.has(`${s} ${r}`)) return null;
@@ -1226,7 +1260,7 @@ export async function suggestStepLinks(
           score += RUN_SCORE.suggestedUpstream;
         }
       }
-      return score;
+      return score * pointWeight + countInOrder(s, r);
     });
 
   /** Whether the run looks like a spare attempt at another step, which has a run already. */
@@ -1279,14 +1313,19 @@ export async function suggestStepLinks(
     };
   };
 
-  // Which upstream run a step used is only known once that upstream step has a run, so
-  // repeat with the previous round's suggestions. The cap covers rounds that alternate.
+  // Which upstream run a step used, and which runs came before and after it, is only known
+  // once those other steps have a run, so repeat with the previous round's suggestions. The
+  // cap covers rounds that alternate.
   let previous = "";
   for (let round = 0; round < 4; round++) {
     const assigned = assign();
     const current = JSON.stringify([...assigned].sort(([a], [b]) => a - b));
     if (current === previous) break;
     previous = current;
+    anchors = [
+      ...linkedPlaces,
+      ...[...assigned].filter(([s, r]) => isClear(s, r)).map(([s, r]) => placeOf(s, r)),
+    ];
     for (const [s, step] of steps.entries()) {
       const r = assigned.get(s);
       if (r === undefined) suggestions.delete(step.id);

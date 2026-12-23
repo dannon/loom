@@ -877,7 +877,7 @@ describe("checker", () => {
 
     /** One output per run, in history order; `from` is the dataset the run used. */
     const historyOf = (
-      runs: { id: string; method: string; min: string; from?: string }[],
+      runs: { id: string; method: string; min: string; from?: string; tool?: string }[],
       withParams = true,
     ) =>
       makeMockGalaxyClient({
@@ -895,7 +895,7 @@ describe("checker", () => {
             r.id,
             {
               id: r.id,
-              tool_id: FILTER,
+              tool_id: r.tool ?? FILTER,
               state: "ok",
               inputs: { adata: { id: r.from ?? "ds_raw", src: "hda" } },
             },
@@ -1083,6 +1083,66 @@ describe("checker", () => {
         { "step-1": "ds_linked" },
       );
       expect(suggestions).toMatchObject([{ stepId: "step-2", datasetId: "ds_c", confidence }]);
+    });
+
+    describe("placing equal runs by the steps around them", () => {
+      const plotStep = (index: number): LessonSpec["steps"][number] => ({
+        ...step(index, []),
+        title: `Plot ${index}`,
+        toolName: "Scanpy plot",
+        toolId: "toolshed.g2.bx.psu.edu/repos/iuc/scanpy_plot/scanpy_plot/1.10.2+galaxy3",
+        toolRepo: "scanpy_plot",
+      });
+      const plot = {
+        id: "plot",
+        method: "",
+        min: "",
+        tool: "toolshed.g2.bx.psu.edu/repos/iuc/scanpy_plot/scanpy_plot/1.10.2+galaxy3",
+      };
+      const filter = (id: string, min = "200") => ({ id, method: "pp.filter_cells", min });
+      const lesson = lessonOf(step(1, cells("200")), plotStep(2), step(3, cells("200")));
+
+      it("leaves out the step that was skipped, whichever it is", async () => {
+        expect(await linksFor(historyOf([plot, filter("a")]), lesson)).toEqual({
+          "step-2": "ds_plot",
+          "step-3": "ds_a",
+        });
+        expect(await linksFor(historyOf([filter("a"), plot]), lesson)).toEqual({
+          "step-1": "ds_a",
+          "step-2": "ds_plot",
+        });
+      });
+
+      it("goes by a link the learner made", async () => {
+        expect(
+          await linksFor(historyOf([plot, filter("a")]), lesson, { "step-2": "ds_plot" }),
+        ).toEqual({ "step-3": "ds_a" });
+      });
+
+      it("goes by a run that only its settings tell apart", async () => {
+        const client = historyOf([{ id: "g", method: "pp.filter_genes", min: "3" }, filter("a")]);
+        const oneTool = lessonOf(step(1, cells("200")), step(2, genes("3")), step(3, cells("200")));
+        expect(await linksFor(client, oneTool)).toEqual({ "step-2": "ds_g", "step-3": "ds_a" });
+      });
+
+      it("lets settings and inputs outweigh the order", async () => {
+        const redone = historyOf([filter("typo", "20"), plot, filter("fixed")]);
+        expect(await linksFor(redone, lessonOf(step(1, cells("200")), plotStep(2)))).toEqual({
+          "step-1": "ds_fixed",
+          "step-2": "ds_plot",
+        });
+        const late = historyOf([plot, { ...filter("a"), from: "ds_raw" }]);
+        const fromUpload = lessonOf(
+          { ...step(1, []), id: "upload", kind: "upload" },
+          step(2, cells("200"), ["upload"]),
+          plotStep(3),
+          step(4, cells("200")),
+        );
+        expect(await linksFor(late, fromUpload, { upload: "ds_raw" })).toEqual({
+          "step-2": "ds_a",
+          "step-3": "ds_plot",
+        });
+      });
     });
 
     it("never offers one run for two steps, or a run the learner already linked", async () => {
