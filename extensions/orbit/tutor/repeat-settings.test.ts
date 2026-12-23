@@ -437,3 +437,78 @@ describe("settings the tutorial marks with a dataset icon", () => {
     expect(verdict.criteria.filter((c) => c.kind === "setting")).toEqual([]);
   });
 });
+
+describe("a label the tutorial shortened", () => {
+  const field = (label: string, type = "text"): GalaxyToolInput => ({ type, name: label, label });
+  const row = (text: string, value: string) => ({ text, depth: 1, value });
+  const size = "Expected genome size (for example, 5m or 2.6g)";
+  const coverage = "Minimum read coverage";
+  const shortened: Setting = [["Expected genome size"], "4m"];
+  const settingsOf = (verdict: StepVerdict) => verdict.criteria.filter((c) => c.kind === "setting");
+
+  it("is read as the one field that holds it, and reported as the tutorial wrote it", async () => {
+    const verdict = await check([shortened], [row(size, "4m")], [field(size), field(coverage)]);
+    expect(verdict.status).toBe("matched");
+    expect(settingsOf(verdict)).toMatchObject([
+      { label: "Expected genome size", status: "matched", actual: "4m" },
+    ]);
+  });
+
+  it("allows for punctuation that differs", async () => {
+    const label = "Trim! low-quality ends";
+    const verdict = await check(
+      [[["Trim low-quality, ends"], "15"]],
+      [row(label, "15")],
+      [field(label)],
+    );
+    expect(verdict.status).toBe("matched");
+  });
+
+  it("neither fails nor passes a step whose value there is another one", async () => {
+    const verdict = await check(
+      [shortened, [[coverage], "10"]],
+      [row(size, "9m"), row(coverage, "10")],
+      [field(size), field(coverage)],
+    );
+    expect(verdict.status).toBe("not_checkable");
+    expect(settingsOf(verdict)).toMatchObject([
+      { label: "Expected genome size", status: "not_checkable", actual: "9m" },
+      { status: "matched" },
+    ]);
+  });
+
+  it.each<[string, Setting[], GalaxyToolInput[]]>([
+    ["several fields hold it", [shortened], [field(size), field("Expected genome size range")]],
+    [
+      "another setting names that field",
+      [shortened, [[size], "4m"]],
+      [field(size), field(coverage)],
+    ],
+    ["it is only a word or two", [[["Genome size"], "4m"]], [field(size)]],
+    ["the field takes a dataset", [shortened], [field(size, "data")]],
+    // The learner chose the branch without it, so the longer label is a different field.
+    [
+      "the form has the label itself in another branch",
+      [shortened],
+      [
+        field(size),
+        {
+          type: "conditional",
+          name: "mode",
+          test_param: field("Mode", "select"),
+          cases: [{ value: "a", inputs: [field("Expected genome size")] }],
+        },
+      ],
+    ],
+  ])("is left alone when %s", async (_, settings, form) => {
+    const verdict = await check(settings, [row(size, "4m")], form);
+    const [first] = settingsOf(verdict);
+    expect(first.status).toBe("not_checkable");
+    expect(first.actual).toBeUndefined();
+  });
+
+  it("is not guessed at without the tool form", async () => {
+    const verdict = await check([shortened], [row(size, "4m")]);
+    expect(settingsOf(verdict)).toMatchObject([{ status: "not_checkable" }]);
+  });
+});

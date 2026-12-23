@@ -209,7 +209,7 @@ function words(text: string): string {
 }
 
 /** The words of a label without its punctuation, with "1.5e6" and "1,500,000" as 1500000. */
-function looseWords(text: string): string {
+export function looseWords(text: string): string {
   const plain = collapse(text)
     .replace(/(?<![\w.,])\d{1,3}(?:,\d{3})+(?![\w,]|\.\d)/g, (n) => n.replace(/,/g, ""))
     .replace(/(?<![\w.])\d+(?:\.\d+)?e\+?\d+(?![\w]|\.\d)/g, (n) =>

@@ -14,6 +14,7 @@ import {
   alignRowsToForm,
   compareWithForm,
   listFormInputs,
+  looseWords,
   offersValue,
   type FormMatch,
 } from "./tool-form";
@@ -633,15 +634,75 @@ function settingKey(labelPath: string[]): string {
   return JSON.stringify([...names, normalizeLabelSegment(labelPath[labelPath.length - 1])]);
 }
 
+interface GradedSetting extends LessonSetting {
+  /** The tutorial's own label path, when the field it means had to be guessed. */
+  tutorialPath?: string[];
+}
+
+// One or two words ("Outputs", "Output format") turn up in labels of unrelated fields.
+const MIN_SHORTENED_WORDS = 3;
+
+/**
+ * Give settings whose label the form does not have the label of the one field they can mean:
+ * tutorials leave off the end of a long label, and tool updates change its punctuation.
+ */
+function withFormLabels(settings: LessonSetting[], fields: GalaxyToolInput[]): GradedSetting[] {
+  const leaves = new Set(settings.map(leafOf));
+  const labels = new Map(
+    fields.map((f) => [normalizeLabelSegment(f.label || f.name || ""), f.label || f.name || ""]),
+  );
+  const datasets = new Set(
+    fields.filter(isDatasetInput).map((f) => normalizeLabelSegment(f.label || f.name || "")),
+  );
+  const findMeant = (leaf: string): string | undefined => {
+    const text = looseWords(leaf);
+    if (labels.has(leaf) || !text) return undefined;
+    const holding = [...labels.keys()].filter((l) => ` ${looseWords(l)} `.includes(` ${text} `));
+    const same = holding.filter((l) => looseWords(l) === text);
+    if (same.length === 0 && text.split(" ").length < MIN_SHORTENED_WORDS) return undefined;
+    const [meant, ...others] = same.length > 0 ? same : holding;
+    return others.length > 0 || datasets.has(meant) ? undefined : meant;
+  };
+  const meantBy = new Map([...leaves].map((leaf) => [leaf, findMeant(leaf)]));
+  return settings.map((setting) => {
+    const meant = meantBy.get(leafOf(setting));
+    // A field that another of the step's settings names is taken.
+    const isTaken = [...leaves].some(
+      (leaf) => leaf !== leafOf(setting) && (leaf === meant || meantBy.get(leaf) === meant),
+    );
+    if (meant === undefined || isTaken) return setting;
+    const { labelPath } = setting;
+    return {
+      ...setting,
+      labelPath: [...labelPath.slice(0, -1), labels.get(meant)!],
+      tutorialPath: labelPath,
+    };
+  });
+}
+
+/** Report a guessed field under the tutorial's label, and never as a mistake. */
+function gradeGuessedLabel(setting: GradedSetting, verdict: CriterionVerdict): CriterionVerdict {
+  if (!setting.tutorialPath) return verdict;
+  const named = { ...verdict, label: setting.tutorialPath.join(" > ") };
+  if (verdict.status !== "differs") return named;
+  const field = setting.labelPath[setting.labelPath.length - 1];
+  return {
+    ...named,
+    status: "not_checkable",
+    note: `The tutorial's label is not in the tool form; this is the value of "${field}", which may be another setting.`,
+  };
+}
+
 /**
  * The step's settings, plus those the tutorial marks with a dataset icon by mistake
  * (`{% icon param-file %} *"threshold"*: `0.8``). The text cannot tell a value from a
  * dataset's name, so only a form that never uses the label for a dataset settles it.
  */
-function settingsToGrade(step: LessonStep, form: GalaxyToolForm | null): LessonSetting[] {
-  const settings = step.settings.filter((s) => s.importance !== "ignore");
-  if (!form) return settings;
+function settingsToGrade(step: LessonStep, form: GalaxyToolForm | null): GradedSetting[] {
+  const listedSettings = step.settings.filter((s) => s.importance !== "ignore");
+  if (!form) return listedSettings;
   const fields = listFormInputs(form.inputs ?? []);
+  const settings = withFormLabels(listedSettings, fields);
   // Blocks are paired by order, which is lost between the step's two lists.
   const listed = new Set(step.settings.map((s) => settingKey(s.labelPath)));
   const mismarked = step.inputs.flatMap(({ labelPath, description }): LessonSetting[] => {
@@ -665,7 +726,7 @@ function plainValue(description: string): string | undefined {
 }
 
 function gradeSettings(
-  settings: LessonSetting[],
+  settings: GradedSetting[],
   flattened: FlattenedParameter[],
 ): CriterionVerdict[] {
   const groups = new Map<string, number[]>();
@@ -718,7 +779,7 @@ function gradeSettings(
     if (verdicts[i].status !== "not_checkable" || rows[i].length < 2) continue;
     verdicts[i].actual ??= [...new Set(rows[i].map((p) => p.displayValue ?? ""))].join(" / ");
   }
-  return verdicts;
+  return verdicts.map((verdict, i) => gradeGuessedLabel(settings[i], verdict));
 }
 
 /**
