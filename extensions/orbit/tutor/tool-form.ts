@@ -31,6 +31,20 @@ function namesOf(input: GalaxyToolInput): string[] {
   return [input.title, input.label, input.name].filter((n): n is string => Boolean(n));
 }
 
+/** Every field of a form, in all sections, repeats and conditional cases. */
+export function listFormInputs(inputs: GalaxyToolInput[]): GalaxyToolInput[] {
+  return inputs.flatMap((input) => {
+    if (input.type === "conditional") {
+      const cases = (input.cases ?? []).flatMap((c) => listFormInputs(c.inputs ?? []));
+      return input.test_param ? [input.test_param, ...cases] : cases;
+    }
+    if (input.type === "section" || input.type === "repeat") {
+      return listFormInputs(input.inputs ?? []);
+    }
+    return [input];
+  });
+}
+
 function rowMatchesInput(
   row: GalaxyDisplayParameter,
   input: GalaxyToolInput,

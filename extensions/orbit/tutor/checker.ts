@@ -10,7 +10,13 @@
 import { parseToolId } from "./gtn-parser";
 import { parseStepOutput, summarizeMetrics } from "./parsers";
 import { assignRuns } from "./run-assignment";
-import { alignRowsToForm, compareWithForm, offersValue, type FormMatch } from "./tool-form";
+import {
+  alignRowsToForm,
+  compareWithForm,
+  listFormInputs,
+  offersValue,
+  type FormMatch,
+} from "./tool-form";
 import type {
   CondensedHistoryRow,
   CriterionVerdict,
@@ -266,6 +272,10 @@ export interface MatchSettingOptions {
   ignoreNumbers?: boolean;
 }
 
+function isDatasetInput(input: GalaxyToolInput | undefined): boolean {
+  return input?.type === "data" || input?.type === "data_collection";
+}
+
 const DATASET_INPUT_NOTE = "This is a dataset input, so its value is not graded.";
 
 /** The job rows this setting may refer to: one when it is clear, several when it is not. */
@@ -334,7 +344,7 @@ function gradeRows(
     };
   }
   // Which dataset was used is lineage, which never decides a step's status.
-  if (candidates.every((p) => /^data(?:_collection)?$/.test(p.form?.input.type ?? ""))) {
+  if (candidates.every((p) => isDatasetInput(p.form?.input))) {
     return {
       ...base,
       status: "not_checkable",
@@ -615,14 +625,50 @@ function settingsWithoutOwnRow(settings: LessonSetting[], rows: FlattenedParamet
   return crowded;
 }
 
+/** Settings with the same key are the same parameter, in one or several repeat blocks. */
+function settingKey(labelPath: string[]): string {
+  const names = headingsAbove(labelPath).map((h) => h.name);
+  return JSON.stringify([...names, normalizeLabelSegment(labelPath[labelPath.length - 1])]);
+}
+
+/**
+ * The step's settings, plus those the tutorial marks with a dataset icon by mistake
+ * (`{% icon param-file %} *"threshold"*: `0.8``). The text cannot tell a value from a
+ * dataset's name, so only a form that never uses the label for a dataset settles it.
+ */
+function settingsToGrade(step: LessonStep, form: GalaxyToolForm | null): LessonSetting[] {
+  const settings = step.settings.filter((s) => s.importance !== "ignore");
+  if (!form) return settings;
+  const fields = listFormInputs(form.inputs ?? []);
+  // Blocks are paired by order, which is lost between the step's two lists.
+  const listed = new Set(step.settings.map((s) => settingKey(s.labelPath)));
+  const mismarked = step.inputs.flatMap(({ labelPath, description }): LessonSetting[] => {
+    const value = plainValue(description);
+    if (value === undefined || listed.has(settingKey(labelPath))) return [];
+    const label = normalizeLabelSegment(labelPath[labelPath.length - 1]);
+    const named = fields.filter((f) => normalizeLabelSegment(f.label || f.name || "") === label);
+    if (named.length === 0 || named.some(isDatasetInput)) return [];
+    return [{ labelPath, expectedValue: value, importance: "notable" }];
+  });
+  return [...settings, ...mismarked];
+}
+
+/** The value, when a description is nothing but one quoted value, a number or yes/no. */
+function plainValue(description: string): string | undefined {
+  const text = description.trim();
+  return (
+    text.match(/^`([^`]+)`$/)?.[1].trim() ??
+    text.match(/^(?:yes|no|true|false|-?\d+(?:\.\d+)?)$/i)?.[0]
+  );
+}
+
 function gradeSettings(
   settings: LessonSetting[],
   flattened: FlattenedParameter[],
 ): CriterionVerdict[] {
   const groups = new Map<string, number[]>();
   settings.forEach(({ labelPath }, i) => {
-    const names = headingsAbove(labelPath).map((h) => h.name);
-    const key = JSON.stringify([...names, normalizeLabelSegment(labelPath[labelPath.length - 1])]);
+    const key = settingKey(labelPath);
     groups.set(key, [...(groups.get(key) ?? []), i]);
   });
 
@@ -845,7 +891,8 @@ export async function checkLessonStep(
 
   // 2. Settings check (only required and notable settings)
   const activeSettings = step.settings.filter((s) => s.importance !== "ignore");
-  if (activeSettings.length > 0 && toolVerdict.status === "matched") {
+  const mayHaveMismarked = step.inputs.some((i) => plainValue(i.description) !== undefined);
+  if ((activeSettings.length > 0 || mayHaveMismarked) && toolVerdict.status === "matched") {
     const display = await client.getJobParametersDisplay(job.id).catch(() => null);
     if (!display) {
       for (const setting of activeSettings) {
@@ -860,7 +907,7 @@ export async function checkLessonStep(
     } else {
       const form = await fetchToolForm(client, job);
       const flattened = buildParameterPaths(display.parameters, form?.inputs);
-      criteria.push(...gradeSettings(activeSettings, flattened));
+      criteria.push(...gradeSettings(settingsToGrade(step, form), flattened));
     }
   }
 
@@ -996,20 +1043,28 @@ interface CandidateRun {
 
 const PARAMETER_FETCH_BATCH = 8;
 
+interface RunParameters {
+  flattened: FlattenedParameter[];
+  form: GalaxyToolForm | null;
+}
+
 /** Display rows of each job, read with its tool form. Jobs we cannot read are left out. */
 async function fetchRunParameters(
   client: GalaxyReadClient,
   jobs: GalaxyJobSummary[],
-): Promise<Map<string, FlattenedParameter[]>> {
+): Promise<Map<string, RunParameters>> {
   const forms = new Map<string, Promise<GalaxyToolForm | null>>();
-  const results = new Map<string, FlattenedParameter[]>();
+  const results = new Map<string, RunParameters>();
   const read = async (job: GalaxyJobSummary) => {
     const display = await client.getJobParametersDisplay(job.id).catch(() => null);
     if (!display) return;
     const formKey = `${job.tool_id} ${job.tool_version ?? ""}`;
     if (!forms.has(formKey)) forms.set(formKey, fetchToolForm(client, job));
-    const form = await forms.get(formKey);
-    results.set(job.id, buildParameterPaths(display.parameters, form?.inputs));
+    const form = (await forms.get(formKey)) ?? null;
+    results.set(job.id, {
+      flattened: buildParameterPaths(display.parameters, form?.inputs),
+      form,
+    });
   };
   // A long history can hold hundreds of runs; do not ask Galaxy for all of them at once.
   for (let i = 0; i < jobs.length; i += PARAMETER_FETCH_BATCH) {
@@ -1126,10 +1181,9 @@ export async function suggestStepLinks(
     runs.filter((_, r) => isContested(r)).map((run) => run.job),
   );
   const grades = steps.map((step, s) => {
-    const active = step.settings.filter((setting) => setting.importance !== "ignore");
     return runs.map((run, r) => {
-      const flattened = parameters.get(run.job.id);
-      const criteria = candidates[s][r] && flattened ? gradeSettings(active, flattened) : [];
+      const read = candidates[s][r] ? parameters.get(run.job.id) : undefined;
+      const criteria = read ? gradeSettings(settingsToGrade(step, read.form), read.flattened) : [];
       return {
         matched: criteria.filter((c) => c.status === "matched").length,
         differs: criteria.filter((c) => c.status === "differs").length,

@@ -16,6 +16,7 @@ function check(
   settings: Setting[],
   parameters: GalaxyDisplayParameter[],
   inputs?: GalaxyToolInput[],
+  stepInputs: [labelPath: string[], description: string][] = [],
 ): Promise<StepVerdict> {
   const lesson = {
     schemaVersion: 1,
@@ -31,7 +32,11 @@ function check(
         kind: "tool",
         toolId: "tool1",
         toolRepo: "tool1",
-        inputs: [],
+        inputs: stepInputs.map(([labelPath, description]) => ({
+          labelPath,
+          description,
+          isCollection: false,
+        })),
         settings: settings.map(([labelPath, expectedValue]) => ({
           labelPath,
           expectedValue,
@@ -352,5 +357,72 @@ describe("settings whose label fits several rows", () => {
     // One list on its own may only be outdated, so it stays with its heading.
     const single = await check([settings[0], settings[2]], rows("QC plot"), form);
     expect(single.status).not.toBe("differs");
+  });
+});
+
+describe("settings the tutorial marks with a dataset icon", () => {
+  const form: GalaxyToolInput[] = [
+    { type: "data", name: "infile", label: "Molecular input file" },
+    { type: "float", name: "threshold", label: "threshold" },
+    {
+      type: "conditional",
+      name: "source",
+      test_param: {
+        type: "select",
+        name: "kind",
+        label: "Subject database/sequences",
+        options: [
+          ["Locally installed", "db", true],
+          ["From your history", "file", false],
+        ],
+      },
+      cases: [
+        { value: "db", inputs: [{ type: "text", name: "ref", label: "Reference" }] },
+        { value: "file", inputs: [{ type: "data", name: "ref", label: "Reference" }] },
+      ],
+    },
+  ];
+  const rows = (threshold: string): GalaxyDisplayParameter[] => [
+    {
+      text: "Molecular input file",
+      depth: 1,
+      value: [{ id: "x", src: "hda", hid: 1, name: "ligands.smi" }],
+    },
+    { text: "threshold", depth: 1, value: threshold },
+    { text: "Subject database/sequences", depth: 1, value: "db" },
+    { text: "Reference", depth: 2, value: "hg38" },
+  ];
+  const marked: [string[], string][] = [
+    [["Molecular input file"], "`Query compounds`"],
+    [["threshold"], "`0.8`"],
+  ];
+
+  it("grades the value when the form says the field is not a dataset", async () => {
+    const right = await check([], rows("0.8"), form, marked);
+    expect(right.status).toBe("matched");
+    // The dataset's name is still not compared with anything.
+    expect(right.criteria.filter((c) => c.kind === "setting")).toMatchObject([
+      { label: "threshold", status: "matched" },
+    ]);
+    const wrong = await check([], rows("0.5"), form, marked);
+    expect(wrong.status).toBe("differs");
+    expect(wrong.criteria.filter((c) => c.status === "differs")).toMatchObject([
+      { label: "threshold", expected: "0.8", actual: "0.5" },
+    ]);
+  });
+
+  it("leaves it alone without the form", async () => {
+    const verdict = await check([], rows("0.5"), undefined, marked);
+    expect(verdict.status).toBe("matched");
+    expect(verdict.criteria.filter((c) => c.kind === "setting")).toEqual([]);
+  });
+
+  it("does not grade a label the form also uses for a dataset, or a described input", async () => {
+    const verdict = await check([], rows("0.5"), form, [
+      [["Subject database/sequences", "Reference"], "`my genome`"],
+      [["threshold"], "output of **Compute** {% icon tool %}"],
+    ]);
+    expect(verdict.status).toBe("matched");
+    expect(verdict.criteria.filter((c) => c.kind === "setting")).toEqual([]);
   });
 });
