@@ -1098,8 +1098,8 @@ const RUN_SCORE = {
  * Runs of one tool are told apart by their settings, then by which upstream outputs
  * they used, then by their place in the history among the other steps' runs. A lone run
  * with wrong settings is still suggested, because the learner needs it linked to be told
- * what differs. A run that contradicts a step is withheld only when it matches more of
- * another step, and that step already has a run.
+ * what differs. A run that contradicts a step is withheld only when another step already has
+ * a run and this one matches more of that step, or as much and was made at that point.
  */
 export async function suggestStepLinks(
   client: GalaxyReadClient,
@@ -1242,9 +1242,15 @@ export async function suggestStepLinks(
 
   let anchors = linkedPlaces;
   /** How many of the anchors the run is on the right side of, if it belongs to this step. */
-  const countInOrder = (s: number, r: number): number => {
+  const countInOrder = (s: number, r: number, among = anchors): number => {
     const { step, hid } = placeOf(s, r);
-    return anchors.filter((a) => a.step !== step && a.step < step === a.hid < hid).length;
+    return among.filter((a) => a.step !== step && a.step < step === a.hid < hid).length;
+  };
+  /** Whether the runs of the remaining steps place this run at `other` rather than at `s`. */
+  const isPlacedAt = (other: number, s: number, r: number): boolean => {
+    const own = [indexOf.get(steps[s].id), indexOf.get(steps[other].id)];
+    const rest = anchors.filter((a) => !own.includes(a.step));
+    return countInOrder(other, r, rest) > countInOrder(s, r, rest);
   };
   // Learners do work out of order, so all anchors together (at most one per step) weigh less
   // than one point, even summed over the two pairs of a swap.
@@ -1266,15 +1272,18 @@ export async function suggestStepLinks(
   /** Whether the run looks like a spare attempt at another step, which has a run already. */
   const isSpareAttempt = (s: number, r: number, assigned: Map<number, number>): boolean =>
     grades[s][r].differs > 0 &&
-    [...assigned.keys()].some(
-      (other) =>
-        other !== s &&
-        candidates[other][r] &&
-        // A step that lists few settings contradicts nothing, which does not make the run its
-        // own; one that lists many can match more and still contradict the run more.
-        grades[other][r].matched > grades[s][r].matched &&
-        grades[other][r].differs <= grades[s][r].differs,
-    );
+    [...assigned].some(([other, chosen]) => {
+      if (other === s || !candidates[other][r]) return false;
+      const here = grades[s][r];
+      const there = grades[other][r];
+      // A step that lists few settings contradicts nothing, which does not make the run its
+      // own; one that lists many can match more and still contradict the run more.
+      if (there.differs > here.differs) return false;
+      if (there.matched !== here.matched) return there.matched > here.matched;
+      // The settings do not favour this step, but it may still be its only attempt, so it takes
+      // both a better run at the other step and the history order to rule that out.
+      return settingsScore(other, chosen) > settingsScore(other, r) && isPlacedAt(other, s, r);
+    });
 
   const assign = (): Map<number, number> => {
     const withheld = new Set<string>();

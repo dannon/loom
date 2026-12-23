@@ -1125,6 +1125,47 @@ describe("checker", () => {
         expect(await linksFor(client, oneTool)).toEqual({ "step-2": "ds_g", "step-3": "ds_a" });
       });
 
+      describe("a flawed run that fits two steps equally badly", () => {
+        const twoFilters = lessonOf(
+          step(1, [[MINIMUM, "200"]]),
+          plotStep(2),
+          step(3, [[MINIMUM, "3"]]),
+        );
+
+        it("is a spare attempt when it was made around the step that has a better run", async () => {
+          const expected = { "step-1": "ds_good", "step-2": "ds_plot" };
+          const [typo, good] = [filter("typo", "20"), filter("good")];
+          expect(await linksFor(historyOf([typo, good, plot]), twoFilters)).toEqual(expected);
+          expect(await linksFor(historyOf([good, typo, plot]), twoFilters)).toEqual(expected);
+        });
+
+        it("is still offered when it was made where the other step belongs", async () => {
+          const client = historyOf([filter("good"), plot, filter("typo", "20")]);
+          expect(await linksFor(client, twoFilters)).toEqual({
+            "step-1": "ds_good",
+            "step-2": "ds_plot",
+            "step-3": "ds_typo",
+          });
+        });
+
+        it("is still offered when no other step's run shows where it was made", async () => {
+          const client = historyOf([filter("good"), filter("typo", "20")]);
+          expect(await linksFor(client, twoFilters)).toEqual({
+            "step-1": "ds_good",
+            "step-3": "ds_typo",
+          });
+        });
+
+        it("is still offered when the other step has no better run", async () => {
+          const client = historyOf([filter("first", "20"), filter("second", "30"), plot]);
+          expect(await linksFor(client, twoFilters)).toEqual({
+            "step-1": "ds_first",
+            "step-2": "ds_plot",
+            "step-3": "ds_second",
+          });
+        });
+      });
+
       it("lets settings and inputs outweigh the order", async () => {
         const redone = historyOf([filter("typo", "20"), plot, filter("fixed")]);
         expect(await linksFor(redone, lessonOf(step(1, cells("200")), plotStep(2)))).toEqual({
