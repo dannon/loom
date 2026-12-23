@@ -108,7 +108,9 @@ export function buildParameterPaths(
     while (stack.length > 0 && stack[stack.length - 1].depth >= depth) {
       stack.pop();
     }
-    const rawPath = [...stack.map((s) => s.label), param.text];
+    // Galaxy sends no label for an unlabelled conditional that was added after the job ran.
+    const label = param.text ?? "";
+    const rawPath = [...stack.map((s) => s.label), label];
     const normalizedPath = rawPath.map(normalizeLabelSegment);
     results.push({
       rawPath,
@@ -117,7 +119,7 @@ export function buildParameterPaths(
       raw: param,
       form: forms?.get(index),
     });
-    stack.push({ depth, label: param.text });
+    stack.push({ depth, label });
   }
 
   return results;

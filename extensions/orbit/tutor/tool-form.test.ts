@@ -207,3 +207,24 @@ describe("compareWithForm", () => {
     expect(compareWithForm("Nothing selected", "x", { type: "text" })).toBe(false);
   });
 });
+
+describe("rows Galaxy shows for parameters without a value", () => {
+  it("reads 'Not available.' as an empty setting", () => {
+    const length: GalaxyToolInput = { type: "integer", name: "m", label: "Maximum length" };
+    const adapter: GalaxyToolInput = { type: "text", name: "a", label: "Adapter" };
+    expect(compareWithForm("leave empty", "Not available.", length)).toBe(true);
+    expect(compareWithForm("Nothing selected", "Not available.", adapter)).toBe(true);
+    // The tutorial gives a value and the learner left the field empty.
+    expect(compareWithForm("30", "Not available.", length)).toBe(false);
+  });
+
+  it("copes with a row that has no label", () => {
+    // summarize_job_parameters does this for an unlabelled conditional added after the job ran.
+    const rows = [
+      { text: null as unknown as string, depth: 1, notes: "not used" },
+      { text: "Pattern", depth: 1, value: "x" },
+    ];
+    const flattened = buildParameterPaths(rows, [{ type: "text", name: "p", label: "Pattern" }]);
+    expect(matchSetting(setting(["Pattern"], "x"), flattened).status).toBe("matched");
+  });
+});

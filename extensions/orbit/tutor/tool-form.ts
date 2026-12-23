@@ -254,7 +254,9 @@ function parseColor(text: string): string | null {
 }
 
 const NUMBER = /^-?\d+(?:\.\d+)?$/;
-const UNSET = /^(?:empty|nothing(?: selected)?|(?:leave|keep)(?: \w+){0,2} (?:empty|blank))\.?$/i;
+// "Not available." is how Galaxy displays a stored value of None.
+const UNSET =
+  /^(?:empty|not available|nothing(?: selected)?|(?:leave|keep)(?: \w+){0,2} (?:empty|blank))\.?$/i;
 const DEFAULT = /^(?:(?:leave|keep|use)\b.*\bdefaults?\b.*|defaults?(?: (?:values?|settings?))?)$/i;
 
 /**
