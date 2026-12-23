@@ -203,3 +203,154 @@ describe("labels that lost markup in the lesson", () => {
     ]);
   });
 });
+
+describe("settings whose label fits several rows", () => {
+  const yesNo = (name: string, label: string): GalaxyToolInput => ({
+    type: "select",
+    name,
+    label,
+    options: [
+      ["Yes", "yes", true],
+      ["No", "no", false],
+    ],
+  });
+  const row = (text: string, depth: number, value: string | null): GalaxyDisplayParameter =>
+    ({ text, depth, value }) as GalaxyDisplayParameter;
+  const settingOf = (verdict: StepVerdict, label: string) =>
+    verdict.criteria.filter((c) => c.kind === "setting" && c.label === label);
+
+  describe("sections, one of them under a heading the form does not have", () => {
+    const section = (name: string, title: string): GalaxyToolInput => ({
+      type: "section",
+      name,
+      title,
+      inputs: [
+        {
+          type: "conditional",
+          name: "use",
+          test_param: yesNo("def", "Use Defaults?"),
+          cases: [{ value: "yes", inputs: [] }],
+        },
+      ],
+    });
+    const form = [
+      section("clust", "Clustering"),
+      section("outlier", "Outliers"),
+      section("tsne", "tSNE, FR and UMAP"),
+    ];
+    const rows = (...values: string[]) =>
+      ["clust", "outlier", "tsne"].flatMap((name, i) => [
+        row(name, 1, null),
+        row("Use Defaults?", 2, values[i]),
+      ]);
+    const settings: Setting[] = [
+      [["Clustering", "Use Defaults?"], "Yes"],
+      [["Outliers", "Use Defaults?"], "Yes"],
+      [["tSNE and FR", "Use Defaults?"], "Yes"],
+    ];
+
+    it("gives it the row the other settings leave over", async () => {
+      expect((await check(settings, rows("yes", "yes", "yes"), form)).status).toBe("matched");
+      const wrong = await check(settings, rows("yes", "yes", "no"), form);
+      expect(wrong.status).toBe("differs");
+      expect(settingOf(wrong, "tSNE and FR > Use Defaults?")[0].status).toBe("differs");
+    });
+
+    it("does not guess when two rows are left over", async () => {
+      const verdict = await check(settings.slice(1), rows("yes", "yes", "no"), form);
+      expect(settingOf(verdict, "tSNE and FR > Use Defaults?")[0].status).toBe("not_checkable");
+      expect(verdict.status).toBe("matched");
+    });
+
+    it("without the form, does not pass a job that has the value too few times", async () => {
+      // The matching seed used to be enough for the whole step to pass.
+      const withSeed: Setting[] = [...settings, [["Seed"], "42"]];
+      const seed = row("Seed", 1, "42");
+      const wrong = await check(withSeed, [...rows("yes", "yes", "no"), seed]);
+      expect(wrong.status).toBe("not_checkable");
+      expect(wrong.criteria.some((c) => c.status === "differs")).toBe(false);
+      const right = await check(withSeed, [...rows("yes", "yes", "yes"), seed]);
+      expect(right.status).toBe("matched");
+    });
+  });
+
+  it("tells conditionals apart by the setting nested under each", async () => {
+    const auto = (name: string, label: string): GalaxyToolInput => ({
+      type: "conditional",
+      name,
+      test_param: yesNo("auto", "Auto-assign"),
+      cases: [
+        { value: "yes", inputs: [] },
+        { value: "no", inputs: [{ type: "text", name, label }] },
+      ],
+    });
+    const form = [
+      auto("id", "Read group identifier (ID)"),
+      auto("sm", "Read group sample name (SM)"),
+      auto("lb", "Library name (LB)"),
+    ];
+    const settings: Setting[] = [
+      [["Auto-assign"], "No"],
+      [["Auto-assign", "Read group identifier (ID)"], "000"],
+      [["Auto-assign"], "No"],
+      [["Auto-assign", "Read group sample name (SM)"], "father"],
+    ];
+    const identifier = [row("Auto-assign", 1, "no"), row("Read group identifier (ID)", 2, "000")];
+    const right = await check(
+      settings,
+      [
+        ...identifier,
+        row("Auto-assign", 1, "no"),
+        row("Read group sample name (SM)", 2, "father"),
+        row("Auto-assign", 1, "yes"),
+      ],
+      form,
+    );
+    expect(right.status).toBe("matched");
+    expect(right.criteria.every((c) => c.status === "matched")).toBe(true);
+
+    // The sample name has no row at all when it is assigned automatically.
+    const wrong = await check(
+      settings,
+      [...identifier, row("Auto-assign", 1, "yes"), row("Auto-assign", 1, "yes")],
+      form,
+    );
+    expect(wrong.status).toBe("differs");
+    expect(settingOf(wrong, "Auto-assign").map((c) => c.status)).toEqual(["matched", "differs"]);
+  });
+
+  it("sends lists under one wrong heading to the inputs that offer their values", async () => {
+    const outputs = (name: string, ...labels: string[]): GalaxyToolInput => ({
+      type: "select",
+      name,
+      label: "Select outputs",
+      options: labels.map((label) => [label, label.toLowerCase(), false]),
+    });
+    const form: GalaxyToolInput[] = [
+      outputs("out", "Summarization log", "Protein abundance", "QC plot"),
+      {
+        type: "conditional",
+        name: "groups",
+        test_param: yesNo("compare", "Compare Groups"),
+        cases: [{ value: "yes", inputs: [outputs("cmp", "Group Comparison", "Volcano Plot")] }],
+      },
+    ];
+    const settings: Setting[] = [
+      [["Compare Groups"], "Yes"],
+      [["Compare Groups", "Select outputs"], "Group Comparison, Volcano Plot"],
+      [["Compare Groups", "Select outputs"], "Summarization log, Protein abundance"],
+    ];
+    const rows = (first: string) => [
+      row("Select outputs", 1, first),
+      row("Compare Groups", 1, "yes"),
+      row("Select outputs", 2, "Group Comparison\nVolcano Plot"),
+    ];
+    const right = await check(settings, rows("Summarization log\nProtein abundance"), form);
+    expect(right.status).toBe("matched");
+    expect((await check(settings, rows("QC plot"), form)).status).toBe("differs");
+
+    // One list on its own may only be outdated, so it stays with its heading.
+    const single = await check([settings[0], settings[2]], rows("QC plot"), form);
+    expect(single.status).not.toBe("differs");
+  });
+});

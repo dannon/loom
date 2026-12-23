@@ -10,7 +10,7 @@
 import { parseToolId } from "./gtn-parser";
 import { parseStepOutput, summarizeMetrics } from "./parsers";
 import { assignRuns } from "./run-assignment";
-import { alignRowsToForm, compareWithForm, type FormMatch } from "./tool-form";
+import { alignRowsToForm, compareWithForm, offersValue, type FormMatch } from "./tool-form";
 import type {
   CondensedHistoryRow,
   CriterionVerdict,
@@ -268,6 +268,34 @@ export interface MatchSettingOptions {
 
 const DATASET_INPUT_NOTE = "This is a dataset input, so its value is not graded.";
 
+/** The job rows this setting may refer to: one when it is clear, several when it is not. */
+function selectRows(
+  setting: LessonSetting,
+  flattened: FlattenedParameter[],
+  { occurrence, ignoreNumbers }: MatchSettingOptions,
+): FlattenedParameter[] {
+  const candidates = findCandidates(setting, flattened, ignoreNumbers);
+  if (occurrence && occurrence.total > 1 && candidates.length > 1) {
+    const blocks = findCandidates(setting, flattened, true);
+    if (blocks.length === occurrence.total && blocks.every((p) => p.form)) {
+      return [blocks[occurrence.index]];
+    }
+  }
+  return candidates;
+}
+
+/** Whether the row has the tutorial's value; `null` when that cannot be told. */
+function compareRow(
+  { expectedValue }: LessonSetting,
+  param: FlattenedParameter,
+  requireForm: boolean,
+): boolean | null {
+  const actual = param.displayValue ?? "";
+  if (param.form) return compareWithForm(expectedValue, actual, param.form.input);
+  if (valuesMatch(expectedValue, actual)) return true;
+  return requireForm && !isPlainlyDifferent(expectedValue, actual) ? null : false;
+}
+
 /**
  * Match a reviewed `LessonSetting` against the flattened `parameters_display`
  * entries of a Galaxy job.
@@ -285,20 +313,19 @@ export function matchSetting(
   flattened: FlattenedParameter[],
   options: MatchSettingOptions = {},
 ): CriterionVerdict {
+  return gradeRows(setting, selectRows(setting, flattened, options), options.requireForm ?? false);
+}
+
+function gradeRows(
+  setting: LessonSetting,
+  candidates: FlattenedParameter[],
+  requireForm: boolean,
+): CriterionVerdict {
   const base = {
     kind: "setting" as const,
     label: setting.labelPath.join(" > "),
     expected: setting.expectedValue,
   };
-  let candidates = findCandidates(setting, flattened, options.ignoreNumbers);
-  const { occurrence } = options;
-  if (occurrence && occurrence.total > 1 && candidates.length > 1) {
-    const blocks = findCandidates(setting, flattened, true);
-    if (blocks.length === occurrence.total && blocks.every((p) => p.form)) {
-      candidates = [blocks[occurrence.index]];
-    }
-  }
-
   if (candidates.length === 0) {
     return {
       ...base,
@@ -315,13 +342,7 @@ export function matchSetting(
     };
   }
 
-  const compare = (param: FlattenedParameter): boolean | null => {
-    const actual = param.displayValue ?? "";
-    if (param.form) return compareWithForm(setting.expectedValue, actual, param.form.input);
-    if (valuesMatch(setting.expectedValue, actual)) return true;
-    return options.requireForm && !isPlainlyDifferent(setting.expectedValue, actual) ? null : false;
-  };
-  const results = candidates.map(compare);
+  const results = candidates.map((param) => compareRow(setting, param, requireForm));
   // Several rows are still conclusive when the form explains them all and they agree.
   const agreed =
     results.every((r) => r === results[0]) &&
@@ -470,6 +491,130 @@ function valuesInOtherBlocks(settings: LessonSetting[], flattened: FlattenedPara
   });
 }
 
+const leafOf = ({ labelPath }: LessonSetting) =>
+  normalizeLabelSegment(labelPath[labelPath.length - 1]);
+
+function hasInputLabelled(inputs: GalaxyToolInput[], label: string): boolean {
+  return inputs.some((input) => {
+    const shown = input.type === "conditional" ? input.test_param : input;
+    if (normalizeLabelSegment(shown?.label || shown?.name || "") === label) return true;
+    const nested = [...(input.inputs ?? []), ...(input.cases ?? []).flatMap((c) => c.inputs ?? [])];
+    return hasInputLabelled(nested, label);
+  });
+}
+
+/** Labels of the settings the tutorial lists under this one, up to its next mention. */
+function labelsNestedUnder(settings: LessonSetting[], index: number): string[] {
+  const { labelPath } = settings[index];
+  const labels: string[] = [];
+  for (const setting of settings.slice(index + 1)) {
+    const isBelow =
+      setting.labelPath.length > labelPath.length &&
+      labelPath.every((label, i) => setting.labelPath[i] === label);
+    if (!isBelow) break;
+    labels.push(leafOf(setting));
+  }
+  return labels;
+}
+
+/**
+ * Narrow down settings whose label fits several rows by what the tutorial says about the
+ * step's other settings. Edits `rows` and returns the settings that now have a row of their own.
+ */
+function settleRows(
+  settings: LessonSetting[],
+  groups: number[][],
+  rows: FlattenedParameter[][],
+  flattened: FlattenedParameter[],
+): Set<number> {
+  const settled = new Set<number>();
+  const settle = (i: number, row: FlattenedParameter) => {
+    rows[i] = [row];
+    settled.add(i);
+  };
+  const isTied = (i: number) => rows[i].length > 1 && rows[i].every((p) => p.form);
+
+  // The form is searched and not the job, because a nested row is gone when the learner
+  // picked another branch.
+  for (const i of settings.keys()) {
+    if (!isTied(i)) continue;
+    const nested = labelsNestedUnder(settings, i);
+    if (nested.length === 0) continue;
+    const fitting = rows[i].filter((p) => {
+      const inside = (p.form?.cases ?? []).flatMap((c) => c.inputs ?? []);
+      return nested.every((label) => hasInputLabelled(inside, label));
+    });
+    if (fitting.length === 1) settle(i, fitting[0]);
+  }
+
+  // A tutorial can put a list under the wrong heading, which sends two settings to one row.
+  // Only the options can show that, and only when every setting ends up with its own row.
+  for (const group of groups) {
+    const shared = rows[group[0]][0];
+    if (group.length < 2 || group.some((i) => rows[i].length !== 1 || rows[i][0] !== shared)) {
+      continue;
+    }
+    const sameLabel = flattened.filter(
+      (p) =>
+        p.displayValue !== null &&
+        p.form &&
+        p.normalizedPath[p.normalizedPath.length - 1] === leafOf(settings[group[0]]),
+    );
+    const offering = group.map((i) =>
+      sameLabel.filter((p) => offersValue(settings[i].expectedValue, p.form!.input)),
+    );
+    if (
+      offering.every((hits) => hits.length === 1) &&
+      new Set(offering.map(([hit]) => hit)).size === group.length
+    ) {
+      group.forEach((i, k) => settle(i, offering[k][0]));
+    }
+  }
+
+  // What the other settings leave over: a heading the form does not confirm is then clear.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const group of groups) {
+      if (group.length !== 1 || !isTied(group[0])) continue;
+      const [i] = group;
+      const owned = new Set(rows.flatMap((r, k) => (k !== i && r.length === 1 ? r : [])));
+      const left = rows[i].filter((p) => !owned.has(p));
+      if (left.length !== 1) continue;
+      settle(i, left[0]);
+      changed = true;
+    }
+  }
+  return settled;
+}
+
+/**
+ * Settings with the same label whose values cannot all be in the job. Each one alone may find
+ * its value in some row, but two of them cannot both mean the same row.
+ */
+function settingsWithoutOwnRow(settings: LessonSetting[], rows: FlattenedParameter[][]): number[] {
+  const byLeaf = new Map<string, number[]>();
+  for (const [i, setting] of settings.entries()) {
+    byLeaf.set(leafOf(setting), [...(byLeaf.get(leafOf(setting)) ?? []), i]);
+  }
+  const crowded: number[] = [];
+  for (const group of byLeaf.values()) {
+    // With fewer rows than settings the tutorial names a row twice, so sharing is expected.
+    if (group.length < 2 || new Set(group.flatMap((i) => rows[i])).size < group.length) continue;
+    const ownerOf = new Map<FlattenedParameter, number>();
+    const place = (i: number, tried: Set<FlattenedParameter>): boolean =>
+      rows[i].some((row) => {
+        if (tried.has(row) || compareRow(settings[i], row, true) === false) return false;
+        tried.add(row);
+        const owner = ownerOf.get(row);
+        if (owner !== undefined && !place(owner, tried)) return false;
+        ownerOf.set(row, i);
+        return true;
+      });
+    if (!group.map((i) => place(i, new Set())).every(Boolean)) crowded.push(...group);
+  }
+  return crowded;
+}
+
 function gradeSettings(
   settings: LessonSetting[],
   flattened: FlattenedParameter[],
@@ -481,7 +626,7 @@ function gradeSettings(
     groups.set(key, [...(groups.get(key) ?? []), i]);
   });
 
-  const verdicts: CriterionVerdict[] = [];
+  const rows: FlattenedParameter[][] = [];
   for (const group of groups.values()) {
     // Numbers that repeat (copied blocks) or are partly missing cannot say which block is meant.
     const numbers = group.map((i) =>
@@ -491,15 +636,20 @@ function gradeSettings(
       new Set(numbers).size === group.length &&
       group.every((i) => headingsAbove(settings[i].labelPath).some((h) => h.instance));
     group.forEach((i, index) => {
-      verdicts[i] = matchSetting(settings[i], flattened, {
-        requireForm: true,
+      rows[i] = selectRows(settings[i], flattened, {
         occurrence: { index, total: group.length },
         ignoreNumbers: group.length > 1 && !byNumber,
       });
     });
+  }
+  const settled = settleRows(settings, [...groups.values()], rows, flattened);
+  const verdicts = settings.map((setting, i) => gradeRows(setting, rows[i], true));
+
+  for (const group of groups.values()) {
     // Adding the same blocks in another order is often fine, so do not call it a mistake. The
     // tutorial may give the setting for only some of the blocks.
     if (
+      !group.some((i) => settled.has(i)) &&
       group.some((i) => verdicts[i].status === "differs") &&
       valuesInOtherBlocks(
         group.map((i) => settings[i]),
@@ -514,6 +664,11 @@ function gradeSettings(
         };
       }
     }
+  }
+  for (const i of settingsWithoutOwnRow(settings, rows)) {
+    // Which of them is wrong is unknown, so this only keeps the step from passing.
+    if (verdicts[i].status !== "not_checkable" || rows[i].length < 2) continue;
+    verdicts[i].actual ??= [...new Set(rows[i].map((p) => p.displayValue ?? ""))].join(" / ");
   }
   return verdicts;
 }

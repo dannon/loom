@@ -19,6 +19,8 @@ export interface FormMatch {
   input: GalaxyToolInput;
   /** Enclosing sections, repeats and conditionals, outermost first. */
   parents: FormSegment[];
+  /** For the selector of a conditional: its branches, including those the job did not use. */
+  cases?: GalaxyToolInput["cases"];
 }
 
 function collapse(text: string): string {
@@ -97,7 +99,7 @@ export function alignRowsToForm(
         pos++;
         walk(input.inputs ?? [], depth + 1, [...parents, { names: namesOf(input) }], repeats);
       } else if (input.type === "conditional" && input.test_param) {
-        matches.set(pos, { input: input.test_param, parents });
+        matches.set(pos, { input: input.test_param, parents, cases: input.cases });
         pos++;
         const shown = String(row.value);
         // Case values can be flags that differ only in case, such as "-g" and "-G".
@@ -172,6 +174,11 @@ function words(text: string): string {
   return collapse(text)
     .replace(/[^\p{L}\p{N}_+.-]+/gu, " ")
     .trim();
+}
+
+/** Whether this input is a select that has every option the tutorial names. */
+export function offersValue(expected: string, input: GalaxyToolInput): boolean {
+  return resolveSelection(expected, ", ", flattenOptions(input.options)) !== null;
 }
 
 /** Resolve one or more selections; option labels may themselves contain the separator. */
