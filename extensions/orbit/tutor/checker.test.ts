@@ -1217,6 +1217,51 @@ describe("checker", () => {
       });
     });
 
+    describe("when one repo holds several tools", () => {
+      const inSuite = (tool: string, version = "9.5+galaxy0") =>
+        `toolshed.g2.bx.psu.edu/repos/bgruening/text_processing/${tool}/${version}`;
+      const suiteStep = (index: number, tool: string): LessonSpec["steps"][number] => ({
+        ...step(index, []),
+        toolName: "Text processing",
+        toolId: inSuite(tool),
+        toolRepo: "text_processing",
+      });
+      const run = (id: string, tool: string) => ({ id, method: "", min: "", tool });
+      const lesson = lessonOf(suiteStep(1, "tp_sed_tool"), suiteStep(2, "tp_awk_tool"));
+
+      it("does not offer a run of another step's tool", async () => {
+        const client = historyOf([
+          run("first", inSuite("tp_awk_tool")),
+          run("retry", inSuite("tp_awk_tool")),
+        ]);
+        expect(await linksFor(client, lesson)).toEqual({ "step-2": "ds_retry" });
+      });
+
+      it("still goes by the repo for another version or a tool the lesson never names", async () => {
+        const client = historyOf([
+          run("renamed", inSuite("tp_replace_in_line", "1.1.2")),
+          run("awk", inSuite("tp_awk_tool", "1.1.2")),
+        ]);
+        expect(await linksFor(client, lesson)).toEqual({
+          "step-1": "ds_renamed",
+          "step-2": "ds_awk",
+        });
+      });
+
+      it("accepts any tool of a repo the instructor allows", async () => {
+        const sed = {
+          ...suiteStep(1, "tp_sed_tool"),
+          allowedAlternativeRepos: ["text_processing"],
+        };
+        const client = historyOf([run("awk", inSuite("tp_awk_tool"))]);
+        expect(
+          await linksFor(client, lessonOf(sed, suiteStep(2, "tp_awk_tool")), {
+            "step-2": "ds_elsewhere",
+          }),
+        ).toEqual({ "step-1": "ds_awk" });
+      });
+    });
+
     it("never offers one run for two steps, or a run the learner already linked", async () => {
       const lesson = lessonOf(step(1, cells("200")), step(2, genes("3")));
       const client = historyOf([{ id: "g", method: "pp.filter_genes", min: "3" }]);

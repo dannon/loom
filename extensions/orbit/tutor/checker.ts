@@ -1032,6 +1032,11 @@ function acceptedTools(step: LessonStep): Set<string> {
   );
 }
 
+/** The tool a step names, without its repo: one repo can hold many unrelated tools. */
+function namedTool(step: LessonStep): string | undefined {
+  return step.toolId ? parseToolId(step.toolId).tool : undefined;
+}
+
 function isUploadTool(toolId: string): boolean {
   return /upload|__data_fetch__/i.test(toolId);
 }
@@ -1159,6 +1164,7 @@ export async function suggestStepLinks(
   const linkedJobs = new Set([...linkedIds].map((id) => creatingJob.get(id)));
 
   const steps = lesson.steps.filter((s) => s.kind !== "upload" && !existingLinks[s.id]);
+  const namedTools = new Set(lesson.steps.map(namedTool));
   const runsByJob = new Map<string, CandidateRun>();
   for (const ds of activeDatasets) {
     const job = ds.creating_job ? jobsById.get(ds.creating_job) : undefined;
@@ -1174,7 +1180,11 @@ export async function suggestStepLinks(
       datasets: [ds],
       accepts: (step) => {
         const accepted = acceptedTools(step);
-        return accepted.has(repo) || accepted.has(tool);
+        const alternatives = step.allowedAlternativeRepos ?? [];
+        if (accepted.has(tool) || alternatives.some((r) => r.toLowerCase() === repo)) return true;
+        // Tools get renamed within a repo, so the repo is enough, unless the lesson uses this
+        // very tool elsewhere: then it is not another name for the one this step asks for.
+        return accepted.has(repo) && (!namedTool(step) || !namedTools.has(tool));
       },
     });
   }
