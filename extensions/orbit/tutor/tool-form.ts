@@ -181,13 +181,42 @@ function resolveOption(text: string, options: { label: string; value: string }[]
   if (byValue.length > 0) return only(byValue);
   if (wanted.length < 4) return null;
   // Tutorials often shorten a long label; accept that only on whole words, and only if unique.
-  return only(options.filter((o) => ` ${words(o.label)} `.includes(` ${words(wanted)} `)));
+  const shortened = options.filter((o) => ` ${words(o.label)} `.includes(` ${words(wanted)} `));
+  if (shortened.length > 0) return only(shortened);
+  // Labels get retyped by hand, and tool updates change their punctuation and number format.
+  const retyped = looseWords(text);
+  if (!retyped) return null;
+  const sameWords = options.filter((o) => looseWords(o.label) === retyped);
+  if (sameWords.length > 0) return only(sameWords);
+  const loose = options.filter((o) => ` ${looseWords(o.label)} `.includes(` ${retyped} `));
+  if (loose.length > 0) return only(loose);
+  // "Cow: bosTau9" for "Cow (Bos taurus) (ARS-UCD1.2): bosTau9": the value, and part of its label.
+  const [, name, value] = text.trim().match(/^(.+):\s*(\S+)$/s) ?? [];
+  if (!name) return null;
+  const nameWords = looseWords(name).split(" ").filter(Boolean);
+  return only(
+    options.filter((o) => {
+      const labelWords = new Set(looseWords(o.label).split(" "));
+      return o.value === value && nameWords.length > 0 && nameWords.every((w) => labelWords.has(w));
+    }),
+  );
 }
 
 function words(text: string): string {
   return collapse(text)
     .replace(/[^\p{L}\p{N}_+.-]+/gu, " ")
     .trim();
+}
+
+/** The words of a label without its punctuation, with "1.5e6" and "1,500,000" as 1500000. */
+function looseWords(text: string): string {
+  const plain = collapse(text)
+    .replace(/(?<![\w.,])\d{1,3}(?:,\d{3})+(?![\w,]|\.\d)/g, (n) => n.replace(/,/g, ""))
+    .replace(/(?<![\w.])\d+(?:\.\d+)?e\+?\d+(?![\w]|\.\d)/g, (n) =>
+      Number.isSafeInteger(Number(n)) ? String(Number(n)) : n,
+    );
+  // A sign, or a point inside a number, changes the meaning; other dots only separate words.
+  return words(plain.replace(/(?<=\p{L})\.|\.(?!\d)/gu, " "));
 }
 
 /** Whether this input is a select that has every option the tutorial names. */
@@ -238,6 +267,11 @@ function parseColumns(text: string): Set<string> | null {
     .split(/[,\n]/)
     .map((part) => part.trim().match(/^(?:c|column)?\s*:?\s*(\d+)$/i)?.[1]);
   return columns.every((c) => c !== undefined) ? new Set(columns as string[]) : null;
+}
+
+/** "Column: 4" is how a column picker shows column 4; in a text field learners type "4". */
+function parsePickedColumns(text: string): Set<string> | null {
+  return /^\s*column\b/i.test(text) ? parseColumns(text) : null;
 }
 
 /** The one colour a text gives as `#rrggbb` or `rgb(r,g,b)`, or null. Names are not looked up. */
@@ -292,13 +326,17 @@ export function compareWithForm(
       const got = parseColor(actual);
       return want && got ? want === got : null;
     }
-    case "text":
+    case "text": {
       if (DEFAULT.test(expected.trim())) return null;
       // Several quoted values are joined with commas by the parser, but typed on separate lines.
       if (collapse(expected) === collapse(actual.replace(/\s*\n\s*/g, ", "))) return true;
-      return [expected, actual].every((v) => NUMBER.test(v.trim()))
-        ? Number(expected) === Number(actual)
-        : false;
+      if ([expected, actual].every((v) => NUMBER.test(v.trim()))) {
+        return Number(expected) === Number(actual);
+      }
+      const want = parsePickedColumns(expected);
+      const got = want && parseColumns(actual);
+      return Boolean(want && got && sameSet(want, got));
+    }
     default: {
       const options = flattenOptions(input.options);
       const want = resolveSelection(expected, ", ", options);

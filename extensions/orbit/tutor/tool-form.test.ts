@@ -208,6 +208,63 @@ describe("compareWithForm", () => {
   });
 });
 
+describe("one value written in two ways", () => {
+  const select = (...options: [string, string][]): GalaxyToolInput => ({ type: "select", options });
+
+  it("reads numbers in option labels in any notation", () => {
+    const size = select(
+      ["D. rerio (1,370,000,000)", "1370000000"],
+      ["S. cerevisiae (12,000,000)", "12000000"],
+    );
+    expect(compareWithForm("D.rerio (1.37e9)", "1370000000", size)).toBe(true);
+    expect(compareWithForm("D.rerio (1.37e9)", "12000000", size)).toBe(false);
+    expect(compareWithForm("D.rerio (1.4e9)", "1370000000", size)).toBeNull();
+  });
+
+  it("ignores punctuation that was retyped, but not a sign or a decimal point", () => {
+    const code = select(["4. Mold Mitochondrial", "4"], ["5. Invertebrate Mitochondrial", "5"]);
+    expect(compareWithForm("4: Mold Mitochondrial", "4. Mold Mitochondrial", code)).toBe(true);
+    expect(compareWithForm("4: Mold Mitochondrial", "5", code)).toBe(false);
+
+    const mode = select(["1.Quick preset", "quick"], ["2.Full parameter list", "full"]);
+    expect(compareWithForm("Quick preset", "quick", mode)).toBe(true);
+
+    const cutoff = select(["cutoff .5", "a"], ["cutoff -5", "b"]);
+    expect(compareWithForm("cutoff: 5", "a", cutoff)).toBeNull();
+    expect(compareWithForm("....", "a", select(["--", "a"], ["(?)", "b"]))).toBeNull();
+  });
+
+  it("accepts a sentence cut off with dots only when it fits one option", () => {
+    const output = select(
+      ["Report each read once. Fastest choice (-u)", "-u"],
+      ["Report each pair. Slower (-p)", "-p"],
+    );
+    expect(compareWithForm("Report each read once...", "-u", output)).toBe(true);
+    expect(compareWithForm("Report each read once...", "-p", output)).toBe(false);
+    expect(compareWithForm("Report each...", "-u", output)).toBeNull();
+  });
+
+  it("reads a genome given by its common name and build", () => {
+    const genome = select(
+      ["Cow (Bos taurus) (ARS-UCD1.2): bosTau9", "bosTau9"],
+      ["Cow (Bos taurus) (UMD3.1): bosTau8", "bosTau8"],
+    );
+    expect(compareWithForm("Cow: bosTau9", "bosTau9", genome)).toBe(true);
+    expect(compareWithForm("Cow: bosTau9", "bosTau8", genome)).toBe(false);
+    // The name and the build contradict each other.
+    expect(compareWithForm("Sheep: bosTau9", "bosTau9", genome)).toBeNull();
+  });
+
+  it("reads a picked column where the tool has a text field", () => {
+    const text = { type: "text" };
+    expect(compareWithForm("Column: 7", "7", text)).toBe(true);
+    expect(compareWithForm("Column: 7", "8", text)).toBe(false);
+    expect(compareWithForm("Column: 7", "Empty.", text)).toBe(false);
+    // Typed column names are literal text to some tools.
+    expect(compareWithForm("c7", "7", text)).toBe(false);
+  });
+});
+
 describe("rows Galaxy shows for parameters without a value", () => {
   it("reads 'Not available.' as an empty setting", () => {
     const length: GalaxyToolInput = { type: "integer", name: "m", label: "Maximum length" };
