@@ -1,5 +1,6 @@
 import * as path from "path";
 import { WORKSPACE_STATE_DIR_NAMES } from "../workspace-state-dir";
+import { judgeSafeCommand } from "./literal-command";
 import { isCredentialStore, isOrbitStatePath } from "./sensitive-read";
 
 export interface BashClass {
@@ -1399,10 +1400,22 @@ export function classifyBash(commandRaw: string, home = "", cwd = ""): BashClass
         .map(stripQuotes)
         .filter((t) => t.length > 0 && !t.startsWith("-"))
     : [];
-  return {
-    kind: "safe",
-    reason: `read-only/analysis command '${cmd}'`,
-    readPaths,
+  // The name being on the list says nothing about its options, or about words the
+  // shell has yet to expand. What the check finds is only ever added to the paths
+  // above, so the floors in the policy layer see at least what they saw before.
+  // Trimmed as the shell does it: `trim` also drops characters bash keeps.
+  const verdict = judgeSafeCommand(commandRaw.replace(/^[ \t\n]+|[ \t\n]+$/g, ""), home, cwd);
+  const found = {
     ...base,
+    readPaths: [...new Set([...readPaths, ...verdict.operands])],
+    sensitiveReadPaths: [...new Set([...sensitiveReadPaths, ...verdict.contents])],
   };
+  if (verdict.problem) {
+    return {
+      ...found,
+      kind: "unknown",
+      reason: `'${cmd}' may do more than read: ${verdict.problem}`,
+    };
+  }
+  return { ...found, kind: "safe", reason: `read-only/analysis command '${cmd}'` };
 }

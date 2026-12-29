@@ -1,6 +1,6 @@
 import * as path from "path";
 import { classifyBash } from "./bash-risk";
-import { expandHome } from "./path-jail";
+import { expandHome, gitTrustsPlainDir } from "./path-jail";
 import { piOpenedPath } from "../pi-tool-path";
 import {
   isSensitivePath,
@@ -194,7 +194,14 @@ export function decide(req: PolicyRequest, deps: PolicyDeps): PolicyResult {
 
   if (toolName === "bash") {
     const command = pick(req.toolInput, "command") ?? "";
-    const c = classifyBash(command, deps.home, req.cwd);
+    let c = classifyBash(command, deps.home, req.cwd);
+    if (c.kind === "safe" && /^\s*git\s/.test(command) && gitTrustsPlainDir(req.cwd)) {
+      c = {
+        ...c,
+        kind: "unknown",
+        reason: "git may take a folder with a HEAD file in it for a repository",
+      };
+    }
     if (c.kind === "catastrophic") {
       return { decision: "deny", category: "bash:catastrophic", reason: c.reason };
     }
@@ -385,22 +392,32 @@ export function decide(req: PolicyRequest, deps: PolicyDeps): PolicyResult {
   // A tool that writes a local file it is handed a path for -- download_dataset
   // with `file_path` is the one that exists -- must not land
   // on the analysis record or the harness-owned registry, any more than the
-  // shell may. Lexical and resolved both, as for the write tools.
+  // shell may. Lexical and resolved both, as for the write tools, and every
+  // argument is checked against the record before any of them can ask.
+  const written: Array<{ value: string; places: string[] }> = [];
   for (const [key, value] of LOCAL_WRITER_TOOL.test(toolName)
     ? Object.entries(req.toolInput)
     : []) {
     if (typeof value !== "string" || !LOCAL_PATH_KEY.test(key) || value.length === 0) continue;
     const lexical = path.resolve(req.cwd, expandHome(value, deps.home));
-    const { resolved } = deps.resolver.contains(value);
-    const recordFile = [lexical, resolved].some((p) =>
-      RECORD_BASENAMES.has(path.basename(p).toLowerCase()),
-    );
-    if (recordFile || isRecordStorePath(lexical) || isRecordStorePath(resolved)) {
+    written.push({ value, places: [lexical, deps.resolver.contains(value).resolved] });
+  }
+  for (const { value, places } of written) {
+    if (
+      places.some(
+        (p) => RECORD_BASENAMES.has(path.basename(p).toLowerCase()) || isRecordStorePath(p),
+      )
+    ) {
       return {
         decision: "deny",
         category: "write:record-store",
         reason: `${req.toolName} would write ${value}, part of the analysis record`,
       };
+    }
+  }
+  for (const { value, places } of written) {
+    if (places.some((p) => isProtectedWritePath(p, deps.home))) {
+      return finalizeAsk(req, "write:protected", `${req.toolName} to protected path ${value}`);
     }
   }
 

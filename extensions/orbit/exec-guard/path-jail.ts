@@ -2,6 +2,30 @@ import * as fs from "fs";
 import * as path from "path";
 import type { PathResolver } from "./types";
 
+/** Would git, run from `cwd`, take an ordinary directory for a repository? It
+ *  does when one holds a HEAD and the rest of a bare repository, and then obeys
+ *  the `config` there, which can name a program to run. None of those files is
+ *  under a `.git`, so writing them doesn't prompt. */
+export function gitTrustsPlainDir(cwd: string): boolean {
+  const exists = (p: string) => fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined;
+  try {
+    for (let dir = realpathDeepest(cwd); ; dir = path.dirname(dir)) {
+      const dotGit = path.join(dir, ".git");
+      // A worktree or submodule has a `.git` file. Git walks past a `.git` directory
+      // that isn't a whole repository. Only the names in it are checked, since
+      // writing into a `.git` prompts already.
+      if (fs.statSync(dotGit, { throwIfNoEntry: false })?.isFile()) return false;
+      if (["HEAD", "objects", "refs"].every((name) => exists(path.join(dotGit, name))))
+        return false;
+      if (exists(path.join(dir, "HEAD"))) return true;
+      if (dir === path.dirname(dir)) return false;
+    }
+  } catch {
+    // An unreadable or looping `.git`: no telling what git makes of it, so ask.
+    return true;
+  }
+}
+
 // Expand a leading `~` or `$HOME`/`${HOME}` to the home dir. The shell does this
 // in bash, and pi resolves `~` in its file tools, but `path.resolve` does not --
 // so without this a `~/.aws/config` read resolves to `<cwd>/~/.aws/config` and

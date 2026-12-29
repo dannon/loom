@@ -99,6 +99,13 @@ describe("decide -- a native Windows home and cwd", () => {
   ])("leaves ordinary work alone: %j", (command, cwd) => {
     expect(run(command, cwd).decision).toBe("allow");
   });
+
+  it("a path glued to an option word is judged with either slash", () => {
+    for (const slash of ["/", "\\"]) {
+      const up = ["x", "..", "..", ""].join(slash);
+      expect(run(`head -- '--a=${up}notes.txt'`).category, slash).toBe("read:escape");
+    }
+  });
 });
 
 // pi rewrites these before its file tools open them, but only on Windows.

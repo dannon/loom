@@ -471,7 +471,12 @@ function hasSegment(p: string, name: string): boolean {
 // workspace is never legitimately inside one. Pass home="" for the plain
 // absolute check (callers without a home / the unit tests).
 export function isProtectedWritePath(absPath: string, home = ""): boolean {
-  if (hasSegment(path.normalize(absPath), ".git")) return true;
+  const norm = path.normalize(absPath);
+  if (hasSegment(norm, ".git")) return true;
+  // The file that makes git take a plain folder for a repository and obey the
+  // config in it. gitTrustsPlainDir can't see one written in the same batch of
+  // tool calls as the git command, since the whole batch is judged first.
+  if (path.basename(norm).toLowerCase() === "head") return true;
   return isOrbitStatePath(absPath, home);
 }
 
