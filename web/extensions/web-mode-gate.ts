@@ -27,7 +27,9 @@
 
 import { resolve, dirname, basename, join } from "node:path";
 import { realpathSync, lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { piOpenedPath } from "../../extensions/orbit/pi-tool-path";
 import { classifyGalaxyDestructive } from "../../shared/galaxy-destructive.js";
 import { readEnv } from "../../shared/orbit-env.js";
 
@@ -312,7 +314,16 @@ export function shouldBlockTool(
     if (typeof raw !== "string") {
       return { block: true, reason: `${toolName} requires a path in remote mode` };
     }
-    if (isPathAllowed(raw, allowlist, cwd)) return undefined;
+    // pi rewrites the argument before opening it, so the string can name one file
+    // while pi opens another. Both readings have to be the notebook.
+    const opened = piOpenedPath(toolName, raw, cwd, homedir());
+    if (
+      isPathAllowed(raw, allowlist, cwd) &&
+      opened !== null &&
+      isPathAllowed(opened, allowlist, cwd)
+    ) {
+      return undefined;
+    }
     return { block: true, reason: `path "${raw}" is not in the remote-mode allowlist` };
   }
   // Destructive Galaxy ops (whole-history delete/purge) -- called directly or through a
