@@ -63,6 +63,8 @@ function makeMockGalaxyClient(fixtures: {
   };
 }
 
+import type { StepVerdict } from "./types";
+
 describe("citations", () => {
   const sources = new Map<string, TutorGtnResult>([
     [
@@ -343,6 +345,59 @@ describe("tutor extension & prompt", () => {
     expect(prompt).toContain("Code does the checking; you do the talking.");
     expect(prompt).toContain("GTN tutorial search is unavailable right now.");
     expect(prompt).toContain("Active Lesson: Quality Control");
+  });
+
+  it("tells the tutor what was checked, and to ask before giving the fix", () => {
+    const lesson = parseGtnTutorialMarkdown(SAMPLE_TUTORIAL, {
+      topic: "sequence-analysis",
+      tutorial: "quality-control",
+      gtnCommit: "d3c1b5f7fae7",
+    });
+    const promptFor = (status: StepVerdict["status"], criteria: StepVerdict["criteria"]) =>
+      buildTutorSystemPrompt({
+        lesson,
+        verdicts: {
+          [lesson.steps[0].id]: {
+            stepId: lesson.steps[0].id,
+            stepTitle: lesson.steps[0].title,
+            status,
+            datasetId: "ds",
+            datasetName: "Result",
+            criteria,
+            notes: [],
+            questions: [],
+            misconceptions: [],
+            checkedAt: "2026-12-29T00:00:00Z",
+          },
+        },
+      });
+    const right = { kind: "setting", label: "Columns", status: "matched", expected: "c5" } as const;
+    const askFirst = "Your first reply about this step";
+
+    const matched = promptFor("matched", [right]);
+    expect(matched).toContain("Same as the lesson: Columns = `c5`");
+    expect(matched).not.toContain(askFirst);
+    const otherInput = {
+      kind: "input",
+      label: "Input",
+      status: "not_checkable",
+      actual: "ds_other",
+    } as const;
+    const wrongTool = { kind: "tool", label: "Tool", status: "differs", actual: "sort1" } as const;
+    expect(promptFor("not_checkable", [right, otherInput])).toContain(
+      "this run used another dataset",
+    );
+    expect(promptFor("differs", [{ ...right, status: "differs", actual: "c4" }])).toContain(
+      `${askFirst}: say what differs`,
+    );
+
+    // It must not call the tool right when it is not, or guess at an input Galaxy did not report.
+    expect(promptFor("differs", [wrongTool, otherInput])).toContain(
+      `${askFirst}: say what differs`,
+    );
+    expect(promptFor("matched", [right, { ...otherInput, actual: undefined }])).not.toContain(
+      askFirst,
+    );
   });
 
   it("registers lean tutor tools on ExtensionAPI and tracks per-turn citation/verdict state", async () => {

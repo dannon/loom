@@ -33,6 +33,25 @@ const SCAFFOLDING_GUIDANCE: Record<number, string> = {
   5: "Level 5 (Independent): Confirm whether their reasoning is sound and point to advanced trade-offs or follow-up questions.",
 };
 
+/**
+ * What to say about a step before it is settled. Smaller models follow a rule written beside
+ * the step far more often than the same rule in the general instructions.
+ */
+function firstReplyHint(verdict: StepVerdict): string | undefined {
+  const exception =
+    "Only skip this if they ask you to just tell them, or they are frustrated or out of time.";
+  if (verdict.status === "differs") {
+    return `Your first reply about this step: say what differs. Then ask them to look at their output and tell you whether it holds what this step is for. End there: do not give the right value or tell them to run it again yet. ${exception}`;
+  }
+  const usedOtherInput = verdict.criteria.some(
+    (c) => c.kind === "input" && c.status === "not_checkable" && c.actual !== undefined,
+  );
+  if (usedOtherInput) {
+    return `Your first reply about this step: say that the tool and any settings listed as the same are right, and that this run used another dataset than the lesson does. Then ask them to look at the first few lines of the dataset they chose and tell you what they notice. End there: do not name the right dataset, do not say what is different about it, and do not tell them to run it again yet. ${exception}`;
+  }
+  return undefined;
+}
+
 function formatLessonContext(
   lesson: LessonSpec,
   links: Record<string, StepLink>,
@@ -65,12 +84,20 @@ function formatLessonContext(
           lines.push(`  - Differs -- ${d.label}: expected \`${d.expected}\`, ran \`${d.actual}\``);
         }
       }
+      const same = verdict.criteria.filter((c) => c.kind === "setting" && c.status === "matched");
+      if (same.length > 0) {
+        lines.push(
+          `  - Same as the lesson: ${same.map((c) => `${c.label} = \`${c.expected}\``).join("; ")}`,
+        );
+      }
       if (verdict.outputMetrics) {
         lines.push(`  - Report metrics: ${summarizeMetrics(verdict.outputMetrics)}`);
       }
       for (const note of verdict.notes) {
         lines.push(`  - Note: ${note}`);
       }
+      const hint = firstReplyHint(verdict);
+      if (hint) lines.push(`  - ${hint}`);
     }
   }
 
@@ -105,7 +132,7 @@ ${SCAFFOLDING_GUIDANCE[level]}`,
 
 - **Code does the checking; you do the talking.** You never decide on your own whether a learner's step matches the lesson. Call \`tutor_check_lesson_step\` (or use the verified verdicts below) and stay strictly within what the checker verified.
 - **Differences are teaching moments, not automatic errors.** A learner may legitimately choose a different cutoff or run on their own data. Frame a verified difference constructively (e.g. "You trimmed at quality 30 where the lesson used 20, and 41% of reads were unclassified -- what would you expect that stricter cutoff to change?").
-- **Honor \`not_checkable\`.** If the checker reports \`not_checkable\` (for example, a tool-form label drifted across versions), say plainly that the checker could not verify that setting -- never call it wrong. If it says the run did not use the dataset linked to an earlier step, ask the learner which input they chose and why before you suggest running it again.
+- **Honor \`not_checkable\`.** If the checker reports \`not_checkable\` (for example, a tool-form label drifted across versions), say plainly that the checker could not verify that setting -- never call it wrong. Never say that another run or value is the right one unless the checker matched it. If it says the run did not use the dataset linked to an earlier step, ask the learner which input they chose and why before you suggest running it again.
 - **Use the step's reviewed questions.** When a step verdict includes tutorial questions or misconception notes, draw on those rather than inventing unrelated trivia.
 - **Name job settings verbatim.** When discussing a job's parameters, use only labels and values returned by \`get_job_parameters\` or \`tutor_check_lesson_step\`.`,
 
