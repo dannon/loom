@@ -294,6 +294,19 @@ const UNSET =
 const DEFAULT = /^(?:(?:leave|keep|use)\b.*\bdefaults?\b.*|defaults?(?: (?:values?|settings?))?)$/i;
 
 /**
+ * Drops the spaces around brackets, commas and comparisons, which mean nothing in a shape like
+ * `(784, )` or a filter like `impact != 'LOW'`. Spaces inside quotes count, and so may any space
+ * in a value with slashes, which can be a pattern.
+ */
+export function withoutLooseSpaces(value: string): string {
+  if (/[\\/]/.test(value)) return value;
+  return value
+    .split(/('[^']*'|"[^"]*")/)
+    .map((part, i) => (i % 2 ? part : part.replace(/\s*([()[\]{},]|[=!<>]=?)\s*/g, "$1")))
+    .join("");
+}
+
+/**
  * Whether the tutorial's text and the job's displayed value mean the same thing for
  * this input. `null` means the form does not settle it, so the caller must not guess.
  */
@@ -330,6 +343,8 @@ export function compareWithForm(
       if (DEFAULT.test(expected.trim())) return null;
       // Several quoted values are joined with commas by the parser, but typed on separate lines.
       if (collapse(expected) === collapse(actual.replace(/\s*\n\s*/g, ", "))) return true;
+      if (withoutLooseSpaces(collapse(expected)) === withoutLooseSpaces(collapse(actual)))
+        return true;
       if ([expected, actual].every((v) => NUMBER.test(v.trim()))) {
         return Number(expected) === Number(actual);
       }

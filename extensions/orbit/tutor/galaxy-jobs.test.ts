@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { checkLessonStep, suggestStepLinks } from "./checker";
 import { createGalaxyReadClient } from "./galaxy-client";
-import type { GalaxyReadClient, LessonSpec } from "./types";
+import type { GalaxyReadClient, GalaxyToolInput, LessonSpec } from "./types";
+import { compareWithForm } from "./tool-form";
 
 const HISTORY = "aaaaaaaaaaaaaaaa";
 const FILTER = "Filter1";
@@ -185,6 +186,21 @@ describe("a run on the wrong input", () => {
     const verdict = await check("d000000000000002", {});
     expect(verdict.status).toBe("matched");
     expect(verdict.notes.join(" ")).toContain("not which dataset it ran on");
+  });
+});
+
+describe("spacing in text settings", () => {
+  const text: GalaxyToolInput = { type: "text", name: "t", label: "T" };
+  it.each([
+    ["(784,)", "(784, )", true],
+    ["(28,28,1)", "(28, 28,1)", true],
+    ["impact_severity != 'LOW'", "impact_severity !='LOW'", true],
+    ["(784,)", "(78, 4)", false],
+    ["c1 == 'a b'", "c1 == 'ab'", false],
+    ["a b", "ab", false],
+    ["s/, /,/", "s/,/,/", false],
+  ])("compares %s with %s", (expected, actual, same) => {
+    expect(compareWithForm(expected, actual, text)).toBe(same);
   });
 });
 

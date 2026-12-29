@@ -17,6 +17,7 @@ import {
   looseWords,
   offersValue,
   type FormMatch,
+  withoutLooseSpaces,
 } from "./tool-form";
 import type {
   CondensedHistoryRow,
@@ -150,6 +151,7 @@ function valuesMatch(expected: string, actual: string): boolean {
   const normAct = normalizeSettingValue(actual);
   if (!normExp || !normAct) return normExp === normAct;
   if (normExp === normAct) return true;
+  if (withoutLooseSpaces(normExp) === withoutLooseSpaces(normAct)) return true;
 
   // Handle multi-value select lists (e.g. "dot, kde") order-insensitively.
   if (normExp.includes(",") || normAct.includes(",")) {
