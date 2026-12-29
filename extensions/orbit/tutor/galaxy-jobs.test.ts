@@ -1,0 +1,190 @@
+import { describe, expect, it } from "vitest";
+import { checkLessonStep, suggestStepLinks } from "./checker";
+import { createGalaxyReadClient } from "./galaxy-client";
+import type { GalaxyReadClient, LessonSpec } from "./types";
+
+const HISTORY = "aaaaaaaaaaaaaaaa";
+const FILTER = "Filter1";
+const SORT = "sort1";
+
+interface FakeJob {
+  id: string;
+  tool: string;
+  inputs: string[];
+  outputs: string[];
+  state?: string;
+  version?: string;
+}
+
+/** Answers like a Galaxy server: jobs are listed without their inputs, and only in known views. */
+function fakeGalaxy(jobs: FakeJob[]): { client: GalaxyReadClient; requests: string[] } {
+  const requests: string[] = [];
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const summary = (j: FakeJob) => ({ id: j.id, tool_id: j.tool, state: j.state ?? "ok" });
+  const items = jobs.flatMap((j) => j.outputs.map((id) => ({ id, job: j })));
+  const dataset = ({ id, job }: (typeof items)[number]) => ({
+    id,
+    hid: items.findIndex((i) => i.id === id) + 1,
+    name: id,
+    state: "ok",
+    extension: "tabular",
+    visible: true,
+    history_content_type: "dataset",
+    creating_job: job.id,
+  });
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    requests.push(url.pathname);
+    const [, , resource, id, sub] = url.pathname.split("/");
+    if (resource === "histories") return reply(items.map(dataset));
+    if (resource === "datasets") {
+      const item = items.find((i) => i.id === id);
+      return item ? reply(dataset(item)) : reply({ err_msg: "not found" }, 404);
+    }
+    if (resource === "jobs" && !id) {
+      const view = url.searchParams.get("view") ?? "collection";
+      if (!["collection", "admin_job_list"].includes(view)) {
+        return reply({ err_msg: "Input should be 'collection' or 'admin_job_list'" }, 400);
+      }
+      return reply(jobs.map(summary));
+    }
+    if (resource === "jobs" && sub === "parameters_display") return reply({ parameters: [] });
+    const job = jobs.find((j) => j.id === id);
+    if (resource === "jobs" && job) {
+      return reply({
+        ...summary(job),
+        tool_version: job.version,
+        inputs: Object.fromEntries(job.inputs.map((d, i) => [`input${i}`, { id: d, src: "hda" }])),
+      });
+    }
+    return reply({ err_msg: "not found" }, 404);
+  }) as typeof fetch;
+  return {
+    client: createGalaxyReadClient({ baseUrl: "https://galaxy.example", headers: {}, fetchImpl }),
+    requests,
+  };
+}
+
+function step(id: string, toolId: string, upstreamStepIds: string[] = []) {
+  return {
+    id,
+    title: `Do ${id}`,
+    kind: "tool",
+    toolId,
+    toolName: toolId,
+    toolRepo: toolId.toLowerCase(),
+    settings: [],
+    inputs: [],
+    upstreamStepIds,
+    outputParser: "generic",
+    questions: [],
+    misconceptions: [],
+  } as unknown as LessonSpec["steps"][number];
+}
+
+const LESSON = {
+  id: "lesson",
+  title: "Lesson",
+  steps: [step("filter", FILTER), step("sort", SORT, ["filter"])],
+} as unknown as LessonSpec;
+
+const UPLOADS: FakeJob = {
+  id: "1000000000000000",
+  tool: "__DATA_FETCH__",
+  inputs: [],
+  outputs: ["d000000000000001", "d000000000000002"],
+};
+const FILTERED: FakeJob = {
+  id: "1000000000000001",
+  tool: FILTER,
+  inputs: ["d000000000000001"],
+  outputs: ["d000000000000003", "d000000000000004"],
+};
+const sortOf = (n: number, input: string): FakeJob => ({
+  id: `100000000000001${n}`,
+  tool: SORT,
+  inputs: [input],
+  outputs: [`d00000000000001${n}`],
+});
+
+describe("reading jobs from Galaxy", () => {
+  it("suggests links from a job list that has no inputs", async () => {
+    const { client } = fakeGalaxy([UPLOADS, FILTERED, sortOf(1, "d000000000000003")]);
+    const links = await suggestStepLinks(client, LESSON, HISTORY);
+    expect(links.map((l) => l.stepId)).toEqual(["filter", "sort"]);
+  });
+
+  it("still tells two runs of one tool apart by their input", async () => {
+    // The later run is on the raw upload, so only the inputs say which one is the step's.
+    const { client } = fakeGalaxy([
+      UPLOADS,
+      FILTERED,
+      sortOf(1, "d000000000000003"),
+      sortOf(2, "d000000000000002"),
+    ]);
+    const links = await suggestStepLinks(client, LESSON, HISTORY, { filter: "d000000000000003" });
+    expect(links).toMatchObject([
+      { stepId: "sort", datasetId: "d000000000000011", confidence: "high" },
+    ]);
+  });
+
+  it("does not take a run whose version Galaxy did not list for another version", async () => {
+    const run = { ...sortOf(1, "d000000000000001"), version: "1.2.0" };
+    const deleted = { ...sortOf(2, "d000000000000002"), version: "1.2.0", outputs: [] };
+    const { client } = fakeGalaxy([UPLOADS, run, deleted]);
+    const steps = [step("first", SORT), { ...step("pinned", SORT), toolVersion: "1.2.0" }];
+    const links = await suggestStepLinks(client, { ...LESSON, steps }, HISTORY);
+    expect(links.map((l) => l.stepId)).toEqual(["first"]);
+  });
+
+  it("asks for the details of the lesson's runs only", async () => {
+    const other = {
+      id: "1000000000000099",
+      tool: "wc_gnu",
+      inputs: [],
+      outputs: ["d0000000000000ff"],
+    };
+    const { client, requests } = fakeGalaxy([UPLOADS, FILTERED, other]);
+    await suggestStepLinks(client, LESSON, HISTORY);
+    expect(requests).toContain(`/api/jobs/${FILTERED.id}`);
+    expect(requests).not.toContain(`/api/jobs/${other.id}`);
+  });
+});
+
+// TUTOR_LIVE_GALAXY=https://usegalaxy.org npx vitest run extensions/orbit/tutor/galaxy-jobs.test.ts
+// Reads one public history without signing in. Off by default, because CI has no Galaxy.
+const LIVE = process.env.TUTOR_LIVE_GALAXY?.replace(/\/+$/, "");
+describe.skipIf(!LIVE)("a real Galaxy server", () => {
+  it(
+    "suggests a link for a tool that was run in a public history",
+    { timeout: 60_000 },
+    async () => {
+      const cookie = (await fetch(`${LIVE}/`)).headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .join("; ");
+      const client = createGalaxyReadClient({ baseUrl: LIVE!, headers: { Cookie: cookie } });
+      const listed = await fetch(`${LIVE}/api/histories/published?limit=60&view=summary`);
+      const histories = (await listed.json()) as { id: string; count: number }[];
+      for (const { id } of histories.filter((h) => h.count >= 5 && h.count <= 60)) {
+        const contents = await client.getHistoryContents(id);
+        const usable = new Set(
+          contents
+            .filter((d) => d.state === "ok" && !d.deleted && d.visible !== false)
+            .map((d) => d.creating_job),
+        );
+        const job = (await client.listJobs(id)).find(
+          (j) => j.state === "ok" && usable.has(j.id) && !/upload|^__/i.test(j.tool_id),
+        );
+        if (!job) continue;
+        const lesson = { ...LESSON, steps: [step("only", job.tool_id)] };
+        const links = await suggestStepLinks(client, lesson, id);
+        expect(links).toHaveLength(1);
+        const verdict = await checkLessonStep(client, lesson, "only", links[0].datasetId);
+        expect(verdict.status).toBe("matched");
+        return;
+      }
+      throw new Error("No public history with a finished tool run was found.");
+    },
+  );
+});

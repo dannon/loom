@@ -210,6 +210,7 @@ export interface GalaxyReadClient {
   getDataset(datasetId: string): Promise<GalaxyDatasetDetails>;
   getDatasetText(datasetId: string): Promise<string>;
   getProvenance(historyId: string, datasetId: string): Promise<GalaxyProvenance | null>;
+  /** Without `inputs` and `outputs`: Galaxy only gives those for a single job. */
   listJobs(historyId: string): Promise<GalaxyJobSummary[]>;
   getJob(jobId: string): Promise<GalaxyJobSummary>;
   getJobParametersDisplay(jobId: string): Promise<GalaxyJobParametersDisplay>;

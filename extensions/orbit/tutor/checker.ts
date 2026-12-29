@@ -1121,7 +1121,14 @@ interface Placed {
   hid: number;
 }
 
-const PARAMETER_FETCH_BATCH = 8;
+const FETCH_BATCH = 8;
+
+/** A long history can hold hundreds of runs; do not ask Galaxy for all of them at once. */
+async function inBatches<T>(items: T[], read: (item: T) => Promise<void>): Promise<void> {
+  for (let i = 0; i < items.length; i += FETCH_BATCH) {
+    await Promise.all(items.slice(i, i + FETCH_BATCH).map(read));
+  }
+}
 
 interface RunParameters {
   flattened: FlattenedParameter[];
@@ -1146,10 +1153,7 @@ async function fetchRunParameters(
       form,
     });
   };
-  // A long history can hold hundreds of runs; do not ask Galaxy for all of them at once.
-  for (let i = 0; i < jobs.length; i += PARAMETER_FETCH_BATCH) {
-    await Promise.all(jobs.slice(i, i + PARAMETER_FETCH_BATCH).map(read));
-  }
+  await inBatches(jobs, read);
   return results;
 }
 
@@ -1281,6 +1285,15 @@ export async function suggestStepLinks(
   const runs = [...runsByJob.values()];
   const candidates = steps.map((step) => runs.map((run) => run.accepts(step)));
 
+  // The job list has no inputs, which tell what a run was made from.
+  const wanted = runs.filter((_, r) => candidates.some((row) => row[r]));
+  await inBatches(wanted, async (run) => {
+    const details = await client.getJob(run.job.id).catch(() => null);
+    if (!details) return;
+    run.job = { ...run.job, ...details };
+    jobsById.set(run.job.id, run.job);
+  });
+
   // Settings are only worth fetching for runs that something else competes with.
   const isContested = (r: number) => {
     const wanting = candidates.filter((row) => row[r]);
@@ -1291,13 +1304,15 @@ export async function suggestStepLinks(
     runs.filter((_, r) => isContested(r)).map((run) => run.job),
   );
   // A learner who ran one version throughout did not pick it for the step that pins it.
-  const versionsRun = new Map<string, Set<string | undefined>>();
-  for (const job of jobs.filter((j) => j.state === "ok")) {
+  const versionsRun = new Map<string, Set<string>>();
+  for (const job of [...jobsById.values()].filter((j) => j.state === "ok")) {
     const { tool } = parseToolId(job.tool_id);
-    versionsRun.set(tool, (versionsRun.get(tool) ?? new Set()).add(versionOf(job)));
+    const version = versionOf(job);
+    // The job list leaves out the version of built-in tools.
+    if (version) versionsRun.set(tool, (versionsRun.get(tool) ?? new Set()).add(version));
   }
   const hasPinnedVersion = (step: LessonStep, job: GalaxyJobSummary): boolean =>
-    versionsRun.get(parseToolId(job.tool_id).tool)!.size > 1 &&
+    (versionsRun.get(parseToolId(job.tool_id).tool)?.size ?? 0) > 1 &&
     step.toolVersion !== undefined &&
     versionOf(job) === step.toolVersion;
 

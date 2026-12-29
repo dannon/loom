@@ -81,8 +81,8 @@ export function createGalaxyReadClient(options: GalaxyHttpOptions): GalaxyReadCl
 
     async listJobs(historyId: string): Promise<GalaxyJobSummary[]> {
       const hid = assertEncodedId("history_id", historyId);
-      // view=element includes inputs/outputs required for upstream lineage scoring.
-      const url = `${base}/api/jobs?history_id=${encodeURIComponent(hid)}&view=element&order_by=create_time&limit=200`;
+      // Galaxy only lists jobs without their inputs; `getJob` has those.
+      const url = `${base}/api/jobs?history_id=${encodeURIComponent(hid)}&view=collection&order_by=create_time&limit=200`;
       return fetchJson<GalaxyJobSummary[]>(fetchImpl, url, headers);
     },
 
