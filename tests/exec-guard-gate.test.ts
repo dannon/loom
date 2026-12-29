@@ -100,6 +100,74 @@ describe("registerExecGuard", () => {
     expect(prompt).toContain("/etc/cron.d/x");
   });
 
+  it.each([
+    ["a second path pi ignores", { path: "/etc/zshrc", file_path: "@notes.txt" }],
+    [
+      "long spellings of both",
+      {
+        path: `/etc/${"x/../".repeat(500)}zshrc`,
+        file_path: `@./${"y/../".repeat(500)}notes.txt`,
+      },
+    ],
+    [
+      "a long run of ../ and a second path",
+      {
+        path: `${"../".repeat(700)}etc/zshrc`,
+        file_path: `${"results/".repeat(80)}notes.txt`,
+      },
+    ],
+    ["a long run of ../", { path: `${"../".repeat(700)}etc/zshrc` }],
+    [
+      "a long tail that cancels out",
+      { path: `/etc/${"x/../".repeat(500)}zshrc/${"y/../".repeat(200)}.` },
+    ],
+  ])("the approval prompt leads with the real file despite %s", async (_name, input) => {
+    const c = ctx();
+    await handler({ toolName: "write", input }, c);
+    const { detail } = splitApprovalPrompt(c.ui.select.mock.calls[0][0]);
+    expect(detail).toMatch(/^(?:[A-Z]:)?[\\/]etc[\\/]zshrc(?:\n| \+ )/);
+  });
+
+  it("a line break in a name can't pass for part of the prompt", async () => {
+    const c = ctx();
+    const input = { path: `file://${sandbox}/a%0A(given%20as%20ok)/x` };
+    await handler({ toolName: "write", input }, c);
+    const { detail } = splitApprovalPrompt(c.ui.select.mock.calls[0][0]);
+    expect(detail.split("\n")[0]).toBe("~/a\\u{a}(given as ok)/x");
+  });
+
+  it("nor can one typed straight into a plain path, or a mark that reorders the text", async () => {
+    for (const [name, shown] of [
+      ["a\n(given as ok)", "a\\u{a}(given as ok)"],
+      ["a\u202Etxt.exe", "a\\u{202e}txt.exe"],
+    ]) {
+      const c = ctx();
+      await handler({ toolName: "write", input: { path: `/etc/${name}` } }, c);
+      const { detail } = splitApprovalPrompt(c.ui.select.mock.calls[0][0]);
+      expect(detail).toContain(shown);
+      expect(detail).not.toContain(name);
+    }
+  });
+
+  it("a write with no path still says what it is asking about", async () => {
+    const c = ctx();
+    await handler({ toolName: "write", input: { content: "x" } }, c);
+    const { detail } = splitApprovalPrompt(c.ui.select.mock.calls[0][0]);
+    expect(detail).toBe("write with no resolvable path");
+  });
+
+  it("the approval prompt leads with the file pi will open", async () => {
+    // However long the spelling is, cutting the middle out must not hide it.
+    const input = {
+      path: `file://${sandbox}/%2Ezshrc?${"x".repeat(2 * APPROVAL_DETAIL_LIMIT)}`,
+    };
+    const c = ctx();
+    await handler({ toolName: "write", input }, c);
+    const { detail } = splitApprovalPrompt(c.ui.select.mock.calls[0][0]);
+    expect(detail.split("\n")[0]).toBe("~/.zshrc");
+    expect(detail).toContain("(given as file://");
+  });
+
   it("non-interactive denies unknown bash without prompting", async () => {
     const c = ctx({ hasUI: false });
     const r = await handler(

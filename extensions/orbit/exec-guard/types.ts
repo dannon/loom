@@ -37,6 +37,8 @@ export interface PolicyResult {
   // "galaxy:destructive", "default:ask"
   category: string;
   reason: string; // human-facing
+  /** The file a file tool will open, when its path as typed doesn't plainly name it. */
+  opens?: string;
 }
 
 export const CONSENT_VERSION = "1";

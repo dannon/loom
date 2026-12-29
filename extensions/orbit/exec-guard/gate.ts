@@ -12,7 +12,7 @@ import {
 } from "./guardian-config";
 import { createPathResolver } from "./path-jail";
 import { classifyModelTier } from "./model-tier";
-import { decide } from "./policy";
+import { decide, printable } from "./policy";
 import { CONSENT_VERSION, type PolicyResult } from "./types";
 import { buildApprovalPrompt } from "../../../shared/approval-prompt.js";
 
@@ -150,7 +150,13 @@ export function registerExecGuard(pi: ExtensionAPI): void {
     // layer gates both, so the prompt names every path the call carries: answering
     // it while looking at one of two different targets is not consent.
     const paths = [...new Set([input.path, input.file_path].filter((v) => typeof v === "string"))];
-    const detail = String(isBash ? (input.command ?? "") : paths.join(" + "));
+    // What pi opens goes first, so a long spelling can't push it into the part a
+    // long prompt cuts out.
+    const typed = printable(paths.join(" + "));
+    const asked = result.opens
+      ? `${result.opens}\n(given as ${typed})`
+      : typed || printable(result.reason);
+    const detail = String(isBash ? (input.command ?? "") : asked);
     const choice = await ctx.ui.select(
       buildApprovalPrompt(heading, detail),
       [

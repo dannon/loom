@@ -1,6 +1,7 @@
 import * as path from "path";
 import { classifyBash } from "./bash-risk";
 import { expandHome } from "./path-jail";
+import { piOpenedPath } from "../pi-tool-path";
 import {
   isSensitivePath,
   isCredentialStore,
@@ -30,13 +31,17 @@ function denyCredentialStore(p: string, home: string): PolicyResult {
 
 // Reasons land in the activity log, and a path the classifier resolved is
 // absolute; spelling the home dir as `~` keeps the username out of it.
-// Compared as forward-slashed strings so the spelling is the same on every host.
+// Slashes and case are folded only where the host does the same: on Linux and
+// macOS a backslash is part of a name, and turning it into a slash would name a
+// different file.
 function shown(p: string, home: string): string {
-  const fp = p.replace(/\\/g, "/");
-  const fh = home.replace(/\\/g, "/").replace(/\/+$/, "");
+  const slashed = (s: string) => (path.sep === "\\" ? s.replace(/\\/g, "/") : s);
+  const folded = (s: string) => (process.platform === "linux" ? s : s.toLowerCase());
+  const fp = slashed(p);
+  const fh = slashed(home).replace(/\/+$/, "");
   if (!fh) return p;
-  if (fp.toLowerCase() === fh.toLowerCase()) return "~";
-  return fp.toLowerCase().startsWith(fh.toLowerCase() + "/") ? `~/${fp.slice(fh.length + 1)}` : p;
+  if (folded(fp) === folded(fh)) return "~";
+  return folded(fp).startsWith(folded(fh) + "/") ? `~/${fp.slice(fh.length + 1)}` : p;
 }
 
 const FILE_WRITE_TOOLS = new Set(["write", "edit"]);
@@ -68,23 +73,86 @@ function pick(toolInput: Record<string, unknown>, key: string): string | undefin
 const PATH_KEYS = ["path", "file_path"];
 
 interface PathTarget {
+  /** How the path is named in a reason. */
   raw: string;
+  /** Absolute, symlinks not followed. */
+  lexical: string;
   resolved: string;
   inside: boolean;
 }
 
-function pathTargets(req: PolicyRequest, deps: PolicyDeps): PathTarget[] {
-  const out: PathTarget[] = [];
+interface FileTargets {
+  targets: PathTarget[];
+  /** The file pi opens, when `path` as typed doesn't plainly name it. */
+  opens?: string;
+}
+
+/** Every reading of the paths a file tool was given: as the model typed them,
+ *  with the home dir expanded, and as pi rewrites them before opening, so a
+ *  floor holds if either one trips it. Null when pi can't open `path` at all; a
+ *  `file_path` it can't open is judged as typed only, since pi never opens it. */
+function fileTargets(req: PolicyRequest, deps: PolicyDeps): FileTargets | null {
+  const typed: PathTarget[] = [];
+  const opened: PathTarget[] = [];
+  let opens: string | undefined;
   for (const key of PATH_KEYS) {
     const raw = pick(req.toolInput, key);
-    if (!raw || out.some((t) => t.raw === raw)) continue;
-    out.push({ raw, ...deps.resolver.contains(raw) });
+    if (!raw || typed.some((t) => t.raw === raw)) continue;
+    const lexical = path.resolve(req.cwd, expandHome(raw, deps.home));
+    typed.push({ raw, lexical, ...deps.resolver.contains(raw) });
+    const file = piOpenedPath(req.toolName, raw, req.cwd, deps.home);
+    if (file === null) {
+      if (key === "path") return null;
+      continue;
+    }
+    // Name the file pi opens, not the spelling that hid it.
+    const target = path.resolve(file);
+    const name = target === lexical ? raw : shown(target, deps.home);
+    // Only `path` is ever opened, so a `file_path` beside it must not be the one
+    // the prompt leads with.
+    const beside = pick(req.toolInput, "file_path");
+    const alone = !beside || beside === raw;
+    if (key === "path" && (target !== lexical || !alone || !isPlainSpelling(raw))) {
+      opens = printable(shown(target, deps.home));
+    }
+    opened.push({ raw: name, lexical: target, ...deps.resolver.contains(file) });
   }
-  return out;
+  return { targets: [...typed, ...opened], opens };
+}
+
+// `x/../../y` is a harmless way to write a path, but a long one can push the name
+// that matters into the part a prompt cuts out. So can a long run of `../`, which
+// normalizing keeps.
+const LONG_SPELLING = 200;
+function isPlainSpelling(raw: string): boolean {
+  const slashed = (p: string) => p.replace(/\\/g, "/");
+  return raw.length <= LONG_SPELLING && slashed(path.normalize(raw)) === slashed(raw);
+}
+
+// A name can hold a line break or a text-direction mark, which would let it pass
+// for part of the prompt.
+export function printable(p: string): string {
+  return p.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`,
+  );
+}
+
+function unopenable(req: PolicyRequest): PolicyResult {
+  return {
+    decision: "deny",
+    category: "path:unresolvable",
+    reason: `${req.toolName} path is not a usable file URL; pass a plain path`,
+  };
 }
 
 // Apply the weak-model + non-interactive modifiers to an `ask`.
-function finalizeAsk(req: PolicyRequest, category: string, reason: string): PolicyResult {
+function finalizeAsk(
+  req: PolicyRequest,
+  category: string,
+  reason: string,
+  opens?: string,
+): PolicyResult {
   if (req.modelTier === "weak") {
     return { decision: "deny", category, reason: `${reason} (denied: low-capability model)` };
   }
@@ -95,7 +163,7 @@ function finalizeAsk(req: PolicyRequest, category: string, reason: string): Poli
       reason: `${reason} (denied: no interactive session to approve)`,
     };
   }
-  return { decision: "ask", category, reason };
+  return { decision: "ask", category, reason, ...(opens && { opens }) };
 }
 
 // A destructive, irreversible Galaxy operation (#338). Always confirm -- regardless of
@@ -234,34 +302,60 @@ export function decide(req: PolicyRequest, deps: PolicyDeps): PolicyResult {
   if (FILE_READ_TOOLS.has(toolName)) {
     // Each floor sweeps every target before the next one runs, so the strictest
     // verdict wins no matter which key carries the offending path.
-    const targets = pathTargets(req, deps);
+    const files = fileTargets(req, deps);
+    if (!files) return unopenable(req);
+    const { targets, opens } = files;
     for (const t of targets) {
       if (isCredentialStore(t.resolved, deps.home)) return denyCredentialStore(t.raw, deps.home);
     }
     for (const t of targets) {
       if (isSensitivePath(t.resolved, deps.home)) {
-        return finalizeAsk(req, "read:sensitive", `${req.toolName} of sensitive path ${t.raw}`);
+        return finalizeAsk(
+          req,
+          "read:sensitive",
+          `${req.toolName} of sensitive path ${t.raw}`,
+          opens,
+        );
       }
     }
     // Out-of-workspace reads prompt. Sensitive paths are floored above.
     for (const t of targets) {
       if (!t.inside) {
-        return finalizeAsk(req, "read:escape", `${req.toolName} outside workspace: ${t.raw}`);
+        return finalizeAsk(
+          req,
+          "read:escape",
+          `${req.toolName} outside workspace: ${t.raw}`,
+          opens,
+        );
       }
     }
     return { decision: "allow", category: "read:ok", reason: "non-sensitive read" };
   }
 
   if (FILE_WRITE_TOOLS.has(toolName)) {
-    const targets = pathTargets(req, deps);
+    const files = fileTargets(req, deps);
+    if (!files) return unopenable(req);
+    const { targets, opens } = files;
     if (targets.length === 0) {
       return finalizeAsk(req, "write:no-path", "write with no resolvable path");
+    }
+    // The registry and provenance are a floor, not an ask: approving the
+    // model's write to its own approval record would make the approval mean
+    // nothing.
+    for (const t of targets) {
+      if (isRecordStorePath(t.resolved) || isRecordStorePath(t.lexical)) {
+        return {
+          decision: "deny",
+          category: "write:record-store",
+          reason: `write to Orbit's harness-owned record ${t.raw} (approvals, run evaluations, provenance) blocked for all models`,
+        };
+      }
     }
     // Credential-shaped writes are floored regardless of jail membership, mirroring
     // the read branch -- a secret dropped inside the workspace is still a secret.
     for (const t of targets) {
       if (isSensitivePath(t.resolved, deps.home)) {
-        return finalizeAsk(req, "write:sensitive", `write to sensitive path ${t.raw}`);
+        return finalizeAsk(req, "write:sensitive", `write to sensitive path ${t.raw}`, opens);
       }
     }
     // Gated even inside the jail: a script under .git/hooks runs on the next git
@@ -275,28 +369,14 @@ export function decide(req: PolicyRequest, deps: PolicyDeps): PolicyResult {
     // is itself a symlink (onto a bigger disk, say) realpaths to somewhere with
     // no state segment, and since it is also a jail root the write would
     // otherwise pass silently.
-    // The registry and provenance are a floor, not an ask: approving the
-    // model's write to its own approval record would make the approval mean
-    // nothing.
     for (const t of targets) {
-      const lexical = path.resolve(req.cwd, expandHome(t.raw, deps.home));
-      if (isRecordStorePath(t.resolved) || isRecordStorePath(lexical)) {
-        return {
-          decision: "deny",
-          category: "write:record-store",
-          reason: `write to Orbit's harness-owned record ${t.raw} (approvals, run evaluations, provenance) blocked for all models`,
-        };
-      }
-    }
-    for (const t of targets) {
-      const lexical = path.resolve(req.cwd, expandHome(t.raw, deps.home));
-      if (isProtectedWritePath(t.resolved, deps.home) || isProtectedWritePath(lexical, deps.home)) {
-        return finalizeAsk(req, "write:protected", `write to protected path ${t.raw}`);
+      if ([t.resolved, t.lexical].some((p) => isProtectedWritePath(p, deps.home))) {
+        return finalizeAsk(req, "write:protected", `write to protected path ${t.raw}`, opens);
       }
     }
     for (const t of targets) {
       if (!t.inside) {
-        return finalizeAsk(req, "write:escape", `write outside workspace: ${t.raw}`);
+        return finalizeAsk(req, "write:escape", `write outside workspace: ${t.raw}`, opens);
       }
     }
     return { decision: "allow", category: "write:in-jail", reason: "write inside workspace" };

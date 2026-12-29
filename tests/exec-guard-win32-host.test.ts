@@ -20,11 +20,33 @@ vi.mock("node:path", async () => {
   return { ...actual.win32, default: actual.win32 };
 });
 
+// Set while a test judges a path the guard must refuse, which must never open it.
+const trap = vi.hoisted(() => ({ armed: false, opens: [] as string[] }));
+vi.mock("fs", async () => {
+  const actual = await vi.importActual<typeof import("fs")>("fs");
+  const names = ["open", "openSync", "readFile", "readFileSync", "writeFile", "writeFileSync"];
+  const guarded = Object.fromEntries(
+    [...names, "appendFileSync", "createReadStream", "createWriteStream"].map((name) => [
+      name,
+      (...args: unknown[]) => {
+        if (trap.armed) {
+          trap.opens.push(`${name} ${String(args[0])}`);
+          throw new Error(`unexpected ${name}`);
+        }
+        return (actual as unknown as Record<string, (...a: unknown[]) => unknown>)[name](...args);
+      },
+    ]),
+  );
+  return { ...actual, ...guarded, default: { ...actual, ...guarded } };
+});
+
 await import("./exec-guard-policy.test");
 await import("./exec-guard-bash-risk.test");
 
-const { describe, it, expect } = await import("vitest");
+const { describe, it, expect, beforeEach, afterEach } = await import("vitest");
+const { win32 } = await import("node:path");
 const { decide } = await import("../extensions/orbit/exec-guard/policy");
+const { piToolPath } = await import("../extensions/orbit/pi-tool-path");
 const fs = await import("node:fs");
 
 // A Windows Node host reports home and cwd with a drive and backslashes, while
@@ -76,6 +98,83 @@ describe("decide -- a native Windows home and cwd", () => {
     ["cd data && cp ../raw.csv .", "C:\\Users\\alice\\.loom\\analyses\\proj"],
   ])("leaves ordinary work alone: %j", (command, cwd) => {
     expect(run(command, cwd).decision).toBe("allow");
+  });
+});
+
+// pi rewrites these before its file tools open them, but only on Windows.
+describe("decide -- file-tool paths pi rewrites on Windows", () => {
+  const HOME = "C:\\Users\\alice";
+  const CWD = "C:\\Users\\alice\\proj";
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    trap.opens.length = 0;
+    trap.armed = true;
+  });
+  afterEach(() => {
+    trap.armed = false;
+    Object.defineProperty(process, "platform", platform);
+    expect(trap.opens).toEqual([]);
+  });
+  const run = (toolName: string, target: string, modelTier: "trusted" | "weak" = "trusted") =>
+    decide(
+      {
+        toolName,
+        toolInput: { path: target },
+        modelTier,
+        config: {
+          enabled: true,
+          dangerouslyBypassPermissions: false,
+          trustedWorkspaces: [],
+          extraWorkspaceRoots: [],
+          consentAcknowledged: null,
+          sandbox: false,
+        },
+        interactive: true,
+        cwd: CWD,
+      },
+      {
+        resolver: {
+          contains: (p) => {
+            const resolved = win32.resolve(CWD, p);
+            return { resolved, inside: resolved.startsWith(CWD + "\\") };
+          },
+        },
+        home: HOME,
+      },
+    );
+
+  it("a write to ~\\ asks", () => {
+    for (const target of ["~\\notes.txt", "@~\\notes.txt"]) {
+      expect(run("write", target), target).toMatchObject({
+        decision: "ask",
+        category: "write:escape",
+      });
+      expect(run("write", target, "weak").decision, target).toBe("deny");
+    }
+  });
+  // pi opens these inside the workspace, but as typed they point outside it, and
+  // that has always asked.
+  it.each(["/c", "/mnt/c", "/cygdrive/c"])("a shell path to the workspace still asks: %s", (c) => {
+    const target = `${c}/Users/alice/proj/out.txt`;
+    expect(piToolPath(target, CWD, HOME)).toBe(`${CWD}\\out.txt`);
+    for (const tool of ["read", "write"]) {
+      expect(run(tool, target), tool).toMatchObject({
+        decision: "ask",
+        category: `${tool}:escape`,
+      });
+      expect(run(tool, target, "weak").decision, tool).toBe("deny");
+    }
+  });
+  it.each(["~\\.netrc", "/c/Users/alice/.netrc", "/mnt/c/Users/alice/.netrc"])(
+    "a read of a credential store is denied: %j",
+    (target) => {
+      expect(run("read", target).category).toBe("read:credential-store");
+    },
+  );
+  it("a workspace file is still allowed", () => {
+    expect(run("write", "out.txt").decision).toBe("allow");
+    expect(run("write", `${CWD}\\out.txt`).decision).toBe("allow");
   });
 });
 

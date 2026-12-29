@@ -37,6 +37,7 @@
     "extensions/orbit/observation-replay.ts -> fs",
     "extensions/orbit/observations-config.ts -> node:fs",
     "extensions/orbit/observations.ts -> node:fs",
+    "extensions/orbit/pi-tool-path.ts -> fs",
     "extensions/orbit/provenance-fs-file.ts -> fs",
     "extensions/orbit/provenance-fs-file.ts -> fs/promises",
     "extensions/orbit/record-store-file.ts -> chokidar",
