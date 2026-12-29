@@ -393,17 +393,9 @@ function checkToolRepo(
 ): { verdict: CriterionVerdict; versionNote?: string } {
   const actual = parseToolId(jobToolId);
   const actualVersion = jobToolVersion || actual.version;
-  const fallbackRepo = step.toolId ? parseToolId(step.toolId).repo : undefined;
-  const fallbackTool = step.toolId ? parseToolId(step.toolId).tool : undefined;
-  const expectedRepos = [
-    ...(step.toolRepo ? [step.toolRepo.toLowerCase()] : []),
-    ...(fallbackRepo ? [fallbackRepo.toLowerCase()] : []),
-    ...(fallbackTool ? [fallbackTool.toLowerCase()] : []),
-    ...(step.allowedAlternativeRepos ?? []).map((r) => r.toLowerCase()),
-  ];
-
-  const matched = expectedRepos.some(
-    (repo) => actual.repo === repo || actual.tool === repo || actual.raw.toLowerCase() === repo,
+  const accepted = acceptedTools(step);
+  const matched = [actual.repo, actual.tool, actual.raw.toLowerCase()].some((name) =>
+    accepted.has(name),
   );
 
   if (!matched) {
@@ -1130,11 +1122,14 @@ export async function checkLessonStep(
 /** Lowercased repo and tool names whose jobs can satisfy this step. */
 function acceptedTools(step: LessonStep): Set<string> {
   const parsed = step.toolId ? parseToolId(step.toolId) : undefined;
-  return new Set(
+  const accepted = new Set(
     [step.toolRepo, parsed?.repo, parsed?.tool, ...(step.allowedAlternativeRepos ?? [])]
       .filter((r): r is string => Boolean(r))
       .map((r) => r.toLowerCase()),
   );
+  // Tutorials still name the old upload tool, but Galaxy now runs uploads with another one.
+  if (accepted.has("upload1")) accepted.add("__data_fetch__");
+  return accepted;
 }
 
 /** The tool a step names, without its repo: one repo can hold many unrelated tools. */

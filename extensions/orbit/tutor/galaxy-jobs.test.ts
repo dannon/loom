@@ -152,6 +152,24 @@ describe("reading jobs from Galaxy", () => {
   });
 });
 
+describe("a step that names the old upload tool", () => {
+  const lesson = { ...LESSON, steps: [step("data", "upload1"), step("sort", SORT)] };
+  const { client } = fakeGalaxy([UPLOADS, sortOf(1, "d000000000000001")]);
+
+  it("accepts a file that came in through the current one", async () => {
+    expect((await checkLessonStep(client, lesson, "data", "d000000000000001")).status).toBe(
+      "matched",
+    );
+    const links = await suggestStepLinks(client, lesson, HISTORY);
+    expect(links.map((l) => l.stepId)).toContain("data");
+  });
+
+  it("does not accept a file that a tool made", async () => {
+    const verdict = await checkLessonStep(client, lesson, "data", "d000000000000011");
+    expect(verdict.status).toBe("differs");
+  });
+});
+
 describe("a run on the wrong input", () => {
   const check = (input: string, links: Record<string, string>) =>
     checkLessonStep(
