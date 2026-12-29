@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -365,7 +366,7 @@ describe("/override -- the user-originated exception", () => {
     // path.resolve sends these somewhere else and the gate abstained on a
     // write pi was about to make.
     process.env.LOOM_EVIDENCE_GATE = "deny";
-    for (const spelling of ["@notebook.md", "./notebook.md", nbPath]) {
+    for (const spelling of ["@notebook.md", "./notebook.md", nbPath, pathToFileURL(nbPath).href]) {
       resetEvidenceOverrides();
       const pi = fakePi();
       registerEvidenceGate(pi.api, GALAXY);

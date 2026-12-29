@@ -116,6 +116,7 @@ import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./config";
 import { getNotebookPath } from "./state";
+import { piOpenedPath } from "./pi-tool-path";
 import { isRecordMissing, recordPageFor, recordStore } from "./record-store";
 import { galaxyMarkdownToOrbit } from "./galaxy-markdown-adapter";
 import { appendActivityEvent } from "./activity";
@@ -1080,43 +1081,21 @@ function sameFile(a: string, b: string): boolean {
   }
 }
 
-/** Unicode spaces pi folds to a plain space before resolving (utils/paths.ts). */
-const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g;
-
 /**
  * Does this tool argument name the notebook, once pi is done with it?
  *
- * `path.resolve` is not what pi does. `resolveToCwd` runs the argument through
- * `normalizePath` with `stripAtPrefix` and `normalizeUnicodeSpaces` on and
- * tilde expansion defaulted on, so `@notebook.md`, `~/work/x/notebook.md` and
- * a path carrying a non-breaking space all land on the real file while a
- * literal `path.resolve` sends them somewhere else entirely -- and the gate
- * that resolved them literally would abstain on a write pi was about to make.
+ * `path.resolve` is not what pi does: it rewrites the argument first, so several
+ * spellings land on the real file while a literal reading sends them somewhere
+ * else entirely -- and a gate that resolved them literally would abstain on a
+ * write pi was about to make.
  *
- * Every plausible spelling is tested rather than one canonical form, because
- * the question here is only "is this call about the notebook". Over-including
- * costs an adjudication of a write that was never going to touch it; under-
- * including is a silent bypass.
+ * The literal reading counts as well, because the question here is only "is this
+ * call about the notebook". Over-including costs an adjudication of a write that
+ * was never going to touch it; under-including is a silent bypass.
  */
-function resolvesToNotebook(raw: string, cwd: string, nbPath: string): boolean {
-  const candidates = new Set<string>();
-  const add = (value: string) => {
-    if (!value) return;
-    candidates.add(value);
-    if (value.startsWith("@")) candidates.add(value.slice(1));
-  };
-  add(raw);
-  add(raw.replace(UNICODE_SPACES, " "));
-  for (const candidate of [...candidates]) {
-    if (candidate === "~") candidates.add(os.homedir());
-    else if (candidate.startsWith("~/"))
-      candidates.add(path.join(os.homedir(), candidate.slice(2)));
-  }
-  for (const candidate of candidates) {
-    const abs = path.isAbsolute(candidate) ? candidate : path.resolve(cwd, candidate);
-    if (sameFile(abs, nbPath)) return true;
-  }
-  return false;
+function resolvesToNotebook(toolName: string, raw: string, cwd: string, nbPath: string): boolean {
+  const opened = piOpenedPath(toolName, raw, cwd, os.homedir());
+  return [path.resolve(cwd, raw), opened].some((p) => p !== null && sameFile(p, nbPath));
 }
 
 /** One `evidence.decision` row: what was claimed, what contradicted it, and the outcome. */
@@ -1190,8 +1169,7 @@ export function registerEvidenceGate(pi: ExtensionAPI, family: GalaxyToolFamily)
       // never reaches the filesystem. Only pi's *render* helpers read the alias
       // (`getRenderablePreviewInput`, `formatEditCall`). Kept because it costs
       // one ternary and covers pi adding the alias, or another shell forwarding
-      // a tool call in that shape. (exec-guard/policy.ts reads only `path` too;
-      // tracked separately as P0.3.)
+      // a tool call in that shape. exec-guard/policy.ts reads both too.
       // Adjudicate if ANY spelling of the target names the notebook, rather than
       // picking one and trusting the precedence to match pi's. Precedence is a
       // thing to get wrong later; "does this call mention the notebook at all"
@@ -1200,7 +1178,9 @@ export function registerEvidenceGate(pi: ExtensionAPI, family: GalaxyToolFamily)
       const targets = [input.path, input.file_path].filter(
         (t): t is string => typeof t === "string" && t.length > 0,
       );
-      const touchesNotebook = targets.some((t) => resolvesToNotebook(t, ctx.cwd, nbPath));
+      const touchesNotebook = targets.some((t) =>
+        resolvesToNotebook(event.toolName, t, ctx.cwd, nbPath),
+      );
       if (!touchesNotebook) return;
     }
 
