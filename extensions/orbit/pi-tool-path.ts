@@ -8,6 +8,8 @@ import { fileURLToPath } from "url";
 // the file pi will open, not only the string as typed. pi doesn't export these,
 // so they are repeated here step for step; tests/exec-guard-pi-paths.test.ts
 // compares the two, so a pi bump that changes the rules fails there.
+// That only covers the pi in our lockfile, and an npm install doesn't use it, so
+// package.json also keeps pi below 1.11, where these rules change.
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 // `/c/x`, `/mnt/c/x` and `/cygdrive/c/x` as the drive path pi opens on Windows.

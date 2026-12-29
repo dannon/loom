@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import {
   piDependencies,
@@ -128,8 +129,7 @@ describe("installPlan", () => {
     ]);
   });
 
-  // pi-ai is a devDependency at the root and a runtime dependency in app/. The
-  // section is read from each manifest, so a package that legitimately moves
+  // The section is read from each manifest, so a package that legitimately moves
   // sections is not quietly moved back on the next run.
   it("follows a package that moves sections instead of forcing it back", () => {
     const moved = [
@@ -145,5 +145,17 @@ describe("installPlan", () => {
   it("pins every package to the one target version", () => {
     const specs = installPlan(trees, "0.85.0").flatMap((p) => p.specs);
     expect(specs.every((s) => s.endsWith("@0.85.0"))).toBe(true);
+  });
+});
+
+// npm saves a version named on the command line as a caret range, so a bump drops
+// the cap without anything else noticing. See extensions/orbit/pi-tool-path.ts.
+describe("the pi cap", () => {
+  it.each(["package.json", "app/package.json"])("%s keeps pi below 1.11", (file) => {
+    const manifest = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), "utf-8"));
+    const packages = piDependencies(manifest);
+    expect(packages.length).toBeGreaterThan(0);
+    for (const { name, section } of packages)
+      expect(manifest[section][name], name).toMatch(/^>=1\.\d+\.\d+ <1\.11\.0$/);
   });
 });

@@ -109,9 +109,8 @@ jobs:
 
       # One version, every manifest. The plan comes from the manifests, so the
       # save flag follows whichever section each package actually lives in
-      # rather than a flag hardcoded here -- pi-ai is a devDependency at the root
-      # and a runtime dependency in app/, and if that ever legitimately changes
-      # this must not quietly change it back.
+      # rather than a flag hardcoded here, and a package that legitimately changes
+      # sections is not quietly moved back.
       #
       # Packages are named on the command line deliberately. npm treats an
       # explicit request as an override and downgrades a conflicting peer to a
