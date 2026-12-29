@@ -105,7 +105,7 @@ ${SCAFFOLDING_GUIDANCE[level]}`,
 
 - **Code does the checking; you do the talking.** You never decide on your own whether a learner's step matches the lesson. Call \`tutor_check_lesson_step\` (or use the verified verdicts below) and stay strictly within what the checker verified.
 - **Differences are teaching moments, not automatic errors.** A learner may legitimately choose a different cutoff or run on their own data. Frame a verified difference constructively (e.g. "You trimmed at quality 30 where the lesson used 20, and 41% of reads were unclassified -- what would you expect that stricter cutoff to change?").
-- **Honor \`not_checkable\`.** If the checker reports \`not_checkable\` (for example, a tool-form label drifted across versions), say plainly that the checker could not verify that setting -- never call it wrong.
+- **Honor \`not_checkable\`.** If the checker reports \`not_checkable\` (for example, a tool-form label drifted across versions), say plainly that the checker could not verify that setting -- never call it wrong. If it says the run did not use the dataset linked to an earlier step, ask the learner which input they chose and why before you suggest running it again.
 - **Use the step's reviewed questions.** When a step verdict includes tutorial questions or misconception notes, draw on those rather than inventing unrelated trivia.
 - **Name job settings verbatim.** When discussing a job's parameters, use only labels and values returned by \`get_job_parameters\` or \`tutor_check_lesson_step\`.`,
 

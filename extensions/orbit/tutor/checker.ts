@@ -279,6 +279,8 @@ function isDatasetInput(input: GalaxyToolInput | undefined): boolean {
   return input?.type === "data" || input?.type === "data_collection";
 }
 
+const INPUT_NOT_CHECKED_NOTE =
+  "Only the tool and its settings were checked, not which dataset it ran on.";
 const DATASET_INPUT_NOTE = "This is a dataset input, so its value is not graded.";
 
 /** The job rows this setting may refer to: one when it is clear, several when it is not. */
@@ -346,7 +348,7 @@ function gradeRows(
       note: "Parameter label not found in job display parameters (tool version or conditional branch may differ).",
     };
   }
-  // Which dataset was used is lineage, which never decides a step's status.
+  // Which dataset was used is judged by lineage, not by its name.
   if (candidates.every((p) => isDatasetInput(p.form?.input))) {
     return {
       ...base,
@@ -443,6 +445,27 @@ function collectJobInputDatasetIds(job: GalaxyJobSummary): Set<string> {
     }
   }
   return ids;
+}
+
+/** Whether a run was given the linked dataset, or another output of the run that made it. */
+async function usesOutputOf(
+  client: GalaxyReadClient,
+  linkedId: string,
+  inputIds: Set<string>,
+): Promise<boolean> {
+  if (inputIds.has(linkedId)) return true;
+  const creatorOf = async (id: string) =>
+    (await client.getDataset(id).catch(() => null))?.creating_job ?? undefined;
+  const producerId = await creatorOf(linkedId);
+  if (!producerId) return false;
+  const producer = await client.getJob(producerId).catch(() => null);
+  // Files fetched by one upload job are unrelated, so there only the exact file counts.
+  if (!producer || isUploadTool(producer.tool_id)) return false;
+  let found = false;
+  await inBatches([...inputIds], async (id) => {
+    if (!found && (await creatorOf(id)) === producerId) found = true;
+  });
+  return found;
 }
 
 /**
@@ -980,7 +1003,8 @@ export async function checkLessonStep(
     }
   }
 
-  // 3. Upstream input lineage check (informational -- never fails a step on its own)
+  // 3. Upstream input check. A run on another file is never called wrong, because the learner
+  // may have good reasons for it, but the step is not passed either.
   if (step.upstreamStepIds.length > 0) {
     const inputIds = collectJobInputDatasetIds(job);
     for (const upstreamId of step.upstreamStepIds) {
@@ -994,7 +1018,7 @@ export async function checkLessonStep(
           expected: linkedUpstream,
           note: "Job input references were not available.",
         });
-      } else if (inputIds.has(linkedUpstream)) {
+      } else if (await usesOutputOf(client, linkedUpstream, inputIds)) {
         criteria.push({
           kind: "input",
           label: `Input from ${upstreamId}`,
@@ -1003,7 +1027,8 @@ export async function checkLessonStep(
           actual: linkedUpstream,
         });
       } else {
-        const msg = `Job input did not directly reference the dataset linked to ${upstreamId} (informational).`;
+        const title = lesson.steps.find((s) => s.id === upstreamId)?.title ?? upstreamId;
+        const msg = `This run did not use the dataset linked to "${title}", so check that it had the right input.`;
         criteria.push({
           kind: "input",
           label: `Input from ${upstreamId}`,
@@ -1040,7 +1065,8 @@ export async function checkLessonStep(
   // Compute overall status:
   // - Any tool or setting difference -> differs
   // - Any required setting uncheckable (or all gradable settings uncheckable) -> not_checkable
-  // - Any mismatch seen but not confirmed -> not_checkable, so a possible mistake never passes
+  // - Any mismatch seen but not confirmed, or a run on another file -> not_checkable, so a
+  //   possible mistake never passes
   // - Otherwise matched if any criterion matched.
   const settingCriteria = criteria.filter((c) => c.kind === "setting");
   const requiredLabels = new Set(
@@ -1060,14 +1086,24 @@ export async function checkLessonStep(
   const hasUnconfirmedMismatch = settingCriteria.some(
     (c) => c.status === "not_checkable" && c.actual !== undefined,
   );
+  const hasOtherInput = criteria.some(
+    (c) => c.kind === "input" && c.status === "not_checkable" && c.actual !== undefined,
+  );
   const hasMatch = criteria.some((c) => c.status === "matched");
   const status: StepVerdictStatus = hasDiff
     ? "differs"
-    : hasUncheckableRequired || allSettingsUncheckable || hasUnconfirmedMismatch
+    : hasUncheckableRequired || allSettingsUncheckable || hasUnconfirmedMismatch || hasOtherInput
       ? "not_checkable"
       : hasMatch
         ? "matched"
         : "not_checkable";
+  if (
+    status === "matched" &&
+    (step.inputs.length > 0 || step.upstreamStepIds.length > 0) &&
+    !criteria.some((c) => c.kind === "input" && c.status === "matched")
+  ) {
+    notes.push(INPUT_NOT_CHECKED_NOTE);
+  }
 
   return {
     stepId: step.id,

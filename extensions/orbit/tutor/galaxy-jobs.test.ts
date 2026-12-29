@@ -151,6 +151,43 @@ describe("reading jobs from Galaxy", () => {
   });
 });
 
+describe("a run on the wrong input", () => {
+  const check = (input: string, links: Record<string, string>) =>
+    checkLessonStep(
+      fakeGalaxy([UPLOADS, FILTERED, sortOf(1, input)]).client,
+      LESSON,
+      "sort",
+      "d000000000000011",
+      links,
+    );
+
+  it("is not passed", async () => {
+    const verdict = await check("d000000000000002", { filter: "d000000000000003" });
+    expect(verdict.status).toBe("not_checkable");
+    expect(verdict.notes.join(" ")).toContain('did not use the dataset linked to "Do filter"');
+  });
+
+  it.each([
+    { what: "the linked dataset", input: "d000000000000003" },
+    { what: "another output of the linked run", input: "d000000000000004" },
+  ])("passes $what", async ({ input }) => {
+    const verdict = await check(input, { filter: "d000000000000003" });
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toEqual([]);
+  });
+
+  it("does not take another file of the same upload for the linked one", async () => {
+    const verdict = await check("d000000000000002", { filter: "d000000000000001" });
+    expect(verdict.status).toBe("not_checkable");
+  });
+
+  it("says the input was not checked when the earlier step has no link", async () => {
+    const verdict = await check("d000000000000002", {});
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes.join(" ")).toContain("not which dataset it ran on");
+  });
+});
+
 // TUTOR_LIVE_GALAXY=https://usegalaxy.org npx vitest run extensions/orbit/tutor/galaxy-jobs.test.ts
 // Reads one public history without signing in. Off by default, because CI has no Galaxy.
 const LIVE = process.env.TUTOR_LIVE_GALAXY?.replace(/\/+$/, "");
