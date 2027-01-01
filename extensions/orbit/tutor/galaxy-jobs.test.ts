@@ -207,6 +207,62 @@ describe("a run on the wrong input", () => {
   });
 });
 
+describe("a run with two inputs", () => {
+  const JOIN = "join1";
+  const COUNTED: FakeJob = {
+    id: "1000000000000002",
+    tool: "wc_gnu",
+    inputs: ["d000000000000002"],
+    outputs: ["d000000000000005"],
+  };
+  const lesson = {
+    ...LESSON,
+    steps: [
+      step("filter", FILTER),
+      step("count", "wc_gnu"),
+      step("join", JOIN, ["filter", "count"]),
+    ],
+  };
+  const check = (inputs: string[], links: Record<string, string>, use = lesson) => {
+    const join = { id: "1000000000000021", tool: JOIN, inputs, outputs: ["d000000000000021"] };
+    const { client } = fakeGalaxy([UPLOADS, FILTERED, COUNTED, join]);
+    return checkLessonStep(client, use, "join", "d000000000000021", links);
+  };
+  const filter = "d000000000000003";
+  const count = "d000000000000005";
+
+  it("says so when one of them was not checked, and which step to link", async () => {
+    const verdict = await check([filter, "d000000000000002"], { filter });
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toEqual([
+      'Not every input of this run was checked. Link "Do count" to check the rest.',
+    ]);
+  });
+
+  it("says so when the lesson does not tell where the other one comes from", async () => {
+    const steps = [step("filter", FILTER), step("join", JOIN, ["filter"])];
+    const verdict = await check([filter, "d000000000000002"], { filter }, { ...lesson, steps });
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toEqual(["Not every input of this run was checked."]);
+  });
+
+  it("has nothing to add when both were checked", async () => {
+    const verdict = await check([filter, count], { filter, count });
+    expect(verdict).toMatchObject({ status: "matched", notes: [] });
+  });
+
+  it("has nothing to add when both came from the linked run", async () => {
+    const steps = [step("filter", FILTER), step("join", JOIN, ["filter"])];
+    const verdict = await check([filter, "d000000000000004"], { filter }, { ...lesson, steps });
+    expect(verdict).toMatchObject({ status: "matched", notes: [] });
+  });
+
+  it("does not pass a wrong file when both steps are linked", async () => {
+    const verdict = await check([filter, "d000000000000002"], { filter, count });
+    expect(verdict.status).toBe("not_checkable");
+  });
+});
+
 describe("spacing in text settings", () => {
   const text: GalaxyToolInput = { type: "text", name: "t", label: "T" };
   it.each([

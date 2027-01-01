@@ -441,25 +441,26 @@ function collectJobInputDatasetIds(job: GalaxyJobSummary): Set<string> {
   return ids;
 }
 
-/** Whether a run was given the linked dataset, or another output of the run that made it. */
-async function usesOutputOf(
+/** The inputs that are the linked dataset, or another output of the run that made it. */
+async function inputsFrom(
   client: GalaxyReadClient,
   linkedId: string,
   inputIds: Set<string>,
-): Promise<boolean> {
-  if (inputIds.has(linkedId)) return true;
+): Promise<string[]> {
+  const exact = inputIds.has(linkedId) ? [linkedId] : [];
+  if (exact.length === inputIds.size) return exact;
   const creatorOf = async (id: string) =>
     (await client.getDataset(id).catch(() => null))?.creating_job ?? undefined;
   const producerId = await creatorOf(linkedId);
-  if (!producerId) return false;
+  if (!producerId) return exact;
   const producer = await client.getJob(producerId).catch(() => null);
   // Files fetched by one upload job are unrelated, so there only the exact file counts.
-  if (!producer || isUploadTool(producer.tool_id)) return false;
-  let found = false;
+  if (!producer || isUploadTool(producer.tool_id)) return exact;
+  const found = new Set(exact);
   await inBatches([...inputIds], async (id) => {
-    if (!found && (await creatorOf(id)) === producerId) found = true;
+    if (!found.has(id) && (await creatorOf(id)) === producerId) found.add(id);
   });
-  return found;
+  return [...found];
 }
 
 /**
@@ -999,11 +1000,15 @@ export async function checkLessonStep(
 
   // 3. Upstream input check. A run on another file is never called wrong, because the learner
   // may have good reasons for it, but the step is not passed either.
+  const checkedInputs = new Set<string>();
+  const titleOf = (id: string) => lesson.steps.find((s) => s.id === id)?.title ?? id;
   if (step.upstreamStepIds.length > 0) {
     const inputIds = collectJobInputDatasetIds(job);
     for (const upstreamId of step.upstreamStepIds) {
       const linkedUpstream = existingLinks[upstreamId];
       if (!linkedUpstream) continue;
+      const used = await inputsFrom(client, linkedUpstream, inputIds);
+      for (const id of used) checkedInputs.add(id);
       if (inputIds.size === 0) {
         criteria.push({
           kind: "input",
@@ -1012,7 +1017,7 @@ export async function checkLessonStep(
           expected: linkedUpstream,
           note: "Job input references were not available.",
         });
-      } else if (await usesOutputOf(client, linkedUpstream, inputIds)) {
+      } else if (used.length > 0) {
         criteria.push({
           kind: "input",
           label: `Input from ${upstreamId}`,
@@ -1021,8 +1026,7 @@ export async function checkLessonStep(
           actual: linkedUpstream,
         });
       } else {
-        const title = lesson.steps.find((s) => s.id === upstreamId)?.title ?? upstreamId;
-        const msg = `This run did not use the dataset linked to "${title}", so check that it had the right input.`;
+        const msg = `This run did not use the dataset linked to "${titleOf(upstreamId)}", so check that it had the right input.`;
         criteria.push({
           kind: "input",
           label: `Input from ${upstreamId}`,
@@ -1091,12 +1095,16 @@ export async function checkLessonStep(
       : hasMatch
         ? "matched"
         : "not_checkable";
-  if (
-    status === "matched" &&
-    (step.inputs.length > 0 || step.upstreamStepIds.length > 0) &&
-    !criteria.some((c) => c.kind === "input" && c.status === "matched")
-  ) {
-    notes.push(INPUT_NOT_CHECKED_NOTE);
+  if (status === "matched" && (step.inputs.length > 0 || step.upstreamStepIds.length > 0)) {
+    if (!criteria.some((c) => c.kind === "input" && c.status === "matched")) {
+      notes.push(INPUT_NOT_CHECKED_NOTE);
+    } else if (checkedInputs.size < collectJobInputDatasetIds(job).size) {
+      const unlinked = step.upstreamStepIds.filter((id) => !existingLinks[id]).map(titleOf);
+      const hint = unlinked.map((title) => `"${title}"`).join(" and ");
+      notes.push(
+        `Not every input of this run was checked.${hint ? ` Link ${hint} to check the rest.` : ""}`,
+      );
+    }
   }
 
   return {
