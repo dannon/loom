@@ -146,6 +146,8 @@ export interface GalaxyDatasetDetails {
   creating_job?: string | null;
   misc_info?: string | null;
   misc_blurb?: string | null;
+  file_size?: number;
+  purged?: boolean;
 }
 
 export interface GalaxyJobOutputRef {

@@ -22,6 +22,7 @@ import {
 import type {
   CondensedHistoryRow,
   CriterionVerdict,
+  GalaxyDatasetDetails,
   GalaxyDisplayParameter,
   GalaxyHistoryItem,
   GalaxyJobSummary,
@@ -283,7 +284,24 @@ function isDatasetInput(input: GalaxyToolInput | undefined): boolean {
 
 const INPUT_NOT_CHECKED_NOTE =
   "Only the tool and its settings were checked, not which dataset it ran on.";
+const NO_SETTINGS_NOTE = "The lesson names no settings for this step, so none were checked.";
+const ONLY_TOOL_CHECKED_NOTE =
+  "Only the tool was checked, because the lesson names no settings. Which dataset it ran on was not checked.";
 const DATASET_INPUT_NOTE = "This is a dataset input, so its value is not graded.";
+const MAX_SETTINGS_IN_NOTE = 3;
+
+/** Names the settings that could not be checked, as the step may still match without them. */
+function uncheckedSettingsNote(criteria: CriterionVerdict[]): string | undefined {
+  const labels = criteria
+    .filter((c) => c.kind === "setting" && c.status === "not_checkable")
+    .filter((c) => c.note !== DATASET_INPUT_NOTE)
+    .map((c) => `"${c.label}"`);
+  if (labels.length === 0) return undefined;
+  const more = labels.length - MAX_SETTINGS_IN_NOTE;
+  const listed =
+    labels.slice(0, MAX_SETTINGS_IN_NOTE).join(", ") + (more > 0 ? ` and ${more} more` : "");
+  return `Could not check ${labels.length === 1 ? "this setting" : "these settings"}: ${listed}.`;
+}
 
 /** The job rows this setting may refer to: one when it is clear, several when it is not. */
 function selectRows(
@@ -435,6 +453,8 @@ function checkToolRepo(
   };
 }
 
+const quoteTitles = (titles: string[]) => titles.map((title) => `"${title}"`).join(" and ");
+
 function collectJobInputDatasetIds(job: GalaxyJobSummary): Set<string> {
   const ids = new Set<string>();
   if (!job.inputs) return ids;
@@ -446,26 +466,54 @@ function collectJobInputDatasetIds(job: GalaxyJobSummary): Set<string> {
   return ids;
 }
 
+/** Whether these files went into different inputs of the tool, where swapping them can matter. */
+async function fillSeveralInputs(
+  client: GalaxyReadClient,
+  job: GalaxyJobSummary,
+  ids: Set<string>,
+): Promise<boolean> {
+  if (ids.size < 2) return false;
+  const form = await fetchToolForm(client, job);
+  if (!form) return true;
+  // Files given to one input are listed as `input1` and `input2`, just like two inputs.
+  const names = new Set(listFormInputs(form.inputs ?? []).map((input) => input.name));
+  const filled = Object.entries(job.inputs ?? {}).filter(
+    ([name, value]) => ids.has(value?.id ?? "") && names.has(name.split("|").pop()),
+  );
+  return filled.length > 1;
+}
+
+interface UsedInputs {
+  ids: string[];
+  /** Whether another output of the same format was used: a mix-up the tool would not notice. */
+  maybeMixedUp: boolean;
+}
+
 /** The inputs that are the linked dataset, or another output of the run that made it. */
 async function inputsFrom(
   client: GalaxyReadClient,
   linkedId: string,
   inputIds: Set<string>,
-): Promise<string[]> {
-  const exact = inputIds.has(linkedId) ? [linkedId] : [];
-  if (exact.length === inputIds.size) return exact;
-  const creatorOf = async (id: string) =>
-    (await client.getDataset(id).catch(() => null))?.creating_job ?? undefined;
-  const producerId = await creatorOf(linkedId);
+): Promise<UsedInputs> {
+  const isLinkedUsed = inputIds.has(linkedId);
+  const exact = { ids: isLinkedUsed ? [linkedId] : [], maybeMixedUp: false };
+  if (exact.ids.length === inputIds.size) return exact;
+  const read = (id: string) => client.getDataset(id).catch(() => null);
+  const linked = await read(linkedId);
+  const producerId = linked?.creating_job;
   if (!producerId) return exact;
   const producer = await client.getJob(producerId).catch(() => null);
   // Files fetched by one upload job are unrelated, so there only the exact file counts.
   if (!producer || isUploadTool(producer.tool_id)) return exact;
-  const found = new Set(exact);
+  const siblings: GalaxyDatasetDetails[] = [];
   await inBatches([...inputIds], async (id) => {
-    if (!found.has(id) && (await creatorOf(id)) === producerId) found.add(id);
+    const dataset = id === linkedId ? null : await read(id);
+    if (dataset?.creating_job === producerId) siblings.push(dataset);
   });
-  return [...found];
+  return {
+    ids: [...exact.ids, ...siblings.map((d) => d.id)],
+    maybeMixedUp: !isLinkedUsed && siblings.some((d) => d.extension === linked.extension),
+  };
 }
 
 /**
@@ -876,6 +924,17 @@ export async function checkLessonStep(
     };
   }
 
+  const titleOf = (id: string) => lesson.steps.find((s) => s.id === id)?.title ?? id;
+  if (dataset.file_size === 0 && !dataset.purged) {
+    notes.push("This output is empty, so find out why before using it.");
+  }
+  const sharing = Object.keys(existingLinks).filter(
+    (id) => id !== stepId && existingLinks[id] === dataset.id,
+  );
+  if (sharing.length > 0) {
+    notes.push(`This dataset is also linked to ${quoteTitles(sharing.map(titleOf))}.`);
+  }
+
   // Upload step: verify format if specified.
   if (step.kind === "upload") {
     if (step.expectedFormats && step.expectedFormats.length > 0) {
@@ -894,6 +953,9 @@ export async function checkLessonStep(
       : criteria.length === 0 || criteria.every((c) => c.status === "not_checkable")
         ? "not_checkable"
         : "matched";
+    if (status === "matched") {
+      notes.push("Only the format was checked, not which file this is.");
+    }
 
     return {
       stepId: step.id,
@@ -1006,14 +1068,13 @@ export async function checkLessonStep(
   // 3. Upstream input check. A run on another file is never called wrong, because the learner
   // may have good reasons for it, but the step is not passed either.
   const checkedInputs = new Set<string>();
-  const titleOf = (id: string) => lesson.steps.find((s) => s.id === id)?.title ?? id;
   if (step.upstreamStepIds.length > 0) {
     const inputIds = collectJobInputDatasetIds(job);
     for (const upstreamId of step.upstreamStepIds) {
       const linkedUpstream = existingLinks[upstreamId];
       if (!linkedUpstream) continue;
       const used = await inputsFrom(client, linkedUpstream, inputIds);
-      for (const id of used) checkedInputs.add(id);
+      for (const id of used.ids) checkedInputs.add(id);
       if (inputIds.size === 0) {
         criteria.push({
           kind: "input",
@@ -1022,14 +1083,19 @@ export async function checkLessonStep(
           expected: linkedUpstream,
           note: "Job input references were not available.",
         });
-      } else if (used.length > 0) {
+      } else if (used.ids.length > 0) {
         criteria.push({
           kind: "input",
           label: `Input from ${upstreamId}`,
           status: "matched",
           expected: linkedUpstream,
-          actual: linkedUpstream,
+          actual: used.ids.includes(linkedUpstream) ? linkedUpstream : used.ids.join(", "),
         });
+        if (used.maybeMixedUp) {
+          notes.push(
+            `This run used another output of "${titleOf(upstreamId)}" than the linked one, so check that it is the right one.`,
+          );
+        }
       } else {
         const msg = `This run did not use the dataset linked to "${titleOf(upstreamId)}", so check that it had the right input.`;
         criteria.push({
@@ -1102,14 +1168,23 @@ export async function checkLessonStep(
         : "not_checkable";
   if (status === "matched" && (step.inputs.length > 0 || step.upstreamStepIds.length > 0)) {
     if (!criteria.some((c) => c.kind === "input" && c.status === "matched")) {
-      notes.push(INPUT_NOT_CHECKED_NOTE);
+      notes.push(settingCriteria.length > 0 ? INPUT_NOT_CHECKED_NOTE : ONLY_TOOL_CHECKED_NOTE);
     } else if (checkedInputs.size < collectJobInputDatasetIds(job).size) {
       const unlinked = step.upstreamStepIds.filter((id) => !existingLinks[id]).map(titleOf);
-      const hint = unlinked.map((title) => `"${title}"`).join(" and ");
-      notes.push(
-        `Not every input of this run was checked.${hint ? ` Link ${hint} to check the rest.` : ""}`,
-      );
+      const hint = unlinked.length > 0 ? ` Link ${quoteTitles(unlinked)} to check the rest.` : "";
+      notes.push(`Not every input of this run was checked.${hint}`);
+    } else if (await fillSeveralInputs(client, job, checkedInputs)) {
+      notes.push("The right files were used, but which input each one went into was not checked.");
     }
+  }
+  const unchecked = uncheckedSettingsNote(settingCriteria);
+  if (unchecked) notes.push(unchecked);
+  if (
+    status === "matched" &&
+    settingCriteria.length === 0 &&
+    !notes.includes(ONLY_TOOL_CHECKED_NOTE)
+  ) {
+    notes.push(NO_SETTINGS_NOTE);
   }
 
   return {

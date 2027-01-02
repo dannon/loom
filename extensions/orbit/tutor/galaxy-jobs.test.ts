@@ -13,6 +13,8 @@ interface FakeJob {
   tool: string;
   inputs: string[];
   outputs: string[];
+  /** Format of its outputs, in the same order; tabular when not given. */
+  formats?: string[];
   state?: string;
   version?: string;
 }
@@ -28,7 +30,7 @@ function fakeGalaxy(jobs: FakeJob[]): { client: GalaxyReadClient; requests: stri
     hid: items.findIndex((i) => i.id === id) + 1,
     name: id,
     state: "ok",
-    extension: "tabular",
+    extension: job.formats?.[job.outputs.indexOf(id)] ?? "tabular",
     visible: true,
     history_content_type: "dataset",
     creating_job: job.id,
@@ -82,6 +84,9 @@ function step(id: string, toolId: string, upstreamStepIds: string[] = []) {
     misconceptions: [],
   } as unknown as LessonSpec["steps"][number];
 }
+
+const ORDER = "The right files were used, but which input each one went into was not checked.";
+const NO_SETTINGS = "The lesson names no settings for this step, so none were checked.";
 
 const LESSON = {
   id: "lesson",
@@ -186,13 +191,27 @@ describe("a run on the wrong input", () => {
     expect(verdict.notes.join(" ")).toContain('did not use the dataset linked to "Do filter"');
   });
 
-  it.each([
-    { what: "the linked dataset", input: "d000000000000003" },
-    { what: "another output of the linked run", input: "d000000000000004" },
-  ])("passes $what", async ({ input }) => {
-    const verdict = await check(input, { filter: "d000000000000003" });
+  it("passes the linked dataset", async () => {
+    const verdict = await check("d000000000000003", { filter: "d000000000000003" });
     expect(verdict.status).toBe("matched");
-    expect(verdict.notes).toEqual([]);
+    expect(verdict.notes).toEqual([NO_SETTINGS]);
+  });
+
+  it("passes another output of the linked run, but says so", async () => {
+    const verdict = await check("d000000000000004", { filter: "d000000000000003" });
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toContain(
+      'This run used another output of "Do filter" than the linked one, so check that it is the right one.',
+    );
+    expect(verdict.criteria.find((c) => c.kind === "input")?.actual).toBe("d000000000000004");
+  });
+
+  it("has nothing to add when the linked output is the run's report", async () => {
+    const filtered = { ...FILTERED, formats: ["txt", "tabular"] };
+    const { client } = fakeGalaxy([UPLOADS, filtered, sortOf(1, "d000000000000004")]);
+    const links = { filter: "d000000000000003" };
+    const verdict = await checkLessonStep(client, LESSON, "sort", "d000000000000011", links);
+    expect(verdict).toMatchObject({ status: "matched", notes: [NO_SETTINGS] });
   });
 
   it("does not take another file of the same upload for the linked one", async () => {
@@ -203,7 +222,7 @@ describe("a run on the wrong input", () => {
   it("says the input was not checked when the earlier step has no link", async () => {
     const verdict = await check("d000000000000002", {});
     expect(verdict.status).toBe("matched");
-    expect(verdict.notes.join(" ")).toContain("not which dataset it ran on");
+    expect(verdict.notes.join(" ")).toContain("Which dataset it ran on was not checked");
   });
 });
 
@@ -236,6 +255,7 @@ describe("a run with two inputs", () => {
     expect(verdict.status).toBe("matched");
     expect(verdict.notes).toEqual([
       'Not every input of this run was checked. Link "Do count" to check the rest.',
+      NO_SETTINGS,
     ]);
   });
 
@@ -243,18 +263,18 @@ describe("a run with two inputs", () => {
     const steps = [step("filter", FILTER), step("join", JOIN, ["filter"])];
     const verdict = await check([filter, "d000000000000002"], { filter }, { ...lesson, steps });
     expect(verdict.status).toBe("matched");
-    expect(verdict.notes).toEqual(["Not every input of this run was checked."]);
+    expect(verdict.notes).toEqual(["Not every input of this run was checked.", NO_SETTINGS]);
   });
 
-  it("has nothing to add when both were checked", async () => {
+  it("says that the order was not checked when both were", async () => {
     const verdict = await check([filter, count], { filter, count });
-    expect(verdict).toMatchObject({ status: "matched", notes: [] });
+    expect(verdict).toMatchObject({ status: "matched", notes: [ORDER, NO_SETTINGS] });
   });
 
-  it("has nothing to add when both came from the linked run", async () => {
+  it("says the same when both came from the linked run", async () => {
     const steps = [step("filter", FILTER), step("join", JOIN, ["filter"])];
     const verdict = await check([filter, "d000000000000004"], { filter }, { ...lesson, steps });
-    expect(verdict).toMatchObject({ status: "matched", notes: [] });
+    expect(verdict).toMatchObject({ status: "matched", notes: [ORDER, NO_SETTINGS] });
   });
 
   it("does not pass a wrong file when both steps are linked", async () => {
@@ -266,13 +286,46 @@ describe("a run with two inputs", () => {
 describe("what a matched step does not cover", () => {
   const TOOLKIT = "toolshed.g2.bx.psu.edu/repos/someone/text_tools";
   const named = { ...step("s", `${TOOLKIT}/sort_rows/1.0`), toolRepo: "text_tools" };
-  const JOB = "a000000000000001";
-  const OUTPUT = "d000000000000001";
-  const check = (use: Partial<LessonSpec["steps"][number]>, run: { tool: string }) => {
-    const { client } = fakeGalaxy([{ id: JOB, tool: run.tool, inputs: [], outputs: [OUTPUT] }]);
-    const steps = [{ ...step("s", SORT), ...use }];
-    return checkLessonStep(client, { ...LESSON, steps }, "s", OUTPUT);
+  const setting = (label: string, expectedValue: string) => ({
+    labelPath: [label],
+    expectedValue,
+    importance: "notable" as const,
+  });
+  interface Run {
+    tool?: string;
+    rows?: Record<string, string>;
+    dataset?: Record<string, unknown>;
+    links?: Record<string, string>;
+    inputs?: Record<string, { id: string }>;
+    form?: GalaxyToolInput[];
+  }
+  const check = (use: Partial<LessonSpec["steps"][number]>, run: Run = {}) => {
+    const job = { id: "j", tool_id: run.tool ?? SORT, state: "ok", inputs: run.inputs ?? {} };
+    const client = {
+      getDataset: async (id: string) => ({
+        id,
+        name: id,
+        state: "ok",
+        extension: "tabular",
+        creating_job: "j",
+        ...run.dataset,
+      }),
+      getJob: async () => job,
+      getJobParametersDisplay: async () => ({
+        parameters: Object.entries(run.rows ?? {}).map(([text, value]) => ({
+          text,
+          value,
+          depth: 1,
+        })),
+      }),
+      getTool: async () => (run.form ? { id: SORT, inputs: run.form } : null),
+      getDatasetText: async () => "",
+    } as unknown as GalaxyReadClient;
+    const steps = [step("other", SORT), { ...step("s", SORT), ...use }];
+    return checkLessonStep(client, { ...LESSON, steps }, "s", "d", run.links);
   };
+  const column = setting("on column", "c1");
+  const rows = { "on column": "c1" };
 
   it("does not take another tool of the same toolkit for the right one", async () => {
     const wrong = await check(named, { tool: `${TOOLKIT}/cut_columns/1.0` });
@@ -291,6 +344,73 @@ describe("what a matched step does not cover", () => {
     const use = { ...named, toolId: `${TOOLKIT}/emboss:%20seqret84/5.0.0` };
     const verdict = await check(use, { tool: `${TOOLKIT}/EMBOSS: seqret84/5.0.0` });
     expect(verdict.status).toBe("matched");
+  });
+
+  it("names the settings that could not be checked", async () => {
+    const settings = [column, setting("Number of header lines", "1")];
+    const verdict = await check({ settings }, { rows });
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toEqual(['Could not check this setting: "Number of header lines".']);
+  });
+
+  it("says when the settings were checked but the input was not", async () => {
+    const verdict = await check({ settings: [column], upstreamStepIds: ["other"] }, { rows });
+    expect(verdict.notes).toEqual([
+      "Only the tool and its settings were checked, not which dataset it ran on.",
+    ]);
+  });
+
+  it("shortens a long list of them", async () => {
+    const settings = [column, ...["A", "B", "C", "D", "E"].map((l) => setting(l, "1"))];
+    const verdict = await check({ settings }, { rows });
+    expect(verdict.notes).toEqual(['Could not check these settings: "A", "B", "C" and 2 more.']);
+  });
+
+  it("says when the lesson names no settings", async () => {
+    const verdict = await check({});
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toEqual([
+      "The lesson names no settings for this step, so none were checked.",
+    ]);
+  });
+
+  it.each([
+    { what: "two inputs", names: ["input1", "input2"], notes: [ORDER] },
+    { what: "one input that takes several files", names: ["input"], notes: [] },
+  ])("tells $what apart by the tool's form", async ({ names, notes }) => {
+    const verdict = await check(
+      { settings: [column], upstreamStepIds: ["other"] },
+      {
+        rows,
+        links: { other: "a" },
+        inputs: { input1: { id: "a" }, input2: { id: "b" } },
+        form: [
+          ...names.map((name) => ({ type: "data", name, label: name })),
+          { type: "text", name: "column", label: "on column" },
+        ],
+      },
+    );
+    expect(verdict).toMatchObject({ status: "matched", notes });
+  });
+
+  it("says when the output is empty", async () => {
+    const run = { rows, dataset: { file_size: 0 } };
+    expect((await check({ settings: [column] }, run)).notes).toEqual([
+      "This output is empty, so find out why before using it.",
+    ]);
+    const deleted = { rows, dataset: { file_size: 0, purged: true } };
+    expect((await check({ settings: [column] }, deleted)).notes).toEqual([]);
+  });
+
+  it("says that only the format of an upload was checked", async () => {
+    const verdict = await check({ kind: "upload", expectedFormats: ["tabular"] });
+    expect(verdict.status).toBe("matched");
+    expect(verdict.notes).toEqual(["Only the format was checked, not which file this is."]);
+  });
+
+  it("says when another step is linked to the same dataset", async () => {
+    const verdict = await check({ settings: [column] }, { rows, links: { other: "d", s: "d" } });
+    expect(verdict.notes).toEqual(['This dataset is also linked to "Do other".']);
   });
 });
 
