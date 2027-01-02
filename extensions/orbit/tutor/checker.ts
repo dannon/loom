@@ -394,9 +394,14 @@ function checkToolRepo(
   const actual = parseToolId(jobToolId);
   const actualVersion = jobToolVersion || actual.version;
   const accepted = acceptedTools(step);
-  const matched = [actual.repo, actual.tool, actual.raw.toLowerCase()].some((name) =>
-    accepted.has(name),
-  );
+  // Passing on the repo alone would let any tool of a toolkit stand in for the one named.
+  const isAnyToolFine =
+    !namedTool(step) ||
+    (step.allowedAlternativeRepos ?? []).some((r) => r.toLowerCase() === actual.repo);
+  const matched =
+    accepted.has(actual.tool) ||
+    accepted.has(actual.raw.toLowerCase()) ||
+    (isAnyToolFine && accepted.has(actual.repo));
 
   if (!matched) {
     return {

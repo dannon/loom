@@ -263,6 +263,37 @@ describe("a run with two inputs", () => {
   });
 });
 
+describe("what a matched step does not cover", () => {
+  const TOOLKIT = "toolshed.g2.bx.psu.edu/repos/someone/text_tools";
+  const named = { ...step("s", `${TOOLKIT}/sort_rows/1.0`), toolRepo: "text_tools" };
+  const JOB = "a000000000000001";
+  const OUTPUT = "d000000000000001";
+  const check = (use: Partial<LessonSpec["steps"][number]>, run: { tool: string }) => {
+    const { client } = fakeGalaxy([{ id: JOB, tool: run.tool, inputs: [], outputs: [OUTPUT] }]);
+    const steps = [{ ...step("s", SORT), ...use }];
+    return checkLessonStep(client, { ...LESSON, steps }, "s", OUTPUT);
+  };
+
+  it("does not take another tool of the same toolkit for the right one", async () => {
+    const wrong = await check(named, { tool: `${TOOLKIT}/cut_columns/1.0` });
+    expect(wrong.status).toBe("differs");
+    const newer = await check(named, { tool: `${TOOLKIT}/sort_rows/2.0` });
+    expect(newer.status).toBe("matched");
+  });
+
+  it("accepts any tool of a toolkit that the lesson allows", async () => {
+    const use = { ...named, allowedAlternativeRepos: ["text_tools"] };
+    const verdict = await check(use, { tool: `${TOOLKIT}/cut_columns/1.0` });
+    expect(verdict.status).toBe("matched");
+  });
+
+  it("reads tool names that a tutorial's link has encoded", async () => {
+    const use = { ...named, toolId: `${TOOLKIT}/emboss:%20seqret84/5.0.0` };
+    const verdict = await check(use, { tool: `${TOOLKIT}/EMBOSS: seqret84/5.0.0` });
+    expect(verdict.status).toBe("matched");
+  });
+});
+
 describe("spacing in text settings", () => {
   const text: GalaxyToolInput = { type: "text", name: "t", label: "T" };
   it.each([

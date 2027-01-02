@@ -47,6 +47,15 @@ interface ParsedToolId {
   version?: string;
 }
 
+/** Some tutorials link a tool by its URL, where "EMBOSS: seqret84" has a `%20`. */
+function decodeToolName(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
 /**
  * Parse a Galaxy tool ID (ToolShed or short/local ID) into its normalized repo,
  * tool name, and version. ToolShed IDs follow:
@@ -59,7 +68,7 @@ export function parseToolId(toolId: string): ParsedToolId {
   if (reposIdx !== -1 && parts.length >= reposIdx + 4) {
     const owner = parts[reposIdx + 1];
     const repo = parts[reposIdx + 2];
-    const tool = parts[reposIdx + 3];
+    const tool = decodeToolName(parts[reposIdx + 3]);
     const version = parts[reposIdx + 4];
     return { raw: trimmed, owner, repo: repo.toLowerCase(), tool: tool.toLowerCase(), version };
   }
